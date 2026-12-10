@@ -20,7 +20,8 @@ type standardQueueQueryCounter struct {
 	database.Database
 	mu            sync.Mutex
 	distinctScans int
-	existsChecks  int
+	stateChecks   int
+	stateNotify   chan struct{}
 }
 
 func (db *standardQueueQueryCounter) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
@@ -40,13 +41,19 @@ func (db *standardQueueQueryCounter) classify(query string) {
 	if strings.Contains(compact, "FROM agent_runs") && strings.Contains(compact, "SELECT DISTINCT binding_id, item_id") {
 		db.distinctScans++
 	}
-	if strings.Contains(compact, "SELECT EXISTS") && strings.Contains(compact, "FROM agent_runs") {
-		db.existsChecks++
+	if strings.Contains(compact, "COALESCE(SUM(CASE WHEN status") && strings.Contains(compact, "FROM agent_runs") {
+		db.stateChecks++
+		if db.stateNotify != nil {
+			select {
+			case db.stateNotify <- struct{}{}:
+			default:
+			}
+		}
 	}
 }
 
-// A Standard worker exit must recheck its own queue with a targeted existence
-// check, never the whole-table DISTINCT that startup resume uses.
+// A Standard worker exit must recheck its own queue with a targeted state
+// aggregate, never the whole-table DISTINCT that startup resume uses.
 func TestDispatcherWorkerExitRecheckTargetsQueueKey(t *testing.T) {
 	counter := &standardQueueQueryCounter{}
 	dispatcher, _, _, _, itemID := newStandardRuntimeWithDB(t, fixedResolver{client: finalAnswerClient{answer: "done"}},
@@ -64,7 +71,7 @@ func TestDispatcherWorkerExitRecheckTargetsQueueKey(t *testing.T) {
 	if counter.distinctScans != 0 {
 		t.Fatalf("worker exit issued %d whole-table DISTINCT queue scans, want 0", counter.distinctScans)
 	}
-	if counter.existsChecks != 1 {
-		t.Fatalf("worker exit issued %d targeted existence checks, want 1", counter.existsChecks)
+	if counter.stateChecks != 1 {
+		t.Fatalf("worker exit issued %d targeted state checks, want 1", counter.stateChecks)
 	}
 }

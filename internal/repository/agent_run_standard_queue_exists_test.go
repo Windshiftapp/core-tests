@@ -9,9 +9,9 @@ import (
 	"windshift/internal/models"
 )
 
-// HasQueuedStandardRun is the targeted worker-exit recheck: it must answer for
-// the exact queue key and status only.
-func TestHasQueuedStandardRunMatchesKeyAndStatus(t *testing.T) {
+// StandardQueueState is the targeted worker-exit recheck: it must answer for
+// the exact queue key and distinguish queued work from a running owner.
+func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 	ctx := context.Background()
 	db := openAgentRunTestDB(t)
 	repo := NewAgentRunRepository(db)
@@ -45,11 +45,12 @@ func TestHasQueuedStandardRunMatchesKeyAndStatus(t *testing.T) {
 	}
 
 	cases := []struct {
-		name       string
-		bindingID  int
-		itemID     int
-		insertKey  func(t *testing.T)
-		wantExists bool
+		name        string
+		bindingID   int
+		itemID      int
+		insertKey   func(t *testing.T)
+		wantExists  bool
+		wantRunning bool
 	}{
 		{
 			name:       "queued run for the key exists",
@@ -65,7 +66,8 @@ func TestHasQueuedStandardRunMatchesKeyAndStatus(t *testing.T) {
 			insertKey: func(t *testing.T) {
 				insert(t, 12, 101, models.JobKindStandardAgent, models.AgentRunStatusRunning)
 			},
-			wantExists: false,
+			wantExists:  false,
+			wantRunning: true,
 		},
 		{
 			name:      "queued run for another item",
@@ -99,12 +101,12 @@ func TestHasQueuedStandardRunMatchesKeyAndStatus(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.insertKey(t)
-			exists, err := repo.HasQueuedStandardRun(ctx, tc.bindingID, tc.itemID)
+			queued, running, err := repo.StandardQueueState(ctx, tc.bindingID, tc.itemID)
 			if err != nil {
-				t.Fatalf("HasQueuedStandardRun: %v", err)
+				t.Fatalf("StandardQueueState: %v", err)
 			}
-			if exists != tc.wantExists {
-				t.Fatalf("HasQueuedStandardRun(%d, %d) = %v, want %v", tc.bindingID, tc.itemID, exists, tc.wantExists)
+			if queued != tc.wantExists || running != tc.wantRunning {
+				t.Fatalf("StandardQueueState(%d, %d) = (%v, %v), want (%v, %v)", tc.bindingID, tc.itemID, queued, running, tc.wantExists, tc.wantRunning)
 			}
 		})
 	}
