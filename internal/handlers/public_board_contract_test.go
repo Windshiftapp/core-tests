@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +18,37 @@ import (
 	"windshift/internal/testutils"
 	"windshift/internal/testutils/factory"
 )
+
+func TestPublicBoardAttachmentVisibilityChangeRevokesDownload(t *testing.T) {
+	fixture := newPublicBoardContractFixture(t)
+	path := fixture.handler.storage.Path("visibility.png")
+	if err := fixture.handler.storage.Put(context.Background(), path, strings.NewReader("image-body"), 10, "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	var attachmentID int
+	if err := fixture.db.QueryRowWrite(`INSERT INTO attachments (item_id, entity_type, filename, original_filename, file_path, mime_type, file_size, is_internal) VALUES (?, 'item', 'visibility.png', 'visibility.png', ?, 'image/png', 10, false) RETURNING id`, fixture.newestItemID, path).Scan(&attachmentID); err != nil {
+		t.Fatal(err)
+	}
+	download := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/public/board/large-board/attachments/%d/download", attachmentID), nil)
+		request.SetPathValue("slug", "large-board")
+		request.SetPathValue("id", fmt.Sprint(attachmentID))
+		response := httptest.NewRecorder()
+		fixture.handler.DownloadAttachment(response, request)
+		return response
+	}
+	public := download()
+	if public.Code != http.StatusOK || public.Body.String() != "image-body" {
+		t.Fatalf("public download = %d %q", public.Code, public.Body.String())
+	}
+	if _, err := fixture.db.ExecWrite(`UPDATE attachments SET is_internal = true WHERE id = ?`, attachmentID); err != nil {
+		t.Fatal(err)
+	}
+	denied := download()
+	if denied.Code != http.StatusNotFound || strings.Contains(denied.Body.String(), "image-body") {
+		t.Fatalf("internal download = %d %q, want masked 404", denied.Code, denied.Body.String())
+	}
+}
 
 type publicBoardContractFixture struct {
 	db           *testutils.TestDB
@@ -35,7 +67,7 @@ func newPublicBoardContractFixture(t *testing.T) *publicBoardContractFixture {
 	}
 
 	var workspaceID, statusA, statusB int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Large public board', 'PBIG') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Large public board', 'PBIG') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
 	rows, err := db.Query(`SELECT id FROM statuses ORDER BY id LIMIT 2`)
@@ -57,14 +89,14 @@ func newPublicBoardContractFixture(t *testing.T) *publicBoardContractFixture {
 	statusA, statusB = statuses[0], statuses[1]
 
 	var collectionID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO collections (name, ql_query, is_public, workspace_id, public_slug)
-		VALUES ('Large public board', 'workspace_id = ' || ? || ' AND id > 0', true, ?, 'large-board') RETURNING id
+		VALUES ('Large public board', 'workspace_id = ' || ?, true, ?, 'large-board') RETURNING id
 	`, workspaceID, workspaceID).Scan(&collectionID); err != nil {
 		t.Fatalf("insert collection: %v", err)
 	}
 	var configID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO board_configurations (collection_id, card_fields)
 		VALUES (?, '[{"field_identifier":"status","field_type":"system","display_order":0},{"field_identifier":"custom_field_7","field_type":"custom","display_order":1}]')
 		RETURNING id
@@ -74,7 +106,7 @@ func newPublicBoardContractFixture(t *testing.T) *publicBoardContractFixture {
 	insertColumn := func(name string, order, statusID int) {
 		t.Helper()
 		var columnID int
-		if err := db.QueryRow(`
+		if err := db.QueryRowWrite(`
 			INSERT INTO board_columns (board_configuration_id, name, display_order, color)
 			VALUES (?, ?, ?, '#64748b') RETURNING id
 		`, configID, name, order).Scan(&columnID); err != nil {
@@ -120,7 +152,7 @@ func newPublicBoardContractFixture(t *testing.T) *publicBoardContractFixture {
 	}
 }
 
-func (f *publicBoardContractFixture) getBoard(t *testing.T) publicBoardResponse {
+func (f *publicBoardContractFixture) getBoard(t *testing.T) models.PublicBoardResponse {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, "/api/public/board/large-board", nil)
 	request.SetPathValue("slug", "large-board")
@@ -129,7 +161,7 @@ func (f *publicBoardContractFixture) getBoard(t *testing.T) publicBoardResponse 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
 	}
-	var response publicBoardResponse
+	var response models.PublicBoardResponse
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatalf("decode board: %v", err)
 	}
@@ -187,7 +219,7 @@ func TestPublicBoardCardFieldAllowlist(t *testing.T) {
 func TestPublicCommentsRewriteAttachmentsAndExcludePrivateContent(t *testing.T) {
 	fixture := newPublicBoardContractFixture(t)
 	var userID int
-	if err := fixture.db.QueryRow(`
+	if err := fixture.db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name, is_active)
 		VALUES ('commenter@example.test', 'commenter', 'Public', 'Commenter', true) RETURNING id
 	`).Scan(&userID); err != nil {
@@ -220,7 +252,7 @@ func TestPublicCommentsRewriteAttachmentsAndExcludePrivateContent(t *testing.T) 
 func TestPublicBoardAttachmentRejectsItemsOutsideCollection(t *testing.T) {
 	fixture := newPublicBoardContractFixture(t)
 	var workspaceID, itemID, attachmentID int
-	if err := fixture.db.QueryRow(`
+	if err := fixture.db.QueryRowWrite(`
 		INSERT INTO workspaces (name, key)
 		VALUES ('Private attachment workspace', 'PATT') RETURNING id
 	`).Scan(&workspaceID); err != nil {
@@ -235,7 +267,7 @@ func TestPublicBoardAttachmentRejectsItemsOutsideCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert outside item: %v", err)
 	}
-	if err := fixture.db.QueryRow(`
+	if err := fixture.db.QueryRowWrite(`
 		INSERT INTO attachments
 			(item_id, entity_type, filename, original_filename, file_path, mime_type, file_size)
 		VALUES (?, 'item', 'outside.png', 'outside.png', 'outside.png', 'image/png', 1)
@@ -273,7 +305,7 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 	}
 
 	var workspaceID, statusA, statusB int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Milestone public board', 'PMB') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Milestone public board', 'PMB') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
 	rows, err := db.Query(`SELECT id FROM statuses ORDER BY id LIMIT 2`)
@@ -295,15 +327,15 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 	statusA, statusB = statuses[0], statuses[1]
 
 	var collectionID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO collections (name, ql_query, is_public, workspace_id, public_slug)
-		VALUES ('Milestone board', 'workspace_id = ' || ? || ' AND id > 0', true, ?, 'milestone-board')
+		VALUES ('Milestone board', 'workspace_id = ' || ?, true, ?, 'milestone-board')
 		RETURNING id
 	`, workspaceID, workspaceID).Scan(&collectionID); err != nil {
 		t.Fatalf("insert collection: %v", err)
 	}
 	var configID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO board_configurations (collection_id) VALUES (?) RETURNING id
 	`, collectionID).Scan(&configID); err != nil {
 		t.Fatalf("insert board configuration: %v", err)
@@ -311,7 +343,7 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 	insertColumn := func(name string, order, statusID int) {
 		t.Helper()
 		var columnID int
-		if err := db.QueryRow(`
+		if err := db.QueryRowWrite(`
 			INSERT INTO board_columns (board_configuration_id, name, display_order, color)
 			VALUES (?, ?, ?, '#64748b') RETURNING id
 		`, configID, name, order).Scan(&columnID); err != nil {
@@ -327,13 +359,13 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 	insertColumn("Secondary", 1, statusB)
 
 	var gaID, betaID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO milestones (name, target_date, status, is_global)
 		VALUES ('GA', '2026-12-01', 'planning', true) RETURNING id
 	`).Scan(&gaID); err != nil {
 		t.Fatalf("insert GA milestone: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO milestones (name, target_date, status, is_global)
 		VALUES ('Beta', '2026-11-01', 'planning', true) RETURNING id
 	`).Scan(&betaID); err != nil {
@@ -366,7 +398,7 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 	}
 
 	handler := NewPublicBoardHandler(db, nil, blobstore.NewLocal(t.TempDir()))
-	getBoard := func() publicBoardResponse {
+	getBoard := func() models.PublicBoardResponse {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/api/public/board/milestone-board", nil)
 		request.SetPathValue("slug", "milestone-board")
@@ -375,7 +407,7 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
 		}
-		var response publicBoardResponse
+		var response models.PublicBoardResponse
 		if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 			t.Fatalf("decode board: %v", err)
 		}

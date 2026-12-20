@@ -57,13 +57,13 @@ func TestItemOpenAPIQueryParametersMatchHandlerContract(t *testing.T) {
 		path   string
 		want   []string
 	}{
-		{method: "get", path: "/items", want: []string{"page", "page_size", "workspace_id", "collection_id", "ql", "sub_ql", "search", "status_id", "status_id_not", "priority_id", "assignee_id", "item_type_id", "iteration_id", "milestone_id", "id", "parent_id", "level", "max_level", "created_since", "completed_since", "sort", "cursor", "fields", "include_watermark", "completed_activity_days", "exclude_personal", "include_has_children"}},
+		{method: "get", path: "/items", want: []string{"page", "page_size", "workspace_id", "collection_id", "ql", "sub_ql", "search", "status_id", "status_id_not", "priority_id", "assignee_id", "item_type_id", "iteration_id", "milestone_id", "id", "parent_id", "level", "min_level", "max_level", "created_since", "completed_since", "sort", "cursor", "fields", "include_watermark", "completed_activity_days", "exclude_personal", "include_has_children"}},
 		{method: "post", path: "/items/batch", want: nil},
 		{path: "/items/{item_id}/detail-summary", want: []string{"surface", "exclude_personal"}},
 		{path: "/workspaces/{workspace_key}/items/{item_number}/detail-summary", want: []string{"surface", "exclude_personal"}},
 		{path: "/items/{item_id}/descendants", want: []string{"max_depth"}},
 		{path: "/items/{item_id}/time-rollup", want: []string{"max_depth"}},
-		{path: "/items/backlog", want: []string{"page", "page_size", "workspace_id", "collection_id", "ql", "sub_ql", "fields", "include_watermark", "exclude_personal"}},
+		{path: "/items/backlog", want: []string{"page", "page_size", "workspace_id", "collection_id", "ql", "sub_ql", "search", "fields", "include_watermark", "exclude_personal"}},
 		{path: "/items/changes", want: []string{"workspace_id", "collection_id", "since", "sub_ql", "through", "limit", "exclude_personal"}},
 		{path: "/items/{item_id}/type-change-analysis", want: []string{"target_item_type_id"}},
 	}

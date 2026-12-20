@@ -70,7 +70,7 @@ func TestPublicBoardHandler_ItemBelongsToCollection_RespectsCollectionWorkspaceS
 	// Collection lives in W2, is_public=TRUE, with an explicit W2 scope.
 	if _, err := db.Exec(`
 		INSERT INTO collections (id, name, ql_query, is_public, workspace_id, public_slug)
-		VALUES (42, 'Public C', 'workspace_id = 2 AND id > 0', TRUE, 2, 'test-board')
+		VALUES (42, 'Public C', 'workspace_id = 2', TRUE, 2, 'test-board')
 	`); err != nil {
 		t.Fatalf("seed collection: %v", err)
 	}

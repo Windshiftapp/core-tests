@@ -221,8 +221,8 @@ func TestQueryLanguageCompletionCatalogExposesTeamValueHelp(t *testing.T) {
 		t.Fatal("team completion field is missing")
 	}
 	team := catalog.Fields[index]
-	if team.ValueHelp == nil || team.ValueHelp.Source != "teams" || team.ValueHelp.ValueField != "id" {
-		t.Fatalf("team value help = %#v, want source teams and value_field id", team.ValueHelp)
+	if team.ValueHelp == nil || team.ValueHelp.Source != "teams" || team.ValueHelp.ValueField != "name" {
+		t.Fatalf("team value help = %#v, want source teams and value_field name", team.ValueHelp)
 	}
 }
 

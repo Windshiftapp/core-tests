@@ -20,6 +20,7 @@ import (
 	"windshift/internal/models"
 	"windshift/internal/objecttranslation"
 	"windshift/internal/repository"
+	"windshift/internal/scm"
 	"windshift/internal/services"
 	"windshift/internal/services/actioncatalog"
 )
@@ -206,6 +207,9 @@ func (fakeItems) FindByID(int) (*models.Item, error) {
 }
 func (fakeItems) FindByIDsInWorkspace(context.Context, int, []int) ([]*models.Item, error) {
 	return []*models.Item{{ID: 1, WorkspaceID: 1}}, nil
+}
+func (fakeItems) GetWorkspaceIDsContext(context.Context, []int) (map[int]int, error) {
+	return map[int]int{1: 1}, nil
 }
 
 type fakeAccess struct{}
@@ -422,6 +426,16 @@ func (fakeWorklogs) Aggregate(ctx context.Context, filter repository.WorklogDeta
 	return &services.WorklogAggregate{}, nil
 }
 
+type fakeSavedTimeReports struct{}
+
+func (fakeSavedTimeReports) List(int) ([]models.SavedTimeReport, error) {
+	return []models.SavedTimeReport{}, nil
+}
+func (fakeSavedTimeReports) Create(int, services.SavedTimeReportInput) (*models.SavedTimeReport, error) {
+	return &models.SavedTimeReport{}, nil
+}
+func (fakeSavedTimeReports) Delete(int, int) error { return nil }
+
 type fakeTimeAccess struct{}
 
 func (fakeTimeAccess) CanViewWorklog(int, int) (bool, error) { return true, nil }
@@ -545,14 +559,27 @@ func (fakeTimeProjects) RemoveMember(services.AuditActor, int, int) error { retu
 
 type fakeTimers struct{}
 
-func (fakeTimers) StartTimer(int, int, int, *int, string) (*models.ActiveTimer, error) {
+func (fakeTimers) StartTimer(int, int, *int, *int, string) (*models.ActiveTimer, error) {
 	return &models.ActiveTimer{ID: 1}, nil
 }
 func (fakeTimers) GetActiveForUser(int) (*models.ActiveTimer, error) {
 	return nil, repository.ErrNotFound
 }
-func (fakeTimers) StopActiveForUser(int) (*services.StopResult, error) {
+func (fakeTimers) StopActiveTimer(int, *int) (*services.StopResult, error) {
 	return &services.StopResult{TimerID: 1}, nil
+}
+func (fakeTimers) ListDrafts(int) ([]models.TimeWorklogDraft, error) {
+	return []models.TimeWorklogDraft{}, nil
+}
+func (fakeTimers) GetDraft(int, int) (*models.TimeWorklogDraft, error) {
+	return nil, repository.ErrNotFound
+}
+func (fakeTimers) UpdateDraft(int, int, int, services.WorklogMutationInput) (*models.TimeWorklogDraft, error) {
+	return nil, repository.ErrNotFound
+}
+func (fakeTimers) DeleteDraft(int, int) error { return repository.ErrNotFound }
+func (fakeTimers) BookDraft(int, int, int, string, services.WorklogMutationInput) (*models.Worklog, error) {
+	return nil, repository.ErrNotFound
 }
 
 type fakeSystemAdmins struct{}
@@ -608,6 +635,9 @@ func (fakeComments) UserCanReadItemAsApprover(context.Context, int, int) (bool, 
 }
 func (fakeComments) Create(services.CreateCommentParams) (*services.CreateCommentResult, error) {
 	return &services.CreateCommentResult{CommentID: 1}, nil
+}
+func (f fakeComments) CreateContext(_ context.Context, params services.CreateCommentParams) (*services.CreateCommentResult, error) {
+	return f.Create(params)
 }
 func (fakeComments) UpdateWithEffects(services.UpdateCommentParams) (*models.Comment, error) {
 	return &models.Comment{}, nil
@@ -673,6 +703,9 @@ func (fakeAttachments) DeleteItemAttachment(context.Context, int, int) error { r
 
 type fakePageAttachments struct{}
 
+func (fakePageAttachments) UploadPolicy() (services.ItemAttachmentUploadPolicy, error) {
+	return services.ItemAttachmentUploadPolicy{Enabled: true, MaxFileSize: 1024}, nil
+}
 func (fakePageAttachments) UploadPageAttachment(context.Context, services.PageAttachmentUploadInput) (models.AttachmentUploadResponse, error) {
 	return models.AttachmentUploadResponse{Attachment: models.Attachment{ID: 1}}, nil
 }
@@ -809,6 +842,24 @@ func (fakeLinks) SearchLinkable(int, string, string, int, []int) ([]models.Linka
 	return []models.LinkableItem{}, nil
 }
 
+type fakeSCMItemLinks struct{}
+
+func (fakeSCMItemLinks) ListForItem(context.Context, int, services.ItemReference) ([]models.ItemSCMLink, error) {
+	return []models.ItemSCMLink{}, nil
+}
+
+type fakeSCMItemWorkflow struct{}
+
+func (fakeSCMItemWorkflow) ListRepositories(context.Context, int, services.ItemReference) ([]repository.SCMItemRepository, error) {
+	return []repository.SCMItemRepository{}, nil
+}
+func (fakeSCMItemWorkflow) CreateBranch(context.Context, int, services.ItemReference, scm.ItemBranchRequest) (*scm.ItemBranchResult, error) {
+	return nil, scm.ErrItemSCMBranchNameRequired
+}
+func (fakeSCMItemWorkflow) CreatePullRequest(context.Context, int, int, scm.ItemPullRequestRequest) (*scm.ItemPullRequestResult, error) {
+	return nil, scm.ErrItemSCMLinkNotFound
+}
+
 type fakeAgentRuns struct{}
 
 func (fakeAgentRuns) ListForWorkspace(context.Context, int, int, int, int) ([]*models.AgentRun, error) {
@@ -913,8 +964,15 @@ func (fakeGovernance) SetTransitionScreen(context.Context, services.AuditActor, 
 
 type fakeActions struct{}
 
+func (fakeActions) ListHTTPClients(int, int) ([]*models.ActionCapability, error)  { return nil, nil }
+func (fakeActions) GetHTTPClient(int, int, int) (*models.ActionCapability, error) { return nil, nil }
+func (fakeActions) SaveHTTPClient(int, int, int, services.AuditActor, services.WorkspaceHTTPClientInput) (*models.ActionCapability, error) {
+	return nil, nil
+}
+func (fakeActions) DeleteHTTPClient(int, int, int, services.AuditActor) error { return nil }
+
 func (fakeActions) ListTemplates() []services.ActionTemplateSummary { return nil }
-func (fakeActions) ApplyTemplate(context.Context, int, int, services.AuditActor, string) (*services.ApplyToWorkspaceResult, error) {
+func (fakeActions) ApplyTemplate(context.Context, int, int, services.AuditActor, string, int) (*services.ApplyToWorkspaceResult, error) {
 	return &services.ApplyToWorkspaceResult{ActionID: 1}, nil
 }
 
@@ -941,8 +999,61 @@ func (fakeActions) Toggle(int, int, int, services.AuditActor, *bool) (*models.Ac
 func (fakeActions) Logs(int, int, int, int, int) ([]*models.ActionExecutionLog, int, error) {
 	return []*models.ActionExecutionLog{}, 0, nil
 }
+func (fakeActions) ListRevisions(int, int, int, int, int) ([]models.ActionDefinitionRevisionSummary, int, error) {
+	return []models.ActionDefinitionRevisionSummary{}, 0, nil
+}
+func (fakeActions) GetRevision(int, int, int, int) (*models.ActionDefinitionRevision, error) {
+	return nil, repository.ErrNotFound
+}
 func (fakeActions) Execute(int, int, int, int) (models.ActionExecutionStatus, error) {
 	return models.ActionStatusCompleted, nil
+}
+
+type fakeRequirementApplication struct{}
+
+func (fakeRequirementApplication) TypeSettings(int, int) (models.RequirementTypeSettings, error) {
+	return models.DefaultRequirementTypes(), nil
+}
+func (fakeRequirementApplication) SetTypeSettings(_ services.AuditActor, _ int, settings models.RequirementTypeSettings) (models.RequirementTypeSettings, error) {
+	return settings, nil
+}
+
+func (fakeRequirementApplication) KeySettings(int, int) (models.RequirementKeySettings, error) {
+	return models.RequirementKeySettings{}, nil
+}
+func (fakeRequirementApplication) SetKeySegment(services.AuditActor, int, string, string, bool) (models.RequirementKeySettings, error) {
+	return models.RequirementKeySettings{}, nil
+}
+
+func (fakeRequirementApplication) List(int, int, services.RequirementListFilter) ([]services.RequirementView, int, error) {
+	return []services.RequirementView{}, 0, nil
+}
+func (fakeRequirementApplication) ListTree(int, int) ([]services.RequirementView, error) {
+	return []services.RequirementView{}, nil
+}
+func (fakeRequirementApplication) ListKeys(int, int) ([]services.RequirementKeyView, error) {
+	return []services.RequirementKeyView{}, nil
+}
+func (fakeRequirementApplication) Get(int, int, int) (*services.RequirementView, error) {
+	return nil, services.ErrRequirementNotFound
+}
+func (fakeRequirementApplication) GetByPage(int, int, int) (*services.RequirementView, error) {
+	return nil, services.ErrRequirementNotFound
+}
+func (fakeRequirementApplication) Create(services.AuditActor, services.CreateRequirementInput) (*services.RequirementView, error) {
+	return &services.RequirementView{}, nil
+}
+func (fakeRequirementApplication) Promote(services.AuditActor, int, int, string, string, *int) (*services.RequirementView, error) {
+	return &services.RequirementView{}, nil
+}
+func (fakeRequirementApplication) Update(services.AuditActor, int, int, services.RequirementUpdateInput) (*services.RequirementView, error) {
+	return &services.RequirementView{}, nil
+}
+func (fakeRequirementApplication) Move(services.AuditActor, int, int, services.MoveRequirementInput) (*services.RequirementView, error) {
+	return &services.RequirementView{}, nil
+}
+func (fakeRequirementApplication) ListHistory(int, int, int) ([]models.RequirementHistoryEntry, error) {
+	return []models.RequirementHistoryEntry{}, nil
 }
 
 func TestCanonicalRoutesServeBothAuthenticationMounts(t *testing.T) {
@@ -1050,6 +1161,8 @@ func TestAuthenticationMountsRejectCrossedCredentials(t *testing.T) {
 		code       string
 	}{
 		{name: "session requires session", path: "/api/v2/users/me", status: 401, code: "authentication_required"},
+		{name: "group totals require a session", path: "/api/v2/items/groups?sum=story_points", status: 401, code: "authentication_required"},
+		{name: "group totals reject session at bearer mount", path: "/rest/api/v2/items/groups?sum=story_points", headers: map[string]string{"X-Test-Session": "valid"}, allowScope: true, status: 401, code: "authentication_required"},
 		{name: "session rejects bearer beside session", path: "/api/v2/users/me", headers: map[string]string{"X-Test-Session": "valid", "Authorization": "Bearer crw_valid"}, status: 401, code: "invalid_token"},
 		{name: "session public route rejects bearer", path: "/api/v2/openapi.json", headers: map[string]string{"Authorization": "Bearer crw_valid"}, status: 401, code: "invalid_token"},
 		{name: "bearer ignores session", path: "/rest/api/v2/users/me", headers: map[string]string{"X-Test-Session": "valid"}, allowScope: true, status: 401, code: "authentication_required"},
@@ -1304,6 +1417,7 @@ func newTestMuxWithCatalog(t *testing.T, allowScope bool, catalog catalogReader,
 	}
 	mux := http.NewServeMux()
 	configuration := configurationReader(fakeCatalogs{})
+	localizer, _ := catalog.(objectLocalizer)
 	if configured, ok := catalog.(configurationReader); ok {
 		configuration = configured
 	}
@@ -1363,6 +1477,14 @@ func newTestMuxWithCatalog(t *testing.T, allowScope bool, catalog catalogReader,
 	if configured, ok := catalog.(timeAccess); ok {
 		timeAccessDependency = configured
 	}
+	systemAdmins := systemAdministrator(fakeSystemAdmins{})
+	if configured, ok := catalog.(systemAdministrator); ok {
+		systemAdmins = configured
+	}
+	var proxyTrust proxyTrustDiagnostics
+	if configured, ok := catalog.(proxyTrustDiagnostics); ok {
+		proxyTrust = configured
+	}
 	sessionMiddleware := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-Test-Session") == "valid" {
@@ -1378,63 +1500,69 @@ func newTestMuxWithCatalog(t *testing.T, allowScope bool, catalog catalogReader,
 		tokenAuth = tokens[0]
 	}
 	err := RegisterRoutes(Deps{
-		Mux:                mux,
-		Tokens:             tokenAuth,
-		Users:              fakeUsers{user: user},
-		Statuses:           statuses,
-		Workflows:          fakeCatalogs{},
-		Configuration:      configuration,
-		Catalog:            catalog,
-		CatalogMutations:   fakeCatalogMutations{},
-		Workspaces:         fakeWorkspaces{},
-		ItemTemplates:      fakeItemTemplates{},
-		Labels:             labels,
-		Participants:       fakeParticipants{},
-		Items:              items,
-		Access:             access,
-		Preferences:        preferences,
-		Recurrence:         recurrence,
-		ItemDiagrams:       itemDiagrams,
-		Pages:              pages,
-		PageApplication:    pageApplicationDependency,
-		PageDiagrams:       pageDiagrams,
-		PageAccess:         pageAccessDependency,
-		PageLabels:         pageLabels,
-		CannedResponses:    fakeCannedResponses{},
-		PagePublication:    services.NewKnowledgePublicationService(nil),
-		Worklogs:           worklogs,
-		TimeAccess:         timeAccessDependency,
-		TimeProjects:       fakeTimeProjects{},
-		Timers:             fakeTimers{},
-		SystemAdmins:       fakeSystemAdmins{},
-		Groups:             fakeGroups{},
-		AdminUsers:         fakeAdminUsers{user: user},
-		AuditLogs:          repository.NewAuditLogRepository(nil),
-		AdminTokens:        &auth.TokenManager{},
-		AdminAuditor:       logger.NewAuditor(nil),
-		AdminTranslations:  objecttranslation.NewService(nil),
-		Comments:           fakeComments{},
-		CommentAccess:      fakeAccess{},
-		Attachments:        fakeAttachments{},
-		PageAttachments:    fakePageAttachments{},
-		Collections:        fakeCollections{},
-		Planning:           fakePlanning{},
-		MilestoneComments:  fakeMilestoneComments{},
-		MilestonePageLinks: fakeMilestonePageLinks{},
-		MilestoneActivity:  fakeMilestoneActivity{},
-		Links:              fakeLinks{},
-		AgentRuns:          fakeAgentRuns{},
-		AgentSkills:        fakeAgentSkills{},
-		ConditionSets:      fakeConditionSets{},
-		Governance:         fakeGovernance{},
-		Actions:            fakeActions{},
-		TestManagement:     services.NewTestManagementApplicationService(nil, nil),
-		Assets:             services.NewAssetApplicationService(nil, nil, nil, nil),
-		ItemApplication:    services.NewItemApplicationService(nil, nil, nil, nil, nil),
-		ItemDetail:         services.NewItemDetailApplicationService(nil, nil, nil, nil),
-		SessionMiddleware:  sessionMiddleware,
-		CORS:               NewCORS([]string{"https://app.example.test"}, false, true),
-		Concurrency:        fakeConcurrency{allow: true},
+		Mux:                    mux,
+		Tokens:                 tokenAuth,
+		Users:                  fakeUsers{user: user},
+		Statuses:               statuses,
+		Workflows:              fakeCatalogs{},
+		Configuration:          configuration,
+		Catalog:                catalog,
+		ObjectTranslations:     localizer,
+		CatalogMutations:       fakeCatalogMutations{},
+		Workspaces:             fakeWorkspaces{},
+		ItemTemplates:          fakeItemTemplates{},
+		Labels:                 labels,
+		Participants:           fakeParticipants{},
+		Items:                  items,
+		Access:                 access,
+		Preferences:            preferences,
+		Recurrence:             recurrence,
+		ItemDiagrams:           itemDiagrams,
+		Pages:                  pages,
+		PageApplication:        pageApplicationDependency,
+		PageDiagrams:           pageDiagrams,
+		PageAccess:             pageAccessDependency,
+		PageLabels:             pageLabels,
+		CannedResponses:        fakeCannedResponses{},
+		PagePublication:        services.NewKnowledgePublicationService(nil),
+		Worklogs:               worklogs,
+		SavedTimeReports:       fakeSavedTimeReports{},
+		TimeAccess:             timeAccessDependency,
+		TimeProjects:           fakeTimeProjects{},
+		Timers:                 fakeTimers{},
+		SystemAdmins:           systemAdmins,
+		Groups:                 fakeGroups{},
+		AdminUsers:             fakeAdminUsers{user: user},
+		AuditLogs:              repository.NewAuditLogRepository(nil),
+		AdminTokens:            &auth.TokenManager{},
+		AdminAuditor:           logger.NewAuditor(nil),
+		AdminTranslations:      objecttranslation.NewService(nil),
+		Comments:               fakeComments{},
+		CommentAccess:          fakeAccess{},
+		Attachments:            fakeAttachments{},
+		PageAttachments:        fakePageAttachments{},
+		Collections:            fakeCollections{},
+		Planning:               fakePlanning{},
+		MilestoneComments:      fakeMilestoneComments{},
+		MilestonePageLinks:     fakeMilestonePageLinks{},
+		MilestoneActivity:      fakeMilestoneActivity{},
+		Links:                  fakeLinks{},
+		SCMItemLinks:           fakeSCMItemLinks{},
+		SCMItemWorkflow:        fakeSCMItemWorkflow{},
+		AgentRuns:              fakeAgentRuns{},
+		AgentSkills:            fakeAgentSkills{},
+		ConditionSets:          fakeConditionSets{},
+		Governance:             fakeGovernance{},
+		Actions:                fakeActions{},
+		RequirementApplication: fakeRequirementApplication{},
+		TestManagement:         services.NewTestManagementApplicationService(nil, nil, nil),
+		Assets:                 services.NewAssetApplicationService(nil, nil, nil, nil),
+		ItemApplication:        services.NewItemApplicationService(nil, nil, nil, nil, nil),
+		ItemDetail:             services.NewItemDetailApplicationService(nil, nil, nil, nil),
+		SessionMiddleware:      sessionMiddleware,
+		Diagnostics:            proxyTrust,
+		CORS:                   NewCORS([]string{"https://app.example.test"}, false, true),
+		Concurrency:            fakeConcurrency{allow: true},
 	})
 	if err != nil {
 		t.Fatalf("register routes: %v", err)
