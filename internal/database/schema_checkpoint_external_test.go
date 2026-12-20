@@ -15,7 +15,7 @@ func TestValidateCanonicalSchemaCheckpointRefusesMalformedRank(t *testing.T) {
 	defer tdb.Close()
 
 	var workspaceID int
-	if err := tdb.QueryRow(`
+	if err := tdb.QueryRowWrite(`
 		INSERT INTO workspaces (name, key, active, is_personal)
 		VALUES ('Malformed checkpoint rank', 'MCR', true, false)
 		RETURNING id`).Scan(&workspaceID); err != nil {

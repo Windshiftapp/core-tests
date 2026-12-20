@@ -24,8 +24,7 @@ type QueryCountingDB struct {
 	texts   []string
 }
 
-// CountQueries wraps db so Query, QueryRow, QueryContext and QueryRowContext
-// calls are counted and recorded.
+// CountQueries records reads through both the default and explicit reader methods.
 func CountQueries(db database.Database) *QueryCountingDB {
 	return &QueryCountingDB{Database: db}
 }
@@ -87,4 +86,12 @@ func (c *QueryCountingDB) QueryContext(ctx context.Context, query string, args .
 func (c *QueryCountingDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	c.record(query)
 	return c.Database.QueryRowContext(ctx, query, args...)
+}
+
+func (c *QueryCountingDB) QueryReadContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return c.QueryContext(ctx, query, args...)
+}
+
+func (c *QueryCountingDB) QueryRowReadContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return c.QueryRowContext(ctx, query, args...)
 }

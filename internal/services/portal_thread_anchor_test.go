@@ -15,7 +15,7 @@ import (
 func seedAnchorChannel(t *testing.T, db database.Database, name, channelType, direction string) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(
+	if err := db.QueryRowWrite(
 		"INSERT INTO channels (name, type, direction, status) VALUES (?, ?, ?, 'disabled') RETURNING id",
 		name, channelType, direction,
 	).Scan(&id); err != nil {
@@ -28,7 +28,7 @@ func seedAnchorChannel(t *testing.T, db database.Database, name, channelType, di
 func seedAnchorCustomer(t *testing.T, db database.Database, email string) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(
+	if err := db.QueryRowWrite(
 		"INSERT INTO portal_customers (name, email, created_via) VALUES ('Customer', ?, 'agent') RETURNING id",
 		email,
 	).Scan(&id); err != nil {

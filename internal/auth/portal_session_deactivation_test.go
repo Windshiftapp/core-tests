@@ -23,13 +23,13 @@ func TestPortalSessionManagerRefusesDeactivatedCustomers(t *testing.T) {
 	ctx := context.Background()
 
 	var customerID int64
-	if err := db.QueryRowContext(ctx,
+	if err := db.QueryRowWriteContext(ctx,
 		`INSERT INTO portal_customers (name, email) VALUES ('Deactivation Subject', 'deact@test.local') RETURNING id`,
 	).Scan(&customerID); err != nil {
 		t.Fatalf("seed customer: %v", err)
 	}
 	var channelID int64
-	if err := db.QueryRowContext(ctx,
+	if err := db.QueryRowWriteContext(ctx,
 		`INSERT INTO channels (name, type, direction, status) VALUES ('deact-portal', 'portal', 'inbound', 'enabled') RETURNING id`,
 	).Scan(&channelID); err != nil {
 		t.Fatalf("seed channel: %v", err)

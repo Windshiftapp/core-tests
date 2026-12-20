@@ -27,7 +27,7 @@ func TestResolveForWorkspaceDelegatesToEffectiveConfig(t *testing.T) {
 	queryInt := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("query %q: %v", query, err)
 		}
 		return id

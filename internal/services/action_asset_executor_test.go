@@ -22,7 +22,7 @@ func TestUpdateAssetActionUsesSharedAssetMutationPipeline(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id

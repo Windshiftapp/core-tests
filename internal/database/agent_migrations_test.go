@@ -25,7 +25,7 @@ func TestMigration_AgentRuns_SchemaSanity(t *testing.T) {
 	}
 
 	var runID int
-	if err := db.QueryRow(`INSERT INTO agent_runs(workspace_id, item_id) VALUES (1, NULL) RETURNING id`).Scan(&runID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO agent_runs(workspace_id, item_id) VALUES (1, NULL) RETURNING id`).Scan(&runID); err != nil {
 		t.Fatalf("insert agent_run: %v", err)
 	}
 
@@ -109,7 +109,7 @@ func TestMigration_AgentConversations_SchemaSanity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var generalID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO agent_sessions(session_type, owner_user_id, title)
 		VALUES ('general', 10, 'General') RETURNING id
 	`).Scan(&generalID); err != nil {

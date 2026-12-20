@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"windshift/internal/database"
+	"windshift/internal/testutils"
 )
 
 // newTestDB builds a fully initialized Windshift schema on a throwaway SQLite
@@ -113,13 +114,9 @@ func seed(t *testing.T, db database.Database, table string, values map[string]an
 		holders = append(holders, "?")
 		args = append(args, zeroFor(c.typ))
 	}
-	var id int64
-	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING id",
+	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
 		table, strings.Join(names, ", "), strings.Join(holders, ", "))
-	if err := db.QueryRow(q, args...).Scan(&id); err != nil {
-		t.Fatalf("seed %s: %v", table, err)
-	}
-	return id
+	return int64(testutils.InsertID(t, db, q, args...))
 }
 
 func quoteIdent(s string) string { return `"` + s + `"` }

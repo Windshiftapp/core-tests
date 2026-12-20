@@ -40,7 +40,7 @@ func seedPortalAssetFixture(t *testing.T, cql string) portalAssetFixture {
 	insert := func(label, query string, args ...any) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", label, err)
 		}
 		return id

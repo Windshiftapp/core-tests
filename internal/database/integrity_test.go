@@ -96,7 +96,7 @@ func TestDatabaseIntegrity_CascadeDeletes(t *testing.T) {
 
 	// Create test items hierarchy: workspace -> item -> child item
 	var parentItemID int64
-	err := tdb.QueryRow(`
+	err := tdb.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, status_id, creator_id, frac_index)
 		VALUES (?, 1, 'Parent Item', ?, ?, '0|b1')
 		RETURNING id
@@ -286,7 +286,7 @@ func TestDatabaseIntegrity_HierarchicalData(t *testing.T) {
 
 	// Create hierarchical items: Root -> Level1 -> Level2
 	var rootID int64
-	if err := tdb.QueryRow(`
+	if err := tdb.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, status_id, path, frac_index)
 		VALUES (?, 1, 'Root Item', ?, '/', '0|c1')
 		RETURNING id
@@ -295,7 +295,7 @@ func TestDatabaseIntegrity_HierarchicalData(t *testing.T) {
 	}
 
 	var level1ID int64
-	if err := tdb.QueryRow(`
+	if err := tdb.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, status_id, parent_id, path, frac_index)
 		VALUES (?, 2, 'Level 1 Item', ?, ?, ?, '0|c2')
 		RETURNING id

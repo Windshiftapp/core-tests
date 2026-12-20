@@ -254,7 +254,7 @@ func TestEnsureJiraConfiguredScreenMapsSupportedFieldsInSourceOrder(t *testing.T
 	handler := NewJiraImportHandler(tdb.GetDatabase(), "jira-screen-test-secret-32-bytes", "", blobstore.Disabled())
 
 	var customFieldID int
-	if err := tdb.QueryRow(`
+	if err := tdb.QueryRowWrite(`
 		INSERT INTO custom_field_definitions (name, field_type, description, options)
 		VALUES ('Impact', 'text', '', '') RETURNING id
 	`).Scan(&customFieldID); err != nil {
@@ -336,7 +336,7 @@ func TestJiraWorkflowReviewLockBlocksImportedTransition(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := tdb.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+		if err := tdb.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -398,7 +398,7 @@ func TestEnsureJiraProjectScreensAssignsDefaultsAndItemTypeOverrides(t *testing.
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := tdb.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+		if err := tdb.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -519,7 +519,7 @@ func TestEnsureWorkflowsPreservesSourceIdentityGraphAndIssueTypeAssignment(t *te
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := tdb.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+		if err := tdb.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -685,7 +685,7 @@ func TestEnsureWorkflowsImportsSameStatusLoopTransition(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := tdb.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+		if err := tdb.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id

@@ -12,7 +12,7 @@ func TestV1MilestoneUpdateDistinguishesOmittedEmptyAndNull(t *testing.T) {
 	workspaceID, _ := CreateTestWorkspace(t, ts, "Milestone patch", "MPT")
 
 	var categoryID int
-	if err := ts.DB().QueryRow(
+	if err := ts.DB().QueryRowWrite(
 		"INSERT INTO milestone_categories (name, color) VALUES (?, ?) RETURNING id",
 		"API patch category", "#123456",
 	).Scan(&categoryID); err != nil {

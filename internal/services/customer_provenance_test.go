@@ -56,7 +56,7 @@ func TestPortalCustomerProvenanceDefaultPinsBackfill(t *testing.T) {
 	db := tdb.GetDatabase()
 
 	var customerID int64
-	if err := db.QueryRowContext(context.Background(),
+	if err := db.QueryRowWriteContext(context.Background(),
 		`INSERT INTO portal_customers (name, email) VALUES ('Legacy Row', 'legacy@test.local') RETURNING id`,
 	).Scan(&customerID); err != nil {
 		t.Fatalf("insert legacy-shaped row: %v", err)

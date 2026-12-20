@@ -20,10 +20,10 @@ func TestAssetReportBindingAvailableFailsClosedOnDrift(t *testing.T) {
 	}
 
 	var workspaceID, itemTypeID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Portal', 'PAB') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Portal', 'PAB') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
-	if err := db.QueryRow(`INSERT INTO item_types (name) VALUES ('Portal Asset Request') RETURNING id`).Scan(&itemTypeID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO item_types (name) VALUES ('Portal Asset Request') RETURNING id`).Scan(&itemTypeID); err != nil {
 		t.Fatalf("insert item type: %v", err)
 	}
 
@@ -68,7 +68,7 @@ func TestLoadAssetReportFieldsOnlyReturnsFieldsBoundToCreateScreen(t *testing.T)
 	insertID := func(label, query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", label, err)
 		}
 		return id

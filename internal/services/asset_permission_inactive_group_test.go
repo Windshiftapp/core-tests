@@ -18,7 +18,7 @@ func TestInactiveGroupDeniesAssetSetPermissions(t *testing.T) {
 	insertID := func(label, query string, args ...any) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", label, err)
 		}
 		return id

@@ -26,7 +26,7 @@ func TestReGoalWithHeadroomKeepsFirstBreach(t *testing.T) {
 	fixture.engine.SetClock(clock)
 
 	var lowPriority int
-	if err := fixture.db.QueryRow(`INSERT INTO priorities (name) VALUES ('SLA Low') RETURNING id`).Scan(&lowPriority); err != nil {
+	if err := fixture.db.QueryRowWrite(`INSERT INTO priorities (name) VALUES ('SLA Low') RETURNING id`).Scan(&lowPriority); err != nil {
 		t.Fatalf("insert low priority: %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestStaleBreachRunnerCannotDeleteRearmedJob(t *testing.T) {
 	fixture.engine.SetJobOwner("runner-a")
 
 	var lowPriority int
-	if err := fixture.db.QueryRow(`INSERT INTO priorities (name) VALUES ('SLA Low') RETURNING id`).Scan(&lowPriority); err != nil {
+	if err := fixture.db.QueryRowWrite(`INSERT INTO priorities (name) VALUES ('SLA Low') RETURNING id`).Scan(&lowPriority); err != nil {
 		t.Fatalf("insert low priority: %v", err)
 	}
 
@@ -329,7 +329,7 @@ func TestNoGoalCycleDoesNotAccrueWallClockElapsed(t *testing.T) {
 	fixture.engine.SetClock(clock)
 
 	var lowPriority int
-	if err := fixture.db.QueryRow(`INSERT INTO priorities (name) VALUES ('SLA Low') RETURNING id`).Scan(&lowPriority); err != nil {
+	if err := fixture.db.QueryRowWrite(`INSERT INTO priorities (name) VALUES ('SLA Low') RETURNING id`).Scan(&lowPriority); err != nil {
 		t.Fatalf("insert low priority: %v", err)
 	}
 

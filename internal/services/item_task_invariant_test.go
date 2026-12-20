@@ -278,7 +278,7 @@ func TestItemCopyRevalidatesTaskInvariant(t *testing.T) {
 func taskInvariantInsertID(t *testing.T, tdb *testutils.TestDB, query string, args ...any) int {
 	t.Helper()
 	var id int
-	if err := tdb.QueryRow(query, args...).Scan(&id); err != nil {
+	if err := tdb.QueryRowWrite(query, args...).Scan(&id); err != nil {
 		t.Fatalf("fixture insert: %v\nquery: %s", err, query)
 	}
 	return id

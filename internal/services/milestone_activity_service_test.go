@@ -42,7 +42,7 @@ func (p activityPages) History(_, _ int) ([]models.MilestonePageLinkEvent, error
 func activityInsert(t *testing.T, db database.Database, query string, args ...any) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+	if err := db.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return id

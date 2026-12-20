@@ -56,19 +56,19 @@ func newCustomerNoticeFixture(t *testing.T, configured bool) *customerNoticeFixt
 	db := tdb.GetDatabase()
 
 	var workspaceID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Notice WS', 'NOTICE') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Notice WS', 'NOTICE') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
 	var channelID int
-	if err := db.QueryRow(`INSERT INTO channels (name, type, direction, status) VALUES ('Support inbox', 'email', 'inbound', 'enabled') RETURNING id`).Scan(&channelID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction, status) VALUES ('Support inbox', 'email', 'inbound', 'enabled') RETURNING id`).Scan(&channelID); err != nil {
 		t.Fatalf("insert channel: %v", err)
 	}
 	var customerID int
-	if err := db.QueryRow(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Pat Customer', 'pat@example.test', 'email-intake') RETURNING id`).Scan(&customerID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Pat Customer', 'pat@example.test', 'email-intake') RETURNING id`).Scan(&customerID); err != nil {
 		t.Fatalf("insert portal customer: %v", err)
 	}
 	var itemID int
-	if err := db.QueryRow(`INSERT INTO items (workspace_id, workspace_item_number, title, description, channel_id, creator_portal_customer_id, frac_index) VALUES (?, 4, 'Broken login', 'd', ?, ?, ?) RETURNING id`,
+	if err := db.QueryRowWrite(`INSERT INTO items (workspace_id, workspace_item_number, title, description, channel_id, creator_portal_customer_id, frac_index) VALUES (?, 4, 'Broken login', 'd', ?, ?, ?) RETURNING id`,
 		workspaceID, channelID, customerID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
 		t.Fatalf("insert item: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestSendAutomationNoticeThreadsForPortalTicket(t *testing.T) {
 func (f *customerNoticeFixture) portalChannelID(t *testing.T) int {
 	t.Helper()
 	var id int
-	if err := f.db.QueryRow(`INSERT INTO channels (name, type, direction, status) VALUES ('Portal', 'portal', 'inbound', 'enabled') RETURNING id`).Scan(&id); err != nil {
+	if err := f.db.QueryRowWrite(`INSERT INTO channels (name, type, direction, status) VALUES ('Portal', 'portal', 'inbound', 'enabled') RETURNING id`).Scan(&id); err != nil {
 		t.Fatalf("insert portal channel: %v", err)
 	}
 	return id

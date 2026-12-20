@@ -15,7 +15,7 @@ import (
 func actionItemInsertID(t *testing.T, db database.Database, query string, args ...interface{}) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+	if err := db.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 		t.Fatalf("fixture insert: %v", err)
 	}
 	return id

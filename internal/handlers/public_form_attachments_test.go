@@ -36,7 +36,7 @@ func newPublicFormAttachmentFixture(t *testing.T, attachmentPath string, allowAt
 	insertID := func(label, query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := tdb.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := tdb.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", label, err)
 		}
 		return id

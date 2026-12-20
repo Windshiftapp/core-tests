@@ -165,7 +165,7 @@ func TestAssetGraphStopsAtTwoHops(t *testing.T) {
 func TestAssetGraphFindsCustomFieldReferences(t *testing.T) {
 	app, db, userID, setID, typeID := assetGraphFixture(t)
 	var fieldID int
-	if err := db.QueryRow("INSERT INTO custom_field_definitions (name, field_type) VALUES ('Graph ref', 'asset') RETURNING id").Scan(&fieldID); err != nil {
+	if err := db.QueryRowWrite("INSERT INTO custom_field_definitions (name, field_type) VALUES ('Graph ref', 'asset') RETURNING id").Scan(&fieldID); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.repo.ReplaceAssetTypeFields(typeID, []repository.AssetTypeFieldAssignment{{CustomFieldID: fieldID}}); err != nil {

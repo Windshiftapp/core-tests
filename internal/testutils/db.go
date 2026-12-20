@@ -89,7 +89,10 @@ func CreateFreshDB(t *testing.T, inMemory bool) *TestDB {
 func InsertID(t testing.TB, db database.Database, query string, args ...any) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRowWrite(strings.TrimSpace(query)+" RETURNING id", args...).Scan(&id); err != nil {
+	err := database.WithTx(db, func(tx database.Tx) error {
+		return tx.QueryRow(strings.TrimSpace(query)+" RETURNING id", args...).Scan(&id)
+	})
+	if err != nil {
 		t.Fatalf("insert fixture: %v\nquery: %s", err, query)
 	}
 	return id

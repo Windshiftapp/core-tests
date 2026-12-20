@@ -24,7 +24,7 @@ func TestStableCurrentWatermarkWaitsForEarlierPostgresWriter(t *testing.T) {
 	}
 	defer func() { _ = writer.Rollback() }()
 	var changeID int64
-	if err := writer.QueryRow(
+	if err := writer.QueryRowWrite(
 		"INSERT INTO item_change_log (item_id, workspace_id, change_type) VALUES (?, ?, ?) RETURNING id",
 		7,
 		3,

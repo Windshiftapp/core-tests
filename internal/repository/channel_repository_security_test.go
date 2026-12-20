@@ -29,7 +29,7 @@ func newChannelRepositoryTestDB(t *testing.T) database.Database {
 func insertTestChannel(t *testing.T, db database.Database, channelType, direction, status, config string, isDefault bool) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, is_default, config)
 		VALUES ('test', ?, ?, ?, ?, ?) RETURNING id
 	`, channelType, direction, status, isDefault, config).Scan(&id); err != nil {
@@ -152,7 +152,7 @@ func TestInlineOAuthStateUsesNullableProviderAndIsSingleUse(t *testing.T) {
 func TestDefaultChannelUniquePerRoute(t *testing.T) {
 	db := newChannelRepositoryTestDB(t)
 	insertTestChannel(t, db, "widget", "outbound", "enabled", `{}`, true)
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, is_default, config)
 		VALUES ('second', 'widget', 'outbound', 'enabled', true, '{}') RETURNING id
 	`).Scan(new(int)); err == nil {
@@ -197,7 +197,7 @@ func TestAddManagerReportsConflictNoOp(t *testing.T) {
 	db := newChannelRepositoryTestDB(t)
 	channelID := insertTestChannel(t, db, "form", "inbound", "enabled", `{}`, false)
 	var userID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name)
 		VALUES ('manager@example.com', 'manager', 'Channel', 'Manager') RETURNING id
 	`).Scan(&userID); err != nil {
@@ -226,13 +226,13 @@ func TestInactiveGroupCannotManageChannel(t *testing.T) {
 	db := newChannelRepositoryTestDB(t)
 	channelID := insertTestChannel(t, db, "portal", "inbound", "enabled", `{}`, false)
 	var userID, groupID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name)
 		VALUES ('inactive-manager@example.com', 'inactive-manager', 'Inactive', 'Manager') RETURNING id
 	`).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	if err := db.QueryRow(`INSERT INTO groups (name, is_active) VALUES ('Inactive managers', false) RETURNING id`).Scan(&groupID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO groups (name, is_active) VALUES ('Inactive managers', false) RETURNING id`).Scan(&groupID); err != nil {
 		t.Fatalf("insert group: %v", err)
 	}
 	if _, err := db.ExecWrite(`INSERT INTO group_members (group_id, user_id) VALUES (?, ?)`, groupID, userID); err != nil {
@@ -282,14 +282,14 @@ func TestUserManagesAnyIncludesDirectAndActiveGroupAssignmentsButExcludesDefault
 		"direct@example.com":       &directUserID,
 		"group@example.com":        &groupUserID,
 	} {
-		if err := db.QueryRow(`
+		if err := db.QueryRowWrite(`
 			INSERT INTO users (email, username, first_name, last_name)
 			VALUES (?, ?, 'Channel', 'Manager') RETURNING id
 		`, email, email).Scan(target); err != nil {
 			t.Fatalf("insert user %s: %v", email, err)
 		}
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO groups (name, is_active)
 		VALUES ('Active managers', true) RETURNING id
 	`).Scan(&groupID); err != nil {
@@ -343,7 +343,7 @@ func TestFindAllHidesDefaultChannelsFromNonAdminManagers(t *testing.T) {
 	managedChannelID := insertTestChannel(t, db, "form", "inbound", "enabled", `{}`, false)
 
 	var userID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name)
 		VALUES ('default-manager@example.com', 'default-manager', 'Default', 'Manager')
 		RETURNING id
@@ -384,14 +384,14 @@ func TestCountManagersIgnoresGroupsWithoutActiveMembers(t *testing.T) {
 	db := newChannelRepositoryTestDB(t)
 	channelID := insertTestChannel(t, db, "portal", "inbound", "enabled", `{}`, false)
 	var userID, groupID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name, is_active)
 		VALUES ('inactive-member@example.com', 'inactive-member', 'Inactive', 'Member', false)
 		RETURNING id
 	`).Scan(&userID); err != nil {
 		t.Fatalf("insert inactive user: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO groups (name, is_active)
 		VALUES ('Empty managers', true) RETURNING id
 	`).Scan(&groupID); err != nil {
@@ -509,13 +509,13 @@ func TestRequestTypeDeleteCleansPortalReferenceWithoutDroppingUnknownConfig(t *t
 	db := newChannelRepositoryTestDB(t)
 	channelID := insertTestChannel(t, db, "portal", "inbound", "enabled", `{}`, false)
 	var workspaceID, itemTypeID, requestTypeID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Cleanup', 'CLN') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Cleanup', 'CLN') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
-	if err := db.QueryRow(`INSERT INTO item_types (name) VALUES ('Cleanup Type') RETURNING id`).Scan(&itemTypeID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO item_types (name) VALUES ('Cleanup Type') RETURNING id`).Scan(&itemTypeID); err != nil {
 		t.Fatalf("insert item type: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO request_types (channel_id, name, item_type_id, workspace_id)
 		VALUES (?, 'Cleanup Request', ?, ?) RETURNING id
 	`, channelID, itemTypeID, workspaceID).Scan(&requestTypeID); err != nil {

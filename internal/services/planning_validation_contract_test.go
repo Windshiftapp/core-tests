@@ -27,7 +27,7 @@ func TestPlanningServiceCentralValidation(t *testing.T) {
 	service := NewPlanningService(db)
 
 	var workspaceID int
-	if err := db.QueryRow(
+	if err := db.QueryRowWrite(
 		"INSERT INTO workspaces (name, key, active) VALUES (?, ?, ?) RETURNING id",
 		"Planning validation", "PV", true,
 	).Scan(&workspaceID); err != nil {
