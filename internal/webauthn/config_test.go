@@ -14,7 +14,6 @@ func TestNewConfigAcceptsLocalAndDottedRPIDs(t *testing.T) {
 		rpID string
 	}{
 		{name: "localhost", rpID: "localhost"},
-		{name: "IPv4 address", rpID: "192.0.2.10"},
 		{name: "dotted homelab name", rpID: "windshift.home.arpa"},
 		{name: "public domain", rpID: "windshift.example.com"},
 	}
@@ -175,6 +174,38 @@ func TestNewConfigRejectsNonOriginAllowedHostURLs(t *testing.T) {
 			})
 			if err == nil {
 				t.Fatalf("NewConfig() accepted non-origin allowed host %q", tt.allowedHost)
+			}
+		})
+	}
+}
+
+// WebAuthn requires the relying-party ID to be a domain, so an IP address is a
+// typed, optional-capability failure: the server keeps running with passkeys
+// disabled, like a single-label hostname.
+func TestNewConfigClassifiesIPAddressRPIDAsOptionalCapabilityError(t *testing.T) {
+	t.Parallel()
+
+	for _, rpID := range []string{"192.0.2.10", "2001:db8::1"} {
+		rpID := rpID
+		t.Run(rpID, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := NewConfig(Options{
+				RPID:        rpID,
+				RPName:      "Windshift Test",
+				Origins:     []string{"https://example.test"},
+				EnableHTTPS: true,
+			})
+			if err == nil {
+				t.Fatalf("NewConfig(%q) returned nil error", rpID)
+			}
+
+			var invalidRPIDErr *InvalidRPIDError
+			if !errors.As(err, &invalidRPIDErr) {
+				t.Fatalf("error = %T %v, want InvalidRPIDError", err, err)
+			}
+			if invalidRPIDErr.RPID != rpID {
+				t.Fatalf("InvalidRPIDError.RPID = %q, want %q", invalidRPIDErr.RPID, rpID)
 			}
 		})
 	}

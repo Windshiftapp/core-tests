@@ -75,7 +75,12 @@ func TestHandlerExposesDatabaseBackedWindshiftMetrics(t *testing.T) {
 
 	metrics := New(db, "")
 	body := scrape(t, metrics.Handler())
-	assertMetricContains(t, body, `go_sql_open_connections{db_name="windshift"}`)
+	if db.Engine == "postgres" {
+		assertMetricContains(t, body, `go_sql_open_connections{db_name="windshift_shared"}`)
+	} else {
+		assertMetricContains(t, body, `go_sql_open_connections{db_name="windshift_reader"}`)
+		assertMetricContains(t, body, `go_sql_open_connections{db_name="windshift_writer"}`)
+	}
 	assertMetricContains(t, body, "windshift_agent_run_queue_depth 1")
 	assertMetricContains(t, body, "windshift_agent_runs_in_flight 1")
 	assertMetricContains(t, body, `windshift_agent_run_outcomes{outcome="succeeded"} 1`)

@@ -18,7 +18,7 @@ func TestLoadMaxUserStreams(t *testing.T) {
 	}{
 		{name: "default leaves room for several tabs", want: 32},
 		{name: "explicit flag", args: []string{"--max-user-streams=12"}, want: 12},
-		{name: "environment overrides the flag", args: []string{"--max-user-streams=12"}, env: "5", want: 5},
+		{name: "flag overrides the environment", args: []string{"--max-user-streams=12"}, env: "5", want: 12},
 		{name: "zero disables the cap", env: "0", want: 0},
 	}
 

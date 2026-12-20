@@ -54,6 +54,24 @@ func (brokenDatabase) QueryContext(ctx context.Context, query string, args ...an
 func (brokenDatabase) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	panic("not implemented")
 }
+func (brokenDatabase) QueryReadContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return nil, errors.New("database unavailable")
+}
+func (brokenDatabase) QueryRowReadContext(ctx context.Context, query string, args ...any) *sql.Row {
+	panic("not implemented")
+}
+func (brokenDatabase) QueryWrite(query string, args ...any) (*sql.Rows, error) {
+	return nil, errors.New("database unavailable")
+}
+func (brokenDatabase) QueryWriteContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return nil, errors.New("database unavailable")
+}
+func (brokenDatabase) QueryRowWrite(query string, args ...any) *sql.Row {
+	panic("not implemented")
+}
+func (brokenDatabase) QueryRowWriteContext(ctx context.Context, query string, args ...any) *sql.Row {
+	panic("not implemented")
+}
 func (brokenDatabase) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	return nil, errors.New("database unavailable")
 }
@@ -67,9 +85,12 @@ func (brokenDatabase) Begin() (database.Tx, error) { return nil, errors.New("dat
 func (brokenDatabase) BeginTx(ctx context.Context, opts *sql.TxOptions) (database.Tx, error) {
 	return nil, errors.New("database unavailable")
 }
-func (brokenDatabase) Close() error          { return nil }
-func (brokenDatabase) Initialize() error     { return nil }
-func (brokenDatabase) GetDB() *sql.DB        { return nil }
+func (brokenDatabase) Close() error      { return nil }
+func (brokenDatabase) Initialize() error { return nil }
+func (brokenDatabase) GetDB() *sql.DB    { return nil }
+func (brokenDatabase) NamedPools() []database.NamedPool {
+	return nil
+}
 func (brokenDatabase) GetDriverName() string { return "sqlite" }
 
 // fakeClock drives the collector's refresh interval without sleeping.

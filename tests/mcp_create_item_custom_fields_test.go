@@ -44,7 +44,7 @@ func TestMCP_CreateItemRejectsInvalidCustomFieldValue(t *testing.T) {
 	key := strconv.Itoa(fieldID)
 
 	var rejected map[string]string
-	callTool(t, session, "create_item", map[string]interface{}{
+	callToolError(t, session, "create_item", map[string]interface{}{
 		"workspace_id":        w.Alpha.ID,
 		"title":               "mcp-create-cfv-invalid",
 		"custom_field_values": map[string]interface{}{key: "28.02.2026"},

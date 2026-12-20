@@ -26,7 +26,7 @@ func TestSSHWorkflowOpensWorkspaceBoardAndQuits(t *testing.T) {
 
 	server, err := wish.NewServer(
 		wish.WithHostKeyPath(t.TempDir()+"/id_ed25519"),
-		wish.WithMiddleware(wishbubbletea.Middleware(NewTUIHandler(api.URL, nil))),
+		wish.WithMiddleware(wishbubbletea.Middleware(NewTUIHandler(api.URL, nil, nil))),
 	)
 	if err != nil {
 		t.Fatalf("create SSH server: %v", err)

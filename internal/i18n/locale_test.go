@@ -8,6 +8,7 @@ import (
 )
 
 func TestNormalize(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		tag  string
@@ -16,6 +17,8 @@ func TestNormalize(t *testing.T) {
 		{name: "empty defaults to english", tag: "", want: "en"},
 		{name: "exact match", tag: "en", want: "en"},
 		{name: "case insensitive", tag: "EN", want: "en"},
+		{name: "Australian English", tag: "en_au", want: "en-AU"},
+		{name: "other English regions", tag: "en-GB", want: "en"},
 		{name: "region specific exact", tag: "pt-BR", want: "pt-BR"},
 		{name: "underscore separator", tag: "pt_BR", want: "pt-BR"},
 		{name: "region falls back to base language", tag: "de-AT", want: "de"},
@@ -24,8 +27,11 @@ func TestNormalize(t *testing.T) {
 		{name: "korean region", tag: "ko-KR", want: "ko"},
 		{name: "french region", tag: "fr-CA", want: "fr"},
 		{name: "italian exact", tag: "it", want: "it"},
+		{name: "japanese region", tag: "ja-JP", want: "ja"},
 		{name: "polish exact", tag: "pl", want: "pl"},
 		{name: "polish region", tag: "pl-PL", want: "pl"},
+		{name: "dutch exact", tag: "nl", want: "nl"},
+		{name: "dutch region", tag: "nl-NL", want: "nl"},
 		{name: "unknown locale defaults to english", tag: "xx", want: "en"},
 		{name: "whitespace trimmed", tag: "  de  ", want: "de"},
 	}
@@ -39,11 +45,10 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestSupported(t *testing.T) {
+	t.Parallel()
 	locales := Supported()
-	// Pinned to the shipped set; update alongside a new locale. The backend
-	// derives this from the generated date-format table, which mirrors the
-	// frontend's SUPPORTED_LOCALES.
-	want := []string{"ar", "de", "en", "es", "fa", "fr", "it", "ko", "pl", "pt-BR", "ru", "zh-CN"}
+	// Keep the shipped set in sync with the frontend's SUPPORTED_LOCALES.
+	want := []string{"ar", "de", "en", "en-AU", "es", "fa", "fr", "it", "ja", "ko", "nl", "pl", "pt-BR", "ru", "uk", "zh-CN"}
 	if !slices.Equal(locales, want) {
 		t.Fatalf("Supported() = %v, want %v", locales, want)
 	}

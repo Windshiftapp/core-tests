@@ -93,45 +93,8 @@ func TestProbe(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	err := Probe(context.Background(), server.URL)
+	err := Probe(context.Background(), nil, server.URL)
 	if err == nil {
 		t.Fatal("Probe() error = nil, want a non-nil error for a non-2xx response")
-	}
-}
-
-func TestDefaultProbeTarget(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name        string
-		port        string
-		contextPath string
-		want        string
-	}{
-		{
-			name: "defaults",
-			want: "http://127.0.0.1:8080/readyz",
-		},
-		{
-			name: "custom port",
-			port: "9090",
-			want: "http://127.0.0.1:9090/readyz",
-		},
-		{
-			name:        "context path",
-			port:        "9090",
-			contextPath: "/windshift/",
-			want:        "http://127.0.0.1:9090/windshift/readyz",
-		},
-	}
-
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := DefaultProbeTarget(tt.port, tt.contextPath); got != tt.want {
-				t.Fatalf("DefaultProbeTarget() = %q, want %q", got, tt.want)
-			}
-		})
 	}
 }

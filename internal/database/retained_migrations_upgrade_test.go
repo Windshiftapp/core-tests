@@ -409,6 +409,112 @@ func TestMigration_WorkflowTransitionScreen_AddsColumn(t *testing.T) {
 	}
 }
 
+func TestMigration_WorkspaceHTTPKeepsAssignedResourcesUnowned(t *testing.T) {
+	t.Parallel()
+	tdb := testutils.CreateTestDB(t, false)
+	data := tdb.SeedTestData(t)
+	// Recreate a pre-ownership installation with two single-workspace assignments.
+	for _, statement := range []string{
+		`ALTER TABLE action_capabilities DROP COLUMN owner_workspace_id`,
+		`ALTER TABLE action_credentials DROP COLUMN owner_workspace_id`,
+		`DELETE FROM schema_migrations WHERE version IN ('20261216_action_capability_owner','20261216_action_credential_owner')`,
+		`INSERT INTO action_capabilities (name, capability_type, config, applies_to_all_workspaces) VALUES ('legacy client', 'http_client', '{}', false)`,
+		`INSERT INTO action_credentials (name, credential_type, encrypted_secret, applies_to_all_workspaces) VALUES ('legacy token', 'api_key', 'ciphertext', false)`,
+	} {
+		if _, err := tdb.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tdb.Exec(`INSERT INTO action_capability_workspaces (capability_id,workspace_id) SELECT id, ? FROM action_capabilities WHERE name='legacy client'`, data.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdb.Exec(`INSERT INTO action_credential_workspaces (credential_id,workspace_id) SELECT id, ? FROM action_credentials WHERE name='legacy token'`, data.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tdb.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`SELECT COUNT(*) FROM action_capabilities c JOIN action_capability_workspaces w ON w.capability_id=c.id WHERE c.name='legacy client' AND c.owner_workspace_id IS NULL`,
+		`SELECT COUNT(*) FROM action_credentials c JOIN action_credential_workspaces w ON w.credential_id=c.id WHERE c.name='legacy token' AND c.owner_workspace_id IS NULL`,
+	} {
+		if countFixtureRows(t, tdb, query) != 1 {
+			t.Fatalf("legacy assignment lost or granted ownership: %s", query)
+		}
+	}
+}
+
+func TestIssueSyncProgressUpgrade(t *testing.T) {
+	t.Parallel()
+	db := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("ALTER TABLE issue_sync_configs DROP COLUMN sync_progress"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM schema_migrations WHERE version = ?", "20261216_issue_sync_progress"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	db.AssertColumnExists(t, "issue_sync_configs", "sync_progress")
+}
+
+func TestIssueSyncBackfillIndexUpgrade(t *testing.T) {
+	t.Parallel()
+	db := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = db.Close() })
+	const index = "idx_issue_sync_items_pending_backfill"
+	db.AssertIndexExists(t, index)
+	if _, err := db.Exec("DROP INDEX " + index); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM schema_migrations WHERE version = ?", "20261216_issue_sync_pending_backfill_index"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	db.AssertIndexExists(t, index)
+}
+
+func TestUserItemActivityRecencyUpgrade(t *testing.T) {
+	t.Parallel()
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	db := tdb.GetDatabase()
+	check := func() {
+		t.Helper()
+		for name, want := range map[string]bool{
+			"idx_user_item_activities_recent":      true,
+			"idx_user_item_activities_item_id":     true,
+			"idx_user_item_activities_user_id":     false,
+			"idx_user_item_activities_last_viewed": false,
+		} {
+			if got := indexExists(t, db, name); got != want {
+				t.Fatalf("index %s present = %t, want %t", name, got, want)
+			}
+		}
+	}
+	check()
+	for _, stmt := range []string{
+		`DROP INDEX idx_user_item_activities_recent`,
+		`CREATE INDEX idx_user_item_activities_user_id ON user_item_activities(user_id)`,
+		`CREATE INDEX idx_user_item_activities_last_viewed ON user_item_activities(last_activity_at)`,
+		`DELETE FROM schema_migrations WHERE version = '20261216_user_item_activity_recency'`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := tdb.Initialize(); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+}
+
 // TestCompactCatalogContainsExactlyRetainedMigrations pins the squashed
 // catalog: the fresh-install baseline marker plus the retained post-0.8.5
 // upgrades, in catalog order.
@@ -454,6 +560,10 @@ func TestCompactCatalogContainsExactlyRetainedMigrations(t *testing.T) {
 		"20260905_notification_delivery_keys",
 		"20260911_theme_logo_url",
 		"20260911_bdd_test_case_format",
+		"20260915_requirements",
+		"20260916_tests_link_type_page",
+		"20260916_test_coverage_requirement_types",
+		"20260916_requirement_typed_links",
 		"20260918_workspaces_personal_owner_uniqueness",
 		"20260918_kb_events",
 		"20260923_email_intake_rate_limit",
@@ -543,6 +653,76 @@ func TestCompactCatalogContainsExactlyRetainedMigrations(t *testing.T) {
 		"20261121_item_due_reminders_delivered",
 		"20261121_theme_branding",
 		"20261122_plane_import_mappings",
+		"20261113_sso_github_organization",
+		"20261113_customer_resource_access",
+		"20261123_action_definition_revisions",
+		"20261123_active_timer_nullable_project",
+		"20261124_time_worklog_drafts",
+		"20261113_operator_usage",
+		"20261125_session_remember_me",
+		"20261126_board_publication_governance",
+		"20261126_board_portal_placements",
+		"20261127_time_project_currency",
+		"20261127_domain_event_claimable_index",
+		"20261128_items_active_list_indexes",
+		"20261129_items_workspace_activity_index",
+		"20261130_screen_field_placement",
+		"20261201_drop_redundant_item_key_indexes",
+		"20261202_drop_unique_covered_indexes",
+		"20261203_priorities_single_default",
+		"20261204_email_sender_authentication",
+		"20261205_email_reply_keys",
+		"20261205_postgres_schema_authority",
+		"20261206_agent_binding_creator_nullable",
+		"20261206_email_reply_key_marker",
+		"20261207_board_configuration_ownership",
+		"20261208_item_type_membership_authority",
+		"20261209_notification_setting_unique",
+		"20261210_email_reply_outbox_pending_index",
+		"20261211_collection_default_sort",
+		"20261212_jira_csv_people",
+		"20261212_postgres_cover_ranked_item_page",
+		"20261213_screen_field_hint",
+		"20261213_time_worklog_request_keys",
+		"20261214_workspace_assignee_restriction",
+		"20261215_scm_pr_body_processing",
+		"20261216_scm_github_app_manifest",
+		"20261216_setup_wizard_state",
+		"20261217_item_history_iteration_membership",
+		"20261218_scm_webhook_pending_cleanup",
+		"20261218_issue_comment_backfill_pending",
+		"20261218_setup_wizard_workspace_id",
+		"20261219_action_triggers",
+		"20261219_action_execution_trigger_position",
+		"20261219_scm_link_head_sha",
+		"20261219_action_trigger_mark_position",
+		"20261220_agent_pr_reviews",
+		"20261221_collections_search_name",
+		"20261228_request_type_field_hidden",
+		"20261229_repair_time_project_customers",
+		"20261230_general_chat_drafts",
+		"20261208_e2b_runner_pool",
+		"20261209_e2b_pending_delete",
+		"20261210_e2b_run_token",
+		"20261211_e2b_creation_id",
+		"20270101_saved_time_reports",
+		"20261213_theme_colors_favicon",
+		"20261213_workspace_agent_pr_trigger",
+		"20261214_requirement_demotion",
+		"20261214_requirement_key_segment",
+		"20261214_requirement_types",
+		"20261215_saml_consumed_assertions",
+		"20261215_issue_comment_outbox",
+		"20261215_workspace_tests_navigation",
+		"20261215_notification_inbox_utc_timeline_index",
+		"20261216_action_capability_owner",
+		"20261216_action_credential_owner",
+		"20261216_performance_audit_indexes",
+		"20261216_remove_webhook_collection_scope",
+		"20261216_issue_sync_pending_backfill_index",
+		"20261216_issue_sync_progress",
+		"20261216_user_item_activity_recency",
+		"20261218_approval_trigger_nullable",
 	}
 	if len(database.Catalog) != len(want) {
 		t.Fatalf("catalog length = %d, want %d", len(database.Catalog), len(want))

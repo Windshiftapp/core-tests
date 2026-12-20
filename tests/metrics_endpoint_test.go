@@ -10,7 +10,8 @@ import (
 )
 
 func TestMetricsEndpointIsPublicAndUsesRoutePatterns(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	dbType := GetDBType()
+	server, _ := StartTestServer(t, dbType)
 
 	healthResponse := makeAnonymousRequest(t, server, http.MethodGet, "/healthz")
 	_, _ = io.Copy(io.Discard, healthResponse.Body)
@@ -32,14 +33,24 @@ func TestMetricsEndpointIsPublicAndUsesRoutePatterns(t *testing.T) {
 		t.Fatalf("Content-Type = %q, want Prometheus text format", got)
 	}
 	text := string(body)
-	for _, metric := range []string{
+	wantMetrics := []string{
 		"go_goroutines ",
 		"windshift_process_open_fds ",
-		`go_sql_open_connections{db_name="windshift"}`,
 		`windshift_http_requests_total{method="GET",route="/healthz",status_code="200"} 1`,
 		"windshift_agent_run_queue_depth 0",
 		"windshift_agent_runs_in_flight 0",
-	} {
+	}
+	// The DB stats collector is registered once per physical pool: SQLite
+	// exposes separate reader and writer pools, Postgres a single shared pool.
+	if dbType == "sqlite" {
+		wantMetrics = append(wantMetrics,
+			`go_sql_open_connections{db_name="windshift_reader"}`,
+			`go_sql_open_connections{db_name="windshift_writer"}`,
+		)
+	} else {
+		wantMetrics = append(wantMetrics, `go_sql_open_connections{db_name="windshift_shared"}`)
+	}
+	for _, metric := range wantMetrics {
 		if !strings.Contains(text, metric) {
 			t.Fatalf("metrics do not contain %q\n%s", metric, text)
 		}

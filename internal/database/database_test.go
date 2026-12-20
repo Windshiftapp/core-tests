@@ -36,10 +36,14 @@ func TestDatabase_Initialize_FreshDatabase(t *testing.T) {
 	tdb.AssertForeignKeyEnabled(t)
 
 	// Verify core indexes exist
+	// Verify core indexes exist. The unique-constraint-backed lookup indexes
+	// (for example users.email) were removed by
+	// 20261202_drop_unique_covered_indexes, so probe a remaining explicit index
+	// on each table instead.
 	coreIndexes := []string{
 		"idx_items_workspace_id",
-		"idx_users_email",
-		"idx_system_settings_key",
+		"idx_users_scim_managed",
+		"idx_system_settings_category",
 		"idx_statuses_category_id",
 	}
 

@@ -13,6 +13,7 @@ import (
 	"windshift/internal/cacheutil"
 	"windshift/internal/database"
 	"windshift/internal/testutils"
+	"windshift/internal/utils"
 )
 
 const sessionValidationTestIP = "198.51.100.10"
@@ -372,6 +373,60 @@ func TestSessionValidationSingleflightCoalescesConcurrentMisses(t *testing.T) {
 	}
 }
 
+// A coalesced validation load runs under the leader's request context. When
+// that request is canceled mid-load, the cancellation must not surface as an
+// authentication failure for the requests that joined it.
+func TestSessionValidationCanceledLeaderDoesNotFailCoalescedWaiter(t *testing.T) {
+	baseDB, _, session := newSessionValidationTestManager(t, time.Minute)
+	gatedDB := &gatedQueryDatabase{
+		Database: baseDB,
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	manager := NewSessionManagerWithValidationCacheTTL(
+		gatedDB,
+		false,
+		false,
+		nil,
+		"test-cookie-secret",
+		"strict",
+		time.Minute,
+	)
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderResult := make(chan error, 1)
+	go func() {
+		_, err := manager.ValidateSessionContext(leaderCtx, session.Token, sessionValidationTestIP)
+		leaderResult <- err
+	}()
+	<-gatedDB.entered
+
+	waiterResult := make(chan error, 1)
+	go func() {
+		_, err := manager.ValidateSessionContext(context.Background(), session.Token, sessionValidationTestIP)
+		waiterResult <- err
+	}()
+	// Let the waiter join the leader's in-flight load before it is canceled.
+	<-time.After(25 * time.Millisecond)
+	cancelLeader()
+
+	if err := <-leaderResult; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled leader error = %v, want context.Canceled", err)
+	}
+	close(gatedDB.release)
+	if err := <-waiterResult; err != nil {
+		t.Fatalf("coalesced waiter error = %v, want nil", err)
+	}
+
+	stats := manager.SessionValidationCacheStats()
+	if stats.CoalescedWaiters == 0 {
+		t.Fatalf("expected the waiter to coalesce with the leader, stats = %+v", stats)
+	}
+	if stats.CanceledLoadRetries == 0 {
+		t.Fatalf("expected the waiter to retry the canceled load, stats = %+v", stats)
+	}
+}
+
 // NewSessionManagerWithNamedValidationCacheTTL creates a session manager whose
 // validation cache has an explicit diagnostics name. The SSH server uses it so
 // the HTTP and SSH allocations remain independently visible.
@@ -379,8 +434,7 @@ func NewSessionManagerWithNamedValidationCacheTTL(db database.Database, useSecur
 	return newSessionManagerWithValidationCache(
 		db,
 		useSecureCookies,
-		useProxy,
-		additionalProxies,
+		utils.NewTrustPolicy(useProxy, false, additionalProxies, nil),
 		cookieSecret,
 		ipBinding,
 		validationCacheTTL,

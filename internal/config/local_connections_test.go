@@ -17,7 +17,8 @@ func TestLoadAllowLocalConnections(t *testing.T) {
 		{name: "allowed by default", want: true},
 		{name: "explicitly disallowed by CLI", args: []string{"--allow-local-connections=false"}, want: false},
 		{name: "explicitly disallowed by environment", env: "false", want: false},
-		{name: "environment overrides CLI", args: []string{"--allow-local-connections=false"}, env: "true", want: true},
+		{name: "CLI blocks connections allowed by environment", args: []string{"--allow-local-connections=false"}, env: "true", want: false},
+		{name: "explicit default overrides environment", args: []string{"--allow-local-connections=true"}, env: "false", want: true},
 	}
 
 	for _, tt := range tests {

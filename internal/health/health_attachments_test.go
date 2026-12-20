@@ -41,14 +41,20 @@ func TestReadinessHealthy(t *testing.T) {
 	}
 }
 
-func TestReadinessAttachmentUnavailable(t *testing.T) {
+func TestReadinessAttachmentDegraded(t *testing.T) {
 	h := NewHandler(fakeDB{}, &fakeAttachment{enabled: true, err: errors.New("bucket down")})
 	rec, body := ready(h)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if body.Attachments != "unavailable" {
-		t.Fatalf("attachments = %q, want unavailable", body.Attachments)
+	if body.Status != "degraded" {
+		t.Fatalf("status = %q, want degraded", body.Status)
+	}
+	if body.Attachments != "degraded" {
+		t.Fatalf("attachments = %q, want degraded", body.Attachments)
+	}
+	if body.Database != "ok" {
+		t.Fatalf("database = %q, want ok", body.Database)
 	}
 }
 
@@ -81,7 +87,7 @@ func TestSetAttachmentProbe(t *testing.T) {
 		t.Fatalf("before set: status=%d body=%+v", rec.Code, body)
 	}
 	h.SetAttachmentProbe(&fakeAttachment{enabled: true, err: errors.New("down")})
-	if rec, body := ready(h); rec.Code != http.StatusServiceUnavailable || body.Attachments != "unavailable" {
+	if rec, body := ready(h); rec.Code != http.StatusOK || body.Status != "degraded" || body.Attachments != "degraded" {
 		t.Fatalf("after set: status=%d body=%+v", rec.Code, body)
 	}
 }

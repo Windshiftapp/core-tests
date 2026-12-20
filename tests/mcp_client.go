@@ -90,6 +90,37 @@ func joinTextContent(content []mcp.Content) string {
 	return string(b)
 }
 
+// callToolError invokes the named MCP tool expecting a tool-level error and
+// decodes the JSON error payload from the first text content block. The MCP
+// registry marks a payload with a non-empty "error" field as IsError, so
+// denials reach the client as tool errors rather than successful results.
+func callToolError(t *testing.T, session *mcp.ClientSession, name string, args any, out any) {
+	t.Helper()
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      name,
+		Arguments: args,
+	})
+	if err != nil {
+		t.Fatalf("CallTool %s: %v", name, err)
+	}
+	if !res.IsError {
+		t.Fatalf("CallTool %s returned IsError=false, want a tool error: %s", name, joinTextContent(res.Content))
+	}
+	if len(res.Content) == 0 {
+		t.Fatalf("CallTool %s: no content blocks", name)
+	}
+	tc, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("CallTool %s: first content block is %T, want *mcp.TextContent", name, res.Content[0])
+	}
+	if out == nil {
+		return
+	}
+	if err := json.Unmarshal([]byte(tc.Text), out); err != nil {
+		t.Fatalf("CallTool %s: unmarshal error payload: %v\nraw=%s", name, err, tc.Text)
+	}
+}
+
 // callToolRaw is callTool without unmarshaling — returns the raw text payload
 // of the first content block. Useful when the response shape is dynamic.
 func callToolRaw(t *testing.T, session *mcp.ClientSession, name string, args any) string {

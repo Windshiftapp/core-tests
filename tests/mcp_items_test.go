@@ -187,7 +187,7 @@ func TestMCP_CreateItem_RoundTrip(t *testing.T) {
 	}
 
 	var rejected map[string]string
-	callTool(t, session, "create_item", map[string]interface{}{
+	callToolError(t, session, "create_item", map[string]interface{}{
 		"workspace_id": w.Alpha.ID,
 		"title":        "mcp-rejected-assignee",
 		"assignee_id":  1_000_000,
