@@ -79,23 +79,81 @@ func newCloudTestClient(server *httptest.Server) *cloudClient {
 	}
 }
 
-// TestCloudRoutingProbeKeepsGatewayWhenMyselfLacksScope is the WI-2060
-// regression: a scoped token authorized for issue reads but not read:me gets
-// 403 from gateway /myself and must still route through the gateway. Only an
-// outright 401 (legacy token or invalid credentials) selects the site URL, and
-// a transient probe failure must not downgrade routing.
-func TestCloudRoutingProbeKeepsGatewayWhenMyselfLacksScope(t *testing.T) {
+// TestJiraBaseURLValidationSkipsRequests covers malformed configured base URLs:
+// they are reported as inconclusive instead of being requested.
+func TestJiraBaseURLValidationSkipsRequests(t *testing.T) {
+	t.Parallel()
+
+	if got := cloudAuthProbe("ftp://example.invalid", "Basic test-token", nil); got != authProbeTransient {
+		t.Fatalf("cloudAuthProbe(malformed) = %v, want transient", got)
+	}
+	if _, err := discoverAssetsWorkspaceID("not a url", "Basic test-token", nil); !errors.Is(err, ErrInvalidURL) {
+		t.Fatalf("discoverAssetsWorkspaceID(malformed) error = %v, want ErrInvalidURL", err)
+	}
+}
+
+// TestJiraCloudRoutingProbesTheAuthenticatingBase is the site-first routing
+// regression: only a 200 from site /myself keeps the direct route for unscoped
+// tokens. A 403 or scope mismatch can come from a site access policy that also
+// denies API reads, so those outcomes confirm with the gateway, and a scoped
+// token rejected by the site still routes through the gateway. Only credentials
+// rejected by both bases fall back to the site URL; an inconclusive gateway
+// probe keeps the gateway because it accepts both token families.
+func TestJiraCloudRoutingProbesTheAuthenticatingBase(t *testing.T) {
 	t.Parallel()
 
 	const cloudID = "cloud-scope"
 	tests := []struct {
 		name           string
-		myselfStatus   int
+		siteStatus     int
+		siteBody       string
+		gatewayStatus  int
+		gatewayBody    string
 		wantViaGateway bool
 	}{
-		{name: "missing read:me scope keeps gateway", myselfStatus: http.StatusForbidden, wantViaGateway: true},
-		{name: "rejected credential uses site", myselfStatus: http.StatusUnauthorized, wantViaGateway: false},
-		{name: "transient probe keeps gateway", myselfStatus: http.StatusInternalServerError, wantViaGateway: true},
+		{
+			name:           "unscoped token authenticates at the site",
+			siteStatus:     http.StatusOK,
+			gatewayStatus:  http.StatusOK,
+			wantViaGateway: false,
+		},
+		{
+			name:           "site 403 with an authenticating gateway uses gateway",
+			siteStatus:     http.StatusForbidden,
+			gatewayStatus:  http.StatusOK,
+			wantViaGateway: true,
+		},
+		{
+			name:           "site 403 with a rejecting gateway uses site",
+			siteStatus:     http.StatusForbidden,
+			gatewayStatus:  http.StatusUnauthorized,
+			wantViaGateway: false,
+		},
+		{
+			name:           "missing read:me scope keeps gateway",
+			siteStatus:     http.StatusUnauthorized,
+			gatewayStatus:  http.StatusForbidden,
+			wantViaGateway: true,
+		},
+		{
+			name:           "scope mismatch 401 authenticates at the gateway",
+			siteStatus:     http.StatusUnauthorized,
+			gatewayStatus:  http.StatusUnauthorized,
+			gatewayBody:    `{"errorMessages":["Unauthorized; scope does not match"]}`,
+			wantViaGateway: true,
+		},
+		{
+			name:           "rejected credential uses site",
+			siteStatus:     http.StatusUnauthorized,
+			gatewayStatus:  http.StatusUnauthorized,
+			wantViaGateway: false,
+		},
+		{
+			name:           "transient gateway probe keeps gateway",
+			siteStatus:     http.StatusInternalServerError,
+			gatewayStatus:  http.StatusInternalServerError,
+			wantViaGateway: true,
+		},
 	}
 	for _, test := range tests {
 		test := test
@@ -108,8 +166,12 @@ func TestCloudRoutingProbeKeepsGatewayWhenMyselfLacksScope(t *testing.T) {
 				switch r.URL.Path {
 				case "/_edge/tenant_info":
 					_, _ = fmt.Fprintf(w, `{"cloudId":%q}`, cloudID)
+				case "/rest/api/3/myself":
+					w.WriteHeader(test.siteStatus)
+					_, _ = w.Write([]byte(test.siteBody))
 				case "/gateway/" + cloudID + "/rest/api/3/myself":
-					w.WriteHeader(test.myselfStatus)
+					w.WriteHeader(test.gatewayStatus)
+					_, _ = w.Write([]byte(test.gatewayBody))
 				case "/gateway/" + cloudID + "/rest/servicedeskapi/assets/workspace":
 					w.WriteHeader(http.StatusNotFound)
 				case "/rest/servicedeskapi/assets/workspace":
@@ -133,8 +195,62 @@ func TestCloudRoutingProbeKeepsGatewayWhenMyselfLacksScope(t *testing.T) {
 				if len(sitePaths) != 0 {
 					t.Fatalf("gateway routing made site requests: %v", sitePaths)
 				}
+				return
+			}
+			wantPlatform := server.URL + "/rest/api/3"
+			if routing.platformBase != wantPlatform {
+				t.Fatalf("platformBase = %q, want %q", routing.platformBase, wantPlatform)
 			}
 		})
+	}
+}
+
+// TestSiteForbiddenRoutesProjectReadsThroughTheAuthenticatingGateway covers a
+// site access policy that answers 403 for an otherwise valid token: the site's
+// 403 must not pin project reads to the denied host when the gateway accepts.
+func TestSiteForbiddenRoutesProjectReadsThroughTheAuthenticatingGateway(t *testing.T) {
+	t.Parallel()
+
+	const cloudID = "cloud-policy"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/_edge/tenant_info":
+			_, _ = fmt.Fprintf(w, `{"cloudId":%q}`, cloudID)
+		case "/rest/api/3/myself", "/rest/api/3/project/APP":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"errorMessages":["site access policy"]}`))
+		case "/gateway/" + cloudID + "/rest/api/3/myself":
+			_, _ = w.Write([]byte(`{"displayName":"Gateway User"}`))
+		case "/gateway/" + cloudID + "/rest/api/3/project/APP":
+			_, _ = w.Write([]byte(`{"key":"APP","name":"App"}`))
+		case "/gateway/" + cloudID + "/rest/servicedeskapi/assets/workspace":
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	routing := cloudRoutingProbeWithGateway(server.URL, "Basic test-token", server.Client(), server.URL+"/gateway/")
+	if !routing.viaGateway {
+		t.Fatalf("viaGateway = false, want gateway routing for a 403 site")
+	}
+
+	client := &cloudClient{
+		baseURL:    routing.platformBase,
+		authHeader: "Basic test-token",
+		httpClient: server.Client(),
+		limiter:    rate.NewLimiter(rate.Inf, 1),
+	}
+	project, err := client.GetProject(context.Background(), "APP")
+	if err != nil {
+		t.Fatalf("GetProject: %v (paths=%v)", err, paths)
+	}
+	if project == nil || project.Key != "APP" {
+		t.Fatalf("project = %#v, want APP", project)
 	}
 }
 
@@ -160,6 +276,14 @@ func TestCloudTestConnectionRequiresAuthenticatedEvidence(t *testing.T) {
 			myselfBody:     `{"errorMessages":["Client must be authenticated"]}`,
 			serverInfoBody: `{"baseUrl":"https://example.atlassian.net","serverTitle":"Example"}`,
 			wantErr:        ErrInvalidCredentials,
+		},
+		{
+			name:            "scope mismatch 401 on /myself still connects",
+			myselfStatus:    http.StatusUnauthorized,
+			myselfBody:      `{"errorMessages":["Unauthorized; scope does not match"]}`,
+			serverInfoBody:  `{"baseUrl":"https://example.atlassian.net","serverTitle":"Example"}`,
+			wantDisplayName: "Example",
+			wantURL:         "https://example.atlassian.net",
 		},
 		{
 			name:            "scoped token without read:me still connects",

@@ -29,8 +29,11 @@ func TestJiraErrorFromResponseMapsStatusContract(t *testing.T) {
 		wantErr error
 	}{
 		{"unauthorized keeps upstream message", http.StatusUnauthorized, `{"errorMessages":["bad token"]}`, ErrInvalidCredentials},
+		{"unauthorized scope mismatch", http.StatusUnauthorized, `{"errorMessages":["Unauthorized; scope does not match"]}`, ErrInsufficientScope},
 		{"forbidden", http.StatusForbidden, "nope", ErrForbidden},
 		{"forbidden rate-limit wording", http.StatusForbidden, "rate limit exceeded", ErrRateLimited},
+		{"board does not support sprints", http.StatusBadRequest, `{"errorMessages":["The board does not support sprints"]}`, ErrBoardDoesNotSupportSprints},
+		{"other bad request", http.StatusBadRequest, "invalid payload", ErrAPIError},
 		{"not found", http.StatusNotFound, "issue does not exist", ErrNotFound},
 		{"too many requests", http.StatusTooManyRequests, "", ErrRateLimited},
 		{"server error", http.StatusInternalServerError, "boom", ErrAPIError},
@@ -45,10 +48,36 @@ func TestJiraErrorFromResponseMapsStatusContract(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("jiraErrorFromResponse(%d) = %v, want %v", tc.status, err, tc.wantErr)
 			}
-			if tc.wantErr != ErrRateLimited && tc.body != "" && !strings.Contains(err.Error(), tc.body) {
+			if tc.wantErr != ErrRateLimited && tc.wantErr != ErrBoardDoesNotSupportSprints && tc.body != "" && !strings.Contains(err.Error(), tc.body) {
 				t.Fatalf("error %q should preserve the upstream body %q", err, tc.body)
 			}
 		})
+	}
+}
+
+// TestJiraListBoardSprintsUnsupportedBoardIsNoSprints covers team-managed
+// Kanban boards: the sprint endpoint rejects them, which must read as an empty
+// sprint list instead of a board failure.
+func TestJiraListBoardSprintsUnsupportedBoardIsNoSprints(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/rest/agile/1.0/board/2/sprint" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errorMessages":["The board does not support sprints"]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	result, err := jiraListBoardSprints(context.Background(), testJiraTransport(server), server.URL+"/rest/agile/1.0", 2)
+	if err != nil {
+		t.Fatalf("jiraListBoardSprints() error = %v, want nil", err)
+	}
+	if result == nil || len(result.Values) != 0 {
+		t.Fatalf("result = %#v, want an empty sprint list", result)
 	}
 }
 

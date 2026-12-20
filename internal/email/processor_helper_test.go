@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"windshift/internal/database"
+	"windshift/internal/testutils"
 )
 
 // The external processor test overlay replaces core's package-local processor
@@ -21,4 +22,11 @@ func newProcessorTestDB(t *testing.T) database.Database {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// SeedReplyKey exposes the shared reply-key fixture to the package's external
+// tests (email_test), which cannot reach unexported test helpers.
+func SeedReplyKey(t *testing.T, db database.Database, channelID, itemID int, recipient string) string {
+	t.Helper()
+	return testutils.SeedReplyKey(t, db, channelID, itemID, recipient)
 }

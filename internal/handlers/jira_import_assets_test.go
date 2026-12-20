@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"windshift/internal/blobstore"
@@ -20,10 +21,17 @@ type fakeJiraAssetFieldClient struct {
 	issues    map[string]jira.JiraIssue
 }
 
+// GetAllIssueKeys matches the project prefix the import builds. Project keys
+// are quoted in JQL, so accept both the quoted and bare spelling.
 func (f *fakeJiraAssetFieldClient) GetAllIssueKeys(_ context.Context, jql string) ([]string, error) {
 	for projectKey, keys := range f.issueKeys {
-		if len(jql) >= len("project = "+projectKey) && jql[:len("project = "+projectKey)] == "project = "+projectKey {
-			return keys, nil
+		for _, prefix := range []string{
+			`project = "` + projectKey + `"`,
+			"project = " + projectKey,
+		} {
+			if strings.HasPrefix(jql, prefix) {
+				return keys, nil
+			}
 		}
 	}
 	return nil, nil
@@ -130,7 +138,7 @@ func TestPreflightJiraAssetFieldsResolvesByFieldAcrossProjects(t *testing.T) {
 			t.Fatalf("insert asset set %s: %v", schemaID, err)
 		}
 		var typeID int
-		if err := db.QueryRow(`INSERT INTO asset_types (set_id, name) VALUES (?, ?) RETURNING id`, setID, "Type "+schemaID).Scan(&typeID); err != nil {
+		if err := db.QueryRowWrite(`INSERT INTO asset_types (set_id, name) VALUES (?, ?) RETURNING id`, setID, "Type "+schemaID).Scan(&typeID); err != nil {
 			t.Fatalf("insert asset type %s: %v", schemaID, err)
 		}
 		if _, err := db.ExecWrite(`
@@ -162,6 +170,7 @@ func TestPreflightJiraAssetFieldsResolvesByFieldAcrossProjects(t *testing.T) {
 					"customfield_10040": []interface{}{map[string]interface{}{"objectId": "100"}},
 					"customfield_10041": []interface{}{map[string]interface{}{"objectId": "200"}},
 					"customfield_10042": map[string]interface{}{"id": "1", "value": "Red"},
+					"customfield_10044": map[string]any{"value": "East / West", "child": map[string]any{"value": "A / B"}},
 					"customfield_10043": []interface{}{
 						map[string]interface{}{"id": "2", "value": "Alpha"},
 						map[string]interface{}{"id": "3", "value": "Beta"},
@@ -187,6 +196,7 @@ func TestPreflightJiraAssetFieldsResolvesByFieldAcrossProjects(t *testing.T) {
 		{JiraID: "customfield_10041", WindshiftType: "asset", Action: "create", AssetSchemaID: "auto"},
 		{JiraID: "customfield_10042", WindshiftType: "select", Action: "create"},
 		{JiraID: "customfield_10043", WindshiftType: "multiselect", Action: "create"},
+		{JiraID: "customfield_10044", WindshiftType: "cascading_select", Action: "create"},
 	}
 
 	h := NewJiraImportHandler(db, "jira-asset-field-preflight-secret", "", blobstore.Disabled())
@@ -205,9 +215,10 @@ func TestPreflightJiraAssetFieldsResolvesByFieldAcrossProjects(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("asset field set mappings = %#v, want %#v", got, want)
 	}
-	wantChoiceLabels := map[string][]string{
-		"customfield_10042": {"Blue", "Red"},
-		"customfield_10043": {"Alpha", "Beta"},
+	wantChoiceLabels := jiraChoiceLabels{
+		"customfield_10042": {{Label: "blue"}: {Label: "Blue"}, {Label: "red"}: {Label: "Red"}},
+		"customfield_10043": {{Label: "alpha"}: {Label: "Alpha"}, {Label: "beta"}: {Label: "Beta"}},
+		"customfield_10044": {{Parent: "east / west", Label: "a / b"}: {Parent: "East / West", Label: "A / B"}},
 	}
 	if !reflect.DeepEqual(choiceLabels, wantChoiceLabels) {
 		t.Fatalf("choice labels = %#v, want %#v", choiceLabels, wantChoiceLabels)
@@ -232,19 +243,19 @@ func TestResolveJiraIssueAssetReferencesUsesImportedAssetMappings(t *testing.T) 
 	insertJiraImportJob(t, db, "job-assets", "conn-1", "running", []string{"ASFJ"})
 
 	var setID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO asset_management_sets (name, description) VALUES ('Imported Assets', '') RETURNING id
 	`).Scan(&setID); err != nil {
 		t.Fatalf("insert asset set: %v", err)
 	}
 	var typeID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO asset_types (set_id, name) VALUES (?, 'Laptop') RETURNING id
 	`, setID).Scan(&typeID); err != nil {
 		t.Fatalf("insert asset type: %v", err)
 	}
 	var assetID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO assets (set_id, asset_type_id, title, asset_tag, custom_field_values)
 		VALUES (?, ?, 'Laptop 1', 'LAP-1', '{}') RETURNING id
 	`, setID, typeID).Scan(&assetID); err != nil {
@@ -295,7 +306,7 @@ func TestJiraAssetHierarchyReferencesStatusesAndUsersUseNativeModels(t *testing.
 	insertJiraImportJob(t, db, "job-assets", "conn-assets", "running", []string{"ASSET"})
 
 	var setID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO asset_management_sets (name, description)
 		VALUES ('Jira Assets Fidelity', '') RETURNING id
 	`).Scan(&setID); err != nil {
@@ -331,25 +342,25 @@ func TestJiraAssetHierarchyReferencesStatusesAndUsersUseNativeModels(t *testing.
 	}
 
 	var typeID, fieldID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO asset_types (set_id, name) VALUES (?, 'Server') RETURNING id
 	`, setID).Scan(&typeID); err != nil {
 		t.Fatalf("create asset type: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO custom_field_definitions (name, field_type)
 		VALUES ('Depends on', 'asset') RETURNING id
 	`).Scan(&fieldID); err != nil {
 		t.Fatalf("create asset reference field: %v", err)
 	}
 	var targetID, sourceID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO assets (set_id, asset_type_id, title, asset_tag, custom_field_values)
 		VALUES (?, ?, 'Database', 'DB-1', '{}') RETURNING id
 	`, setID, typeID).Scan(&targetID); err != nil {
 		t.Fatalf("create target asset: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO assets (set_id, asset_type_id, title, asset_tag, custom_field_values)
 		VALUES (?, ?, 'Application', 'APP-1', '{}') RETURNING id
 	`, setID, typeID).Scan(&sourceID); err != nil {

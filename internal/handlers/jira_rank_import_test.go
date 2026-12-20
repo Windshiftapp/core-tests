@@ -58,7 +58,7 @@ func TestGetJiraIssueKeysInImportOrderUsesRankAndDeterministicTies(t *testing.T)
 	if keysByID["10000"] != "SP-3" || keysByID["10001"] != "SP-1" || keysByID["10002"] != "SP-2" {
 		t.Fatalf("id→key correlation = %#v, want discovery ids mapped to keys", keysByID)
 	}
-	wantJQL := "project = SP AND statusCategory != Done ORDER BY Rank ASC, created ASC, key ASC"
+	wantJQL := `project = "SP" AND statusCategory != Done ORDER BY Rank ASC, created ASC, key ASC`
 	if !reflect.DeepEqual(client.calls, []string{wantJQL}) {
 		t.Fatalf("JQL calls = %#v, want %#v", client.calls, []string{wantJQL})
 	}
@@ -79,8 +79,8 @@ func TestGetJiraIssueKeysInImportOrderFallsBackWhenRankIsUnavailable(t *testing.
 		t.Fatalf("fallback keys = %#v, want %#v", got, client.fallbackKeys)
 	}
 	wantCalls := []string{
-		"project = CORE ORDER BY Rank ASC, created ASC, key ASC",
-		"project = CORE ORDER BY created ASC, key ASC",
+		`project = "CORE" ORDER BY Rank ASC, created ASC, key ASC`,
+		`project = "CORE" ORDER BY created ASC, key ASC`,
 	}
 	if !reflect.DeepEqual(client.calls, wantCalls) {
 		t.Fatalf("JQL calls = %#v, want %#v", client.calls, wantCalls)
@@ -108,7 +108,7 @@ func TestJiraRankOrderGeneratesFractionalIndexesAndSearchableJiraKeys(t *testing
 	handler := NewJiraImportHandler(db, "jira-rank-import-test-secret", "", blobstore.Disabled())
 
 	var workspaceID, itemTypeID, statusID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO workspaces (name, key, active)
 		VALUES ('Storymap Premium', 'SP', true)
 		RETURNING id

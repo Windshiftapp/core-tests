@@ -200,7 +200,8 @@ func TestProcessor_RateLimit_RepliesExempt(t *testing.T) {
 	}
 
 	// But a reply to the original thread still creates a comment.
-	reply := newTestReplyEmail("<thread-reply@example.com>", originalID, "Thanks, that worked")
+	replyKey := email.SeedReplyKey(t, env.db, env.channelID, *first.ItemID, "sender@example.com")
+	reply := newTestReplyEmail("<thread-reply@example.com>", replyKey, "Thanks, that worked")
 	replyResult, err := env.processor.ProcessEmail(ctx, reply, env.channelID, 7, env.config)
 	if err != nil {
 		t.Fatalf("reply message: %v", err)

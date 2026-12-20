@@ -72,7 +72,7 @@ func newPollTestService(t *testing.T) (*SyncService, *recordingStarter) {
 		query string
 		args  []any
 	}{
-		{`INSERT INTO workspaces(id, name, key) VALUES (?, ?, ?)`, []any{1, "Windshift", "WI"}},
+		{`INSERT INTO workspaces(id, name, key, description) VALUES (?, ?, ?, '')`, []any{1, "Windshift", "WI"}},
 		{`INSERT INTO scm_providers(id, slug, name, provider_type, auth_method, enabled) VALUES (?, ?, ?, ?, ?, ?)`,
 			[]any{1, "poll-test", "GitHub", string(models.SCMProviderTypeGitHub), string(models.SCMAuthMethodPAT), true}},
 		{`INSERT INTO workspace_scm_connections(id, workspace_id, scm_provider_id, enabled) VALUES (?, ?, ?, ?)`,
@@ -104,12 +104,12 @@ func poll(t *testing.T, svc *SyncService, p *prCommentProvider) {
 
 // TestPoll_FirstSightBaselinesWithoutFiring: the first time a PR is polled, the
 // cursor is set to the newest comment id and NO continuation fires, so a backlog
-// of old @agent comments is never replayed.
+// of old commands is never replayed.
 func TestPoll_FirstSightBaselinesWithoutFiring(t *testing.T) {
 	svc, starter := newPollTestService(t)
 	p := &prCommentProvider{syncCommitProvider: &syncCommitProvider{}, comments: []IssueComment{
 		{ID: 100, Body: "looks good"},
-		{ID: 101, Body: "@agent please tweak the error handling"},
+		{ID: 101, Body: "/agent please tweak the error handling"},
 	}}
 	poll(t, svc, p)
 	if len(starter.calls) != 0 {
@@ -117,15 +117,15 @@ func TestPoll_FirstSightBaselinesWithoutFiring(t *testing.T) {
 	}
 }
 
-// TestPoll_NewTokenCommentFiresOnce: after the baseline, a newer @agent comment
+// TestPoll_NewTokenCommentFiresOnce: after the baseline, a newer command
 // fires exactly one continuation carrying the PR head branch + comment id.
 func TestPoll_NewTokenCommentFiresOnce(t *testing.T) {
 	svc, starter := newPollTestService(t)
-	base := []IssueComment{{ID: 101, Body: "@agent old request (already there at baseline)"}}
+	base := []IssueComment{{ID: 101, Body: "/agent old request (already there at baseline)"}}
 	p := &prCommentProvider{syncCommitProvider: &syncCommitProvider{}, comments: base}
 	poll(t, svc, p) // baseline at 101
 
-	p.comments = append(base, IssueComment{ID: 102, Body: "@agent now address the review"})
+	p.comments = append(base, IssueComment{ID: 102, Body: "/agent now address the review"})
 	poll(t, svc, p)
 
 	if len(starter.calls) != 1 {
@@ -152,12 +152,70 @@ func TestPoll_SkipsAgentMarkedComment(t *testing.T) {
 	p := &prCommentProvider{syncCommitProvider: &syncCommitProvider{}, comments: base}
 	poll(t, svc, p) // baseline at 101
 
-	// The agent's own progress comment echoes "@agent" but carries the marker.
-	p.comments = append(base, IssueComment{ID: 102, Body: models.AgentCommentMarker + "\nPushed updates. @agent done."})
+	p.comments = append(base, IssueComment{ID: 102, Body: models.AgentCommentMarker + "\nPushed updates. /agent done."})
 	poll(t, svc, p)
 
 	if len(starter.calls) != 0 {
 		t.Fatalf("agent-marked comment must not fire, got %d", len(starter.calls))
+	}
+}
+
+func TestPoll_IgnoresLegacyMention(t *testing.T) {
+	t.Parallel()
+	svc, starter := newPollTestService(t)
+	p := &prCommentProvider{comments: []IssueComment{{ID: 1, Body: "baseline"}}}
+	poll(t, svc, p)
+	p.comments = append(p.comments, IssueComment{ID: 2, Body: "@agent fix this"})
+	poll(t, svc, p)
+	if len(starter.calls) != 0 {
+		t.Fatalf("legacy mention started a run: %+v", starter.calls)
+	}
+}
+
+func TestPoll_UsesCurrentWorkspaceCommandForNewComments(t *testing.T) {
+	t.Parallel()
+	svc, starter := newPollTestService(t)
+	p := &prCommentProvider{comments: []IssueComment{{ID: 1, Body: "baseline"}}}
+	poll(t, svc, p)
+	p.comments = append(p.comments, IssueComment{ID: 2, Body: "/ws-fix before configuration"})
+	poll(t, svc, p)
+	token := "/ws-fix"
+	if _, err := services.NewWorkspaceService(svc.db).Update(services.UpdateWorkspaceParams{ID: 1, AgentPRTriggerToken: &token}); err != nil {
+		t.Fatal(err)
+	}
+	p.comments = append(p.comments,
+		IssueComment{ID: 3, Body: "/agent outdated"},
+		IssueComment{ID: 4, Body: models.AgentCommentMarker + "\n/ws-fix echoed"},
+		IssueComment{ID: 5, Body: "Please /WS-fix this"},
+	)
+	poll(t, svc, p)
+	if len(starter.calls) != 1 || starter.calls[0].CommentID != 5 {
+		t.Fatalf("expected only the new command, got %+v", starter.calls)
+	}
+}
+
+func TestAgentTriggerCommandBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		token, body string
+		want        bool
+	}{
+		{"/agent", "Please /AGENT.", true},
+		{"/agent", "> /agent\n\n/agent: retry", true},
+		{"/agent", "/agentic /agent-other /agent_2", false},
+		{"/agent", "src/agent.go https://agent.example /agent/commands", false},
+		{"/agent", "name/agent@example.org /agent@example.org", false},
+		{"/ws-fix", "``/ws-fix`` and `/ws-fix`", false},
+		{"/ws-fix", "```go\n/ws-fix\n```", false},
+		{"/ws-fix", "~~~\n/ws-fix", false},
+		{"/ws-fix", "   > please /ws-fix", false},
+		{"@agent", "me@agent.com @agent.example user+tag@agent", false},
+		{"@agent", "please @agent!", true},
+		{"!bot", "!bot check this", true},
+	} {
+		if got := hasAgentTrigger(tc.body, services.NewAgentPRTrigger(tc.token)); got != tc.want {
+			t.Errorf("token %q in %q: got %v, want %v", tc.token, tc.body, got, tc.want)
+		}
 	}
 }
 

@@ -85,11 +85,11 @@ func newSCMSchema(t *testing.T) database.Database {
 // workspace_repository_id.
 func insertRepo(t *testing.T, db database.Database, workspaceID int, repoName string) int {
 	t.Helper()
-	connID := testutils.InsertID(t, db, 
+	connID := testutils.InsertID(t, db,
 		"INSERT INTO workspace_scm_connections (workspace_id, scm_provider_id) VALUES (?, 1)",
 		workspaceID,
 	)
-	repoID := testutils.InsertID(t, db, 
+	repoID := testutils.InsertID(t, db,
 		"INSERT INTO workspace_repositories (workspace_scm_connection_id, repository_external_id, repository_name) VALUES (?, ?, ?)",
 		connID, "ext-"+repoName, repoName,
 	)
@@ -217,19 +217,29 @@ func TestGetGitHubMilestones_RejectsCrossWorkspaceRepo(t *testing.T) {
 // workspace-scoped API assumes a single config per workspace. A second create
 // for a different repo in the same workspace must be rejected.
 func TestCreateSyncConfig_RejectsSecondConfigInWorkspace(t *testing.T) {
-	db := newSCMSchema(t)
-	repoA := insertRepo(t, db, 1, "owner/repo-a")
-	repoB := insertRepo(t, db, 1, "owner/repo-b")
+	t.Parallel()
+	db := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SeedTestData(t)
+	other := testutils.InsertID(t, db, "INSERT INTO workspaces (name, key) VALUES ('Other', 'OTHER')")
+	provider := testutils.InsertID(t, db, "INSERT INTO scm_providers (provider_type, name, slug, auth_method, enabled) VALUES ('github', 'GitHub', 'github', 'pat', true)")
+	conn := testutils.InsertID(t, db, "INSERT INTO workspace_scm_connections (workspace_id, scm_provider_id) VALUES (1, ?)", provider)
+	otherConn := testutils.InsertID(t, db, "INSERT INTO workspace_scm_connections (workspace_id, scm_provider_id) VALUES (?, ?)", other, provider)
+	repo := func(connection int, name string) int {
+		return testutils.InsertID(t, db, `INSERT INTO workspace_repositories (workspace_scm_connection_id, repository_external_id, repository_name, repository_url) VALUES (?, ?, ?, ?)`, connection, name, name, "https://example.org/"+name)
+	}
+	repoA := repo(conn, "owner/repo-a")
+	repoB := repo(conn, "owner/repo-b")
 	svc := &IssueSyncService{db: db}
 
 	ctx := context.Background()
-	if _, err := svc.CreateSyncConfig(ctx, 1, models.IssueSyncConfigRequest{
+	if _, err := svc.CreateSyncConfig(ctx, 1, 1, models.IssueSyncConfigRequest{
 		WorkspaceRepositoryID: repoA,
 	}); err != nil {
 		t.Fatalf("first create: %v", err)
 	}
 
-	_, err := svc.CreateSyncConfig(ctx, 1, models.IssueSyncConfigRequest{
+	_, err := svc.CreateSyncConfig(ctx, 1, 1, models.IssueSyncConfigRequest{
 		WorkspaceRepositoryID: repoB,
 	})
 	if !errors.Is(err, ErrSyncConfigExists) {
@@ -237,8 +247,8 @@ func TestCreateSyncConfig_RejectsSecondConfigInWorkspace(t *testing.T) {
 	}
 
 	// Sanity: a config in a *different* workspace is still allowed.
-	repoOther := insertRepo(t, db, 2, "owner/repo-c")
-	if _, err := svc.CreateSyncConfig(ctx, 1, models.IssueSyncConfigRequest{
+	repoOther := repo(otherConn, "owner/repo-c")
+	if _, err := svc.CreateSyncConfig(ctx, other, 1, models.IssueSyncConfigRequest{
 		WorkspaceRepositoryID: repoOther,
 	}); err != nil {
 		t.Fatalf("cross-workspace create: %v", err)

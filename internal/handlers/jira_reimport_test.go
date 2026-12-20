@@ -66,8 +66,8 @@ func TestForcedJiraReimportUpdatesExistingItemByStableJiraID(t *testing.T) {
 	if count != 1 || updatedID != originalID || title != "Updated from Jira" {
 		t.Fatalf("reimport result count=%d id=%d title=%q, want one updated item %d", count, updatedID, title, originalID)
 	}
-	if updatedFracIndex == originalFracIndex {
-		t.Fatalf("frac_index was not regenerated for ranked re-import: %q", updatedFracIndex)
+	if updatedFracIndex != originalFracIndex {
+		t.Fatalf("frac_index changed on re-import: got %q, want preserved %q", updatedFracIndex, originalFracIndex)
 	}
 	var commentCount int
 	var commentContent string
@@ -279,7 +279,7 @@ func TestJiraWatchersBecomeItemWatchesAndVotesAndSecurityRemainRetrievable(t *te
 	workspaceID, itemTypeID, statusID := createJiraReimportWorkspace(t, db)
 
 	var userID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name, is_active)
 		VALUES ('watcher@example.invalid', 'jira-watcher', 'Jira', 'Watcher', true)
 		RETURNING id
@@ -558,7 +558,7 @@ func createJiraReimportWorkspace(
 	db database.Database,
 ) (workspaceID, itemTypeID, statusID int) {
 	t.Helper()
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO workspaces (name, key, active)
 		VALUES ('Jira Reimport', 'APP', true)
 		RETURNING id

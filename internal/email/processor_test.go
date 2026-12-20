@@ -3,8 +3,10 @@
 package email_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -195,7 +197,7 @@ func setupProcessorTestEnv(t *testing.T, withAttachments bool) *processorTestEnv
 		EmailItemTypeID:  &itemTypeID,
 	})
 	var channelIDInt64 int64
-	if err := tdb.QueryRow(`
+	if err := tdb.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, config, created_at, updated_at)
 		VALUES ('Test Email', 'imap', 'inbound', 'enabled', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		RETURNING id
@@ -305,10 +307,12 @@ func TestProcessor_Reply_StripsQuotesAndSignature(t *testing.T) {
 		t.Fatalf("Failed to create original item: %v", err)
 	}
 
-	// Now process a reply with both quoted text and signature
+	// Now process a reply that references the recipient-bound key the server
+	// issued to the sender, with both quoted text and signature.
+	replyKey := email.SeedReplyKey(t, env.db, env.channelID, *origResult.ItemID, original.From.Address)
 	reply := newTestReplyEmail(
 		"<reply-1@example.com>",
-		"<original-1@example.com>",
+		replyKey,
 		"Here is the fix.\n\n> I need help.\n\nThanks,\nBob\nbob@co.com",
 	)
 
@@ -345,17 +349,30 @@ func TestProcessor_ReplyFromHeaderCannotAssumeLinkedUserIdentity(t *testing.T) {
 		t.Fatalf("create original email item: %v", err)
 	}
 
-	var customerID int
-	if err := env.db.QueryRow(`SELECT id FROM portal_customers WHERE email = ?`, original.From.Address).Scan(&customerID); err != nil {
-		t.Fatalf("load email portal customer: %v", err)
+	// A new request records only an unverified contact. No portal customer is
+	// created from the claimed From (WI-2365).
+	var newItemCustomers int
+	if err := env.db.QueryRow(`SELECT COUNT(*) FROM portal_customers WHERE email = ?`, original.From.Address).Scan(&newItemCustomers); err != nil {
+		t.Fatalf("count portal customers: %v", err)
 	}
-	if _, err := env.db.ExecWrite(`UPDATE portal_customers SET user_id = ? WHERE id = ?`, env.userID, customerID); err != nil {
-		t.Fatalf("link portal customer to internal user: %v", err)
+	if newItemCustomers != 0 {
+		t.Fatalf("intake created %d portal customer(s) from an unverified From", newItemCustomers)
 	}
 
+	// The address still belongs to a portal customer that an operator linked to
+	// an internal user; a reply must not inherit that internal identity.
+	var customerID int
+	if err := env.db.QueryRowWrite(`
+		INSERT INTO portal_customers (name, email, user_id, created_via)
+		VALUES ('Sender', ?, ?, 'agent') RETURNING id
+	`, original.From.Address, env.userID).Scan(&customerID); err != nil {
+		t.Fatalf("insert linked portal customer: %v", err)
+	}
+
+	replyKey := email.SeedReplyKey(t, env.db, env.channelID, *originalResult.ItemID, original.From.Address)
 	reply := newTestReplyEmail(
 		"<identity-reply@example.com>",
-		"<identity-original@example.com>",
+		replyKey,
 		"This From header must not authenticate an internal user.",
 	)
 	result, err := env.processor.ProcessEmail(ctx, reply, env.channelID, 0, env.config)
@@ -440,30 +457,37 @@ func TestProcessor_Reply_WithAttachments(t *testing.T) {
 		t.Fatalf("Failed to create original: %v", err)
 	}
 
-	// Reply with attachment
-	reply := newTestReplyEmail("<reply-att-1@example.com>", "<orig-att-1@example.com>", "Here is the screenshot.")
-	reply.Attachments = []email.Attachment{
-		{
-			Filename:    "screenshot.png",
-			ContentType: "image/png",
-			Size:        512,
-			Data:        make([]byte, 512),
-		},
-	}
+	// Reply with attachment, authorized by the key issued to the requester.
+	replyKey := email.SeedReplyKey(t, env.db, env.channelID, *origResult.ItemID, original.From.Address)
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII="
+	raw := fmt.Sprintf("From: %s\r\nIn-Reply-To: %s\r\nMessage-ID: <reply-att-1@example.com>\r\n"+
+		"MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=reply\r\n\r\n"+
+		"--reply\r\nContent-Type: text/html\r\n\r\n<p>Here is the screenshot.</p><img src=\"cid:screen\">\r\n"+
+		"--reply\r\nContent-Type: image/png\r\nContent-ID: <screen>\r\nContent-Disposition: inline\r\n"+
+		"Content-Transfer-Encoding: base64\r\n\r\n%s\r\n"+
+		"--reply\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=original.png\r\n"+
+		"Content-Transfer-Encoding: base64\r\n\r\n%s\r\n--reply--\r\n", original.From.Address, replyKey, png, png)
+	reply := email.NewParser().Parse(&email.FetchedMessage{UID: 2, Raw: []byte(raw)})
 
 	_, err = env.processor.ProcessEmail(ctx, reply, env.channelID, 0, env.config)
 	if err != nil {
 		t.Fatalf("ProcessEmail failed: %v", err)
 	}
 
-	// Attachment should be linked to the original item
-	var count int
-	err = env.db.QueryRow(`SELECT COUNT(*) FROM attachments WHERE item_id = ?`, *origResult.ItemID).Scan(&count)
+	wantBytes, err := base64.StdEncoding.DecodeString(png)
 	if err != nil {
-		t.Fatalf("Failed to count attachments: %v", err)
+		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Errorf("Expected 1 attachment on item %d, got %d", *origResult.ItemID, count)
+	for _, name := range []string{"original.png", "image-1.png"} {
+		var path string
+		if err := env.db.QueryRow(`SELECT file_path FROM attachments WHERE item_id = ? AND original_filename = ? AND mime_type = 'image/png'`,
+			*origResult.ItemID, name).Scan(&path); err != nil {
+			t.Fatalf("missing %s on original ticket: %v", name, err)
+		}
+		data, readErr := os.ReadFile(filepath.Join(env.attachmentPath, path))
+		if readErr != nil || !bytes.Equal(data, wantBytes) {
+			t.Fatalf("%s: expected decoded image bytes, got %d bytes (error: %v)", name, len(data), readErr)
+		}
 	}
 }
 
@@ -781,7 +805,7 @@ func TestProcessor_RemovedParticipantReplyDoesNotAppendToTicket(t *testing.T) {
 	itemID := *origResult.ItemID
 
 	var customerID int
-	if err := env.db.QueryRow(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Participant', 'participant@example.com', 'agent') RETURNING id`).Scan(&customerID); err != nil {
+	if err := env.db.QueryRowWrite(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Participant', 'participant@example.com', 'agent') RETURNING id`).Scan(&customerID); err != nil {
 		t.Fatalf("insert participant customer: %v", err)
 	}
 	participants := services.NewItemParticipantService(env.db)
@@ -789,8 +813,11 @@ func TestProcessor_RemovedParticipantReplyDoesNotAppendToTicket(t *testing.T) {
 		t.Fatalf("add participant: %v", err)
 	}
 
+	// The notice sent to the participant carries a reply key bound to them.
+	replyKey := email.SeedReplyKey(t, env.db, env.channelID, itemID, "participant@example.com")
+
 	// An active participant's reply is accepted as a comment on the ticket.
-	firstReply := newTestReplyEmail("<participant-reply-1@example.com>", "<removed-original@example.com>", "Adding context from the participant")
+	firstReply := newTestReplyEmail("<participant-reply-1@example.com>", replyKey, "Adding context from the participant")
 	firstReply.From = email.EmailAddress{Name: "Participant", Address: "participant@example.com"}
 	firstResult, err := env.processor.ProcessEmail(ctx, firstReply, env.channelID, 0, env.config)
 	if err != nil {
@@ -805,7 +832,7 @@ func TestProcessor_RemovedParticipantReplyDoesNotAppendToTicket(t *testing.T) {
 	}
 
 	// The removed participant's next reply must not reach the original ticket.
-	secondReply := newTestReplyEmail("<participant-reply-2@example.com>", "<removed-original@example.com>", "Sneaking back into the thread")
+	secondReply := newTestReplyEmail("<participant-reply-2@example.com>", replyKey, "Sneaking back into the thread")
 	secondReply.From = email.EmailAddress{Name: "Participant", Address: "participant@example.com"}
 	secondReply.Attachments = []email.Attachment{{
 		Filename:    "sneaky.png",
@@ -850,7 +877,7 @@ func TestProcessor_RemovedParticipantReplyDoesNotAppendToTicket(t *testing.T) {
 	if _, _, err := participants.Add(ctx, env.userID, itemID, services.ParticipantInput{PortalCustomerID: &customerID}); err != nil {
 		t.Fatalf("re-add participant: %v", err)
 	}
-	thirdReply := newTestReplyEmail("<participant-reply-3@example.com>", "<removed-original@example.com>", "Re-added and replying")
+	thirdReply := newTestReplyEmail("<participant-reply-3@example.com>", replyKey, "Re-added and replying")
 	thirdReply.From = email.EmailAddress{Name: "Participant", Address: "participant@example.com"}
 	thirdResult, err := env.processor.ProcessEmail(ctx, thirdReply, env.channelID, 0, env.config)
 	if err != nil {

@@ -45,12 +45,18 @@ func TestProcessor_SendsIntakeConfirmationOnceForNewItem(t *testing.T) {
 	if len(sender.calls) != 1 {
 		t.Fatalf("confirmation calls = %d, want 1", len(sender.calls))
 	}
-	if sender.calls[0].itemID != *result.ItemID || sender.calls[0].customerID != *result.CustomerID {
-		t.Fatalf("confirmation args = %+v, want item %d customer %d",
-			sender.calls[0], *result.ItemID, *result.CustomerID)
+	// A new request records the sender as an unverified contact, not a portal
+	// customer (WI-2365), so the receipt carries the item and no customer.
+	if result.CustomerID != nil {
+		t.Fatalf("new item customer = %d, want none before the reply is authorized", *result.CustomerID)
+	}
+	if sender.calls[0].itemID != *result.ItemID || sender.calls[0].customerID != 0 {
+		t.Fatalf("confirmation args = %+v, want item %d customer 0",
+			sender.calls[0], *result.ItemID)
 	}
 
-	reply := newTestReplyEmail("<conf-reply-1@example.com>", "<conf-1@example.com>", "more info")
+	replyKey := email.SeedReplyKey(t, env.db, env.channelID, *result.ItemID, "sender@example.com")
+	reply := newTestReplyEmail("<conf-reply-1@example.com>", replyKey, "more info")
 	if _, err := env.processor.ProcessEmailWithIntake(ctx, reply, env.channelID, 0, env.config, intake); err != nil {
 		t.Fatalf("reply: %v", err)
 	}

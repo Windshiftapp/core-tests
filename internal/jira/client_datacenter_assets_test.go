@@ -1,19 +1,32 @@
+//go:build test
+
 package jira
 
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"golang.org/x/time/rate"
 )
 
-// TestDataCenterListObjectSchemasReportsUnavailable is the WI-2078 regression:
-// Data Center Assets object reads are unimplemented, so the whole capability
-// must be reported unavailable instead of advertising discoverable schemas that
-// become empty native sets.
-func TestDataCenterListObjectSchemasReportsUnavailable(t *testing.T) {
+// TestDataCenterListObjectSchemasReportsUnavailableWhenEndpointMissing keeps the
+// WI-2078 fail-closed behaviour for a Jira without Assets: a missing legacy
+// Insight endpoint reports the capability unavailable rather than a generic
+// failure, so the importer records an explicit finding instead of an empty set.
+func TestDataCenterListObjectSchemasReportsUnavailableWhenEndpointMissing(t *testing.T) {
 	t.Parallel()
 
-	client := &dataCenterClient{}
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	client := &dataCenterClient{
+		baseURL:    server.URL + "/rest/api/2",
+		httpClient: server.Client(),
+		limiter:    rate.NewLimiter(rate.Inf, 1),
+	}
+
 	schemas, err := client.ListObjectSchemas(context.Background())
 	if !errors.Is(err, ErrAssetsNotAvailable) {
 		t.Fatalf("ListObjectSchemas() error = %v, want ErrAssetsNotAvailable", err)

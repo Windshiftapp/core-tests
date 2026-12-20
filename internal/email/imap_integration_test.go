@@ -131,11 +131,11 @@ func testIMAPTLSConfigs(t *testing.T) (*tls.Config, *tls.Config) {
 	roots := x509.NewCertPool()
 	roots.AddCert(certificate)
 	return &tls.Config{ //nolint:gosec // TLS 1.2 is the production minimum under test.
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: privateKey}},
-		MinVersion:   tls.VersionTLS12,
-	}, &tls.Config{ //nolint:gosec // TLS 1.2 is the production minimum under test.
-		RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12,
-	}
+			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: privateKey}},
+			MinVersion:   tls.VersionTLS12,
+		}, &tls.Config{ //nolint:gosec // TLS 1.2 is the production minimum under test.
+			RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12,
+		}
 }
 
 type memoryLiteral struct {
@@ -237,13 +237,13 @@ func TestArtificialIMAPIngestion(t *testing.T) {
 
 			db := newProcessorTestDB(t)
 			var workspaceID, itemTypeID, channelID int
-			if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Email integration', 'EML') RETURNING id`).Scan(&workspaceID); err != nil {
+			if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Email integration', 'EML') RETURNING id`).Scan(&workspaceID); err != nil {
 				t.Fatalf("insert workspace: %v", err)
 			}
-			if err := db.QueryRow(`INSERT INTO item_types (name) VALUES ('Inbound email') RETURNING id`).Scan(&itemTypeID); err != nil {
+			if err := db.QueryRowWrite(`INSERT INTO item_types (name) VALUES ('Inbound email') RETURNING id`).Scan(&itemTypeID); err != nil {
 				t.Fatalf("insert item type: %v", err)
 			}
-			if err := db.QueryRow(`INSERT INTO channels (name, type, direction) VALUES ('Artificial IMAP', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
+			if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction) VALUES ('Artificial IMAP', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
 				t.Fatalf("insert channel: %v", err)
 			}
 
@@ -263,7 +263,7 @@ func TestArtificialIMAPIngestion(t *testing.T) {
 			if err := db.QueryRow(`SELECT title, description FROM items WHERE id = ?`, *created.ItemID).Scan(&title, &description); err != nil {
 				t.Fatalf("load email-created item: %v", err)
 			}
-			if title != "Prüfung request" || description != "First line\nSecond line" {
+			if title != "Prüfung request" || description != "First line  \nSecond line" {
 				t.Fatalf("created item = title %q, description %q", title, description)
 			}
 			if err := db.QueryRow(`SELECT file_path FROM attachments WHERE item_id = ?`, *created.ItemID).Scan(&relativeAttachmentPath); err != nil {

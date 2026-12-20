@@ -22,10 +22,11 @@ type fakeProvider struct {
 	pullRequestErr error
 
 	// RefProvider state.
-	tags          []Tag                  // returned by ListTags, filtered by since
-	compareByPair map[[2]string][]Commit // key = [base, head]
-	tagSinceCalls []time.Time            // recorded `since` values from ListTags
-	compareCalls  [][2]string            // recorded [base, head] pairs
+	tags            []Tag                  // returned by ListTags, filtered by tagPattern
+	compareByPair   map[[2]string][]Commit // key = [base, head]
+	tagPatternCalls []string               // recorded tagPattern values from ListTags
+	tagSinceCalls   []time.Time            // recorded `since` cutoffs from ListTags
+	compareCalls    [][2]string            // recorded [base, head] pairs
 }
 
 func (f *fakeProvider) GetType() models.SCMProviderType        { return models.SCMProviderTypeGitHub }
@@ -44,14 +45,22 @@ func (f *fakeProvider) ListPullRequests(_ context.Context, _, _ string, opts Lis
 	}
 	return f.pages[idx], nil
 }
-func (f *fakeProvider) GetPullRequest(_ context.Context, _, _ string, _ int) (*PullRequest, error) {
+func (f *fakeProvider) GetPullRequest(_ context.Context, _, _ string, number int) (*PullRequest, error) {
 	if f.pullRequestErr != nil {
 		return nil, f.pullRequestErr
 	}
-	if f.pullRequest == nil {
-		panic("GetPullRequest not implemented for fakeProvider")
+	if f.pullRequest != nil {
+		return f.pullRequest, nil
 	}
-	return f.pullRequest, nil
+	for _, page := range f.pages {
+		for i := range page {
+			if page[i].Number == number {
+				pr := page[i]
+				return &pr, nil
+			}
+		}
+	}
+	return nil, errors.New("GetPullRequest: no fake pull request")
 }
 func (f *fakeProvider) ListPullRequestCommits(_ context.Context, _, _ string, _ int) ([]Commit, error) {
 	panic("ListPullRequestCommits not implemented for fakeProvider")
@@ -78,20 +87,16 @@ func (f *fakeProvider) DeleteWebhook(_ context.Context, _, _, _ string) error {
 // ListTags + CompareCommits implement RefProvider for tests of the
 // tag/release-branch sync path. Both honor the recorded-input fields so
 // tests can assert on what arguments the sync layer passed through.
-func (f *fakeProvider) ListTags(_ context.Context, _, _ string, since time.Time) ([]Tag, error) {
+func (f *fakeProvider) ListTags(_ context.Context, _, _, tagPattern string, since time.Time) ([]Tag, error) {
+	f.tagPatternCalls = append(f.tagPatternCalls, tagPattern)
 	f.tagSinceCalls = append(f.tagSinceCalls, since)
-	if since.IsZero() {
-		out := make([]Tag, len(f.tags))
-		copy(out, f.tags)
-		return out, nil
-	}
-	var out []Tag
+	out := make([]Tag, 0, len(f.tags))
 	for _, t := range f.tags {
-		if t.CreatedAt.IsZero() || !t.CreatedAt.Before(since) {
+		if tagPatternMatches(tagPattern, t.Name) {
 			out = append(out, t)
 		}
 	}
-	return out, nil
+	return applyTagCutoff(out, since), nil
 }
 func (f *fakeProvider) CompareCommits(_ context.Context, _, _, base, head string) ([]Commit, error) {
 	f.compareCalls = append(f.compareCalls, [2]string{base, head})
@@ -132,8 +137,10 @@ func TestIteratePullRequests_PaginatesUntilLastPage(t *testing.T) {
 	}
 
 	var seen []int
-	err := iteratePullRequests(context.Background(), p, "o", "r", time.Time{}, syncMaxPRs, func(pr PullRequest) error {
-		seen = append(seen, pr.Number)
+	err := iteratePullRequests(context.Background(), p, "o", "r", time.Time{}, syncMaxPRs, func(page []PullRequest) error {
+		for _, pr := range page {
+			seen = append(seen, pr.Number)
+		}
 		return nil
 	})
 	if err != nil {
@@ -160,8 +167,10 @@ func TestIteratePullRequests_StopsAtMax(t *testing.T) {
 
 	max := syncPRsPerPage + 50
 	var seen []int
-	err := iteratePullRequests(context.Background(), p, "o", "r", time.Time{}, max, func(pr PullRequest) error {
-		seen = append(seen, pr.Number)
+	err := iteratePullRequests(context.Background(), p, "o", "r", time.Time{}, max, func(page []PullRequest) error {
+		for _, pr := range page {
+			seen = append(seen, pr.Number)
+		}
 		return nil
 	})
 	if err != nil {
@@ -193,8 +202,10 @@ func TestIteratePullRequests_StopsAtLookbackCutoff(t *testing.T) {
 	}
 
 	var seen []int
-	err := iteratePullRequests(context.Background(), p, "o", "r", lastSync, syncMaxPRs, func(pr PullRequest) error {
-		seen = append(seen, pr.Number)
+	err := iteratePullRequests(context.Background(), p, "o", "r", lastSync, syncMaxPRs, func(page []PullRequest) error {
+		for _, pr := range page {
+			seen = append(seen, pr.Number)
+		}
 		return nil
 	})
 	if err != nil {
@@ -227,8 +238,10 @@ func TestIteratePullRequests_NoCutoffOnFirstSync(t *testing.T) {
 	}
 
 	var seen []int
-	err := iteratePullRequests(context.Background(), p, "o", "r", time.Time{}, syncMaxPRs, func(pr PullRequest) error {
-		seen = append(seen, pr.Number)
+	err := iteratePullRequests(context.Background(), p, "o", "r", time.Time{}, syncMaxPRs, func(page []PullRequest) error {
+		for _, pr := range page {
+			seen = append(seen, pr.Number)
+		}
 		return nil
 	})
 	if err != nil {
@@ -241,7 +254,7 @@ func TestIteratePullRequests_NoCutoffOnFirstSync(t *testing.T) {
 
 func TestIteratePullRequests_PropagatesProviderError(t *testing.T) {
 	pe := &errorProvider{err: errors.New("boom")}
-	err := iteratePullRequests(context.Background(), pe, "o", "r", time.Time{}, syncMaxPRs, func(_ PullRequest) error { return nil })
+	err := iteratePullRequests(context.Background(), pe, "o", "r", time.Time{}, syncMaxPRs, func(_ []PullRequest) error { return nil })
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

@@ -123,8 +123,8 @@ func TestPRReviewInbox_FirstSightKeepsRecentRequest(t *testing.T) {
 	service, db, starter := newReviewEventService(t)
 	now := time.Now().UTC()
 	provider := &reviewEventProvider{nextComment: 100, comments: []IssueComment{
-		{ID: 1, Kind: "issue_comment", Body: "@agent historical", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now.Add(-time.Hour)},
-		{ID: 2, Kind: "issue_comment", Body: "@agent live request", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now.Add(-time.Minute)},
+		{ID: 1, Kind: "issue_comment", Body: "/agent historical", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now.Add(-time.Hour)},
+		{ID: 2, Kind: "issue_comment", Body: "/agent live request", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now.Add(-time.Minute)},
 	}}
 	service.pollPRCommentTriggers(context.Background(), provider, "acme", "repo", PullRequest{Number: 7, State: "open", HeadBranch: "agent-runs/run-1", HeadRepo: "acme/repo"}, 5, 1, []int{10})
 	if len(starter.calls) != 1 || starter.calls[0].CommentID != 2 {
@@ -142,7 +142,7 @@ func TestPRReviewInbox_FirstSightKeepsRecentRequest(t *testing.T) {
 func TestPRReviewInbox_UnauthorizedCommentIsIgnored(t *testing.T) {
 	service, db, starter := newReviewEventService(t)
 	provider := &reviewEventProvider{canWrite: false, comments: []IssueComment{{
-		ID: 2, Kind: "issue_comment", Body: "@agent run expensive work", User: User{ID: "99", Username: "outsider"}, CreatedAt: time.Now().UTC(),
+		ID: 2, Kind: "issue_comment", Body: "/agent run expensive work", User: User{ID: "99", Username: "outsider"}, CreatedAt: time.Now().UTC(),
 	}}}
 	service.pollPRCommentTriggers(context.Background(), provider, "acme", "repo", PullRequest{Number: 7, State: "open", HeadBranch: "branch"}, 5, 1, []int{10})
 	if len(starter.calls) != 0 {
@@ -163,8 +163,8 @@ func TestPRReviewInbox_MultipleRequestsAreDurableWhenAgentBusy(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	provider := &reviewEventProvider{nextComment: 100, comments: []IssueComment{
-		{ID: 2, Body: "@agent first", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now},
-		{ID: 3, Body: "@agent second", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now.Add(time.Second)},
+		{ID: 2, Body: "/agent first", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now},
+		{ID: 3, Body: "/agent second", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: now.Add(time.Second)},
 	}}
 	service.pollPRCommentTriggers(context.Background(), provider, "acme", "repo", PullRequest{Number: 7, State: "open", HeadBranch: "branch"}, 5, 1, []int{10})
 	var count int
@@ -181,7 +181,7 @@ func TestPRReviewInbox_WebhookAndPollAdmissionDeduplicate(t *testing.T) {
 	service, db, starter := newReviewEventService(t)
 	provider := &reviewEventProvider{nextComment: 100}
 	pr := PullRequest{Number: 7, State: "open", HeadBranch: "branch", HeadRepo: "acme/repo"}
-	event := IssueComment{ID: 77, Kind: "review_comment", Body: "@agent fix this", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: time.Now().UTC()}
+	event := IssueComment{ID: 77, Kind: "review_comment", Body: "/agent fix this", User: User{ID: "1", Username: "maintainer"}, AuthorAssociation: "MEMBER", CreatedAt: time.Now().UTC()}
 	for range 2 {
 		if _, err := service.IngestPRReviewEvent(context.Background(), provider, "acme", "repo", pr, 5, 1, 10, event); err != nil {
 			t.Fatal(err)
@@ -193,5 +193,35 @@ func TestPRReviewInbox_WebhookAndPollAdmissionDeduplicate(t *testing.T) {
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM agent_pr_review_events`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("event count=%d err=%v", count, err)
+	}
+}
+
+func TestPRReviewInbox_UsesWorkspaceCommandForWebhookAndRetry(t *testing.T) {
+	t.Parallel()
+	service, db, starter := newReviewEventService(t)
+	provider := &reviewEventProvider{nextComment: 100}
+	pr := PullRequest{Number: 7, State: "open", HeadBranch: "branch"}
+	if _, err := db.Exec(`UPDATE workspaces SET agent_pr_trigger_token='/continue' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range []string{"/agent ignored", "/continue fix this"} {
+		event := IssueComment{ID: int64(i + 1), Kind: "review_comment", Body: body, AuthorAssociation: "MEMBER"}
+		if _, err := service.IngestPRReviewEvent(t.Context(), provider, "acme", "repo", pr, 5, 1, 10, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(starter.calls) != 1 || starter.calls[0].CommentID != 2 || len(provider.created) != 1 {
+		t.Fatalf("started = %+v, comments = %+v", starter.calls, provider.created)
+	}
+	if _, err := db.Exec(`UPDATE agent_pr_review_events SET status='reply_pending', terminal_body='Done. /NEW' WHERE external_id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE workspaces SET agent_pr_trigger_token='/new' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	service.pollPRCommentTriggers(t.Context(), provider, "acme", "repo", pr, 5, 1, []int{10})
+	want := eventMarker(starter.calls[0].EventID, "terminal") + "\n" + models.AgentCommentMarker + "\n\nDone. "
+	if len(provider.created) != 2 || provider.created[1] != want {
+		t.Fatalf("retry comments = %q", provider.created)
 	}
 }

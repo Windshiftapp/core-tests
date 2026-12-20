@@ -13,9 +13,10 @@ import (
 )
 
 // TestFindParentItemRoutesReplyAfterMerge verifies a reply to a merged
-// duplicate's thread still reaches the canonical: the merge re-points
-// email_message_tracking, so matching happens before the read-only redirect
-// would refuse the comment.
+// duplicate's thread still reaches the canonical: the merge re-points the
+// duplicate's reply-key outbox rows, so the key the customer was given keeps
+// working and the comment lands on the survivor. The reply-key marker travels
+// with it (WI-2365).
 func TestFindParentItemRoutesReplyAfterMerge(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)
 	t.Cleanup(func() { _ = tdb.Close() })
@@ -23,18 +24,18 @@ func TestFindParentItemRoutesReplyAfterMerge(t *testing.T) {
 	db := tdb.GetDatabase()
 
 	var channelID int
-	if err := db.QueryRow(`INSERT INTO channels (name, type, direction) VALUES ('Mailbox', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction) VALUES ('Mailbox', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
 		t.Fatalf("insert channel: %v", err)
 	}
 	var customerID int
-	if err := db.QueryRow(`INSERT INTO portal_customers (name, email) VALUES ('Customer', 'customer@example.com') RETURNING id`).Scan(&customerID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO portal_customers (name, email) VALUES ('Customer', 'customer@example.com') RETURNING id`).Scan(&customerID); err != nil {
 		t.Fatalf("insert customer: %v", err)
 	}
 
 	newItem := func(number int, title string) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(`
+		if err := db.QueryRowWrite(`
 			INSERT INTO items (workspace_id, workspace_item_number, title, description, channel_id, creator_portal_customer_id, frac_index)
 			VALUES (?, ?, ?, '', ?, ?, ?) RETURNING id
 		`, data.WorkspaceID, number, title, channelID, customerID, testutils.NextTestFracIndex()).Scan(&id); err != nil {
@@ -45,13 +46,8 @@ func TestFindParentItemRoutesReplyAfterMerge(t *testing.T) {
 	canonical := newItem(1, "Canonical")
 	duplicate := newItem(2, "Duplicate")
 
-	const threadMessageID = "<thread-dup@example.com>"
-	if _, err := db.ExecWrite(`
-		INSERT INTO email_message_tracking (channel_id, message_id, dedup_key, from_email, item_id)
-		VALUES (?, ?, ?, 'customer@example.com', ?)
-	`, channelID, threadMessageID, threadMessageID, duplicate); err != nil {
-		t.Fatalf("insert tracking: %v", err)
-	}
+	// The customer's reply key was minted on the duplicate's thread.
+	replyKey := SeedReplyKey(t, db, channelID, duplicate, "customer@example.com")
 
 	perm, err := services.NewPermissionService(db, services.PermissionCacheConfig{TTL: time.Minute, MaxCacheSize: 8, BatchSize: 10})
 	if err != nil {
@@ -66,7 +62,7 @@ func TestFindParentItemRoutesReplyAfterMerge(t *testing.T) {
 	}
 
 	parent := NewProcessor(db, blobstore.Disabled()).findParentItem(context.Background(), &ParsedEmail{
-		InReplyTo: threadMessageID,
+		InReplyTo: replyKey,
 		From:      EmailAddress{Address: "customer@example.com"},
 	})
 	if parent == nil || *parent != canonical {

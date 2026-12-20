@@ -100,7 +100,7 @@ type errorRefProvider struct {
 	listTagsErr error
 }
 
-func (e *errorRefProvider) ListTags(_ context.Context, _, _ string, _ time.Time) ([]Tag, error) {
+func (e *errorRefProvider) ListTags(_ context.Context, _, _, _ string, _ time.Time) ([]Tag, error) {
 	return nil, e.listTagsErr
 }
 
@@ -132,7 +132,7 @@ func TestSCMRefLedgerRollsBackWhenDurableAdmissionFails(t *testing.T) {
 	svc.SetDurableActionEvents(failingDurableActionRecorder{})
 	provider := &fakeProvider{tags: []Tag{{Name: "v0.8.8", SHA: "abc123", CreatedAt: time.Now()}}}
 
-	if err := svc.syncTagsAndReleases(context.Background(), provider, "owner", "repo", 1, 99, false); err == nil {
+	if err := svc.syncTagsAndReleases(context.Background(), provider, "owner", "repo", 1, 99, false, time.Time{}); err == nil {
 		t.Fatal("syncTagsAndReleases() succeeded with failed durable admission")
 	}
 	var processed int
@@ -207,13 +207,13 @@ func TestSyncTags_EmitsEvent_Once(t *testing.T) {
 		{Name: "v1.0", SHA: "111", CreatedAt: now.Add(-time.Hour)},
 	}}
 
-	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false); err != nil {
+	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false, time.Time{}); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
 	if got := len(emitter.snapshot()); got != 1 {
 		t.Fatalf("first run emitted %d events, want 1", got)
 	}
-	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false); err != nil {
+	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false, time.Time{}); err != nil {
 		t.Fatalf("second run: %v", err)
 	}
 	if got := len(emitter.snapshot()); got != 1 {
@@ -231,8 +231,13 @@ func TestSyncTags_RespectsGlob(t *testing.T) {
 		{Name: "staging-snapshot-2024", SHA: "222", CreatedAt: time.Now()},
 	}}
 
-	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false); err != nil {
+	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false, time.Time{}); err != nil {
 		t.Fatalf("sync: %v", err)
+	}
+	// The repo's pattern reaches the provider so non-matching tags are never
+	// resolved, rather than being filtered after the fact.
+	if len(prov.tagPatternCalls) != 1 || prov.tagPatternCalls[0] != "v*" {
+		t.Fatalf("ListTags patterns = %v, want [v*]", prov.tagPatternCalls)
 	}
 	events := emitter.snapshot()
 	if len(events) != 1 {
@@ -240,6 +245,26 @@ func TestSyncTags_RespectsGlob(t *testing.T) {
 	}
 	if events[0].NewValues["ref.name"] != "v1.0" {
 		t.Fatalf("kept event for ref %v, want v1.0", events[0].NewValues["ref.name"])
+	}
+}
+
+func TestGlobLiteralPrefix(t *testing.T) {
+	cases := []struct{ pattern, want string }{
+		{"v*", "v"},
+		{"release-*", "release-"},
+		{"v1.?.0", "v1."},
+		{"v[0-9]*", "v"},
+		{"*", ""},
+		{"", ""},
+		{`v\*`, ""}, // escape: not a safe prefix
+		{"plain", "plain"},
+	}
+	for _, c := range cases {
+		t.Run(c.pattern, func(t *testing.T) {
+			if got := globLiteralPrefix(c.pattern); got != c.want {
+				t.Fatalf("globLiteralPrefix(%q) = %q, want %q", c.pattern, got, c.want)
+			}
+		})
 	}
 }
 
@@ -253,7 +278,7 @@ func TestSyncTags_PrevTagComputation(t *testing.T) {
 		{Name: "v1.1", SHA: "bbb", CreatedAt: now.Add(-time.Hour)},
 	}}
 
-	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false); err != nil {
+	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false, time.Time{}); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 	events := emitter.snapshot()
@@ -275,7 +300,7 @@ func TestSyncTags_ProviderError_NoMark(t *testing.T) {
 	svc, emitter := newSyncRefsTestService(t)
 	ep := &errorRefProvider{listTagsErr: errors.New("rate limited")}
 
-	err := svc.syncTagsAndReleases(context.Background(), ep, "owner", "repo", 1, 99, false)
+	err := svc.syncTagsAndReleases(context.Background(), ep, "owner", "repo", 1, 99, false, time.Time{})
 	if err == nil {
 		t.Fatal("expected error from sync, got nil")
 	}
@@ -290,5 +315,98 @@ func TestSyncTags_ProviderError_NoMark(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("scm_processed_refs has %d rows after failed sync, want 0", n)
+	}
+}
+
+func TestApplyTagCutoff(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tags := []Tag{
+		{Name: "v1", CreatedAt: t0.Add(time.Hour)},     // most recent before since
+		{Name: "v3", CreatedAt: t0.Add(3 * time.Hour)}, // in window
+		{Name: "v2", CreatedAt: t0.Add(2 * time.Hour)}, // in window
+		{Name: "v0", CreatedAt: t0.Add(-time.Hour)},    // older, not the anchor
+	}
+	since := t0.Add(90 * time.Minute)
+
+	got := applyTagCutoff(tags, since)
+	if len(got) != 3 {
+		t.Fatalf("got %d tags, want two in-window plus the anchor: %+v", len(got), got)
+	}
+	want := []string{"v3", "v2", "v1"}
+	for i, name := range want {
+		if got[i].Name != name {
+			t.Fatalf("tag[%d] = %q, want %q (all: %+v)", i, got[i].Name, name, got)
+		}
+	}
+
+	if all := applyTagCutoff(tags, time.Time{}); len(all) != len(tags) {
+		t.Fatalf("zero since returned %d tags, want all %d", len(all), len(tags))
+	}
+}
+
+// A non-zero date stamp bounds the refetch: tags before the cutoff are not
+// re-processed, but the newest one is retained as the predecessor anchor.
+func TestSyncTags_DateStampSkipsOldTagsAndKeepsPredecessor(t *testing.T) {
+	svc, emitter := newSyncRefsTestService(t)
+	now := time.Now()
+	prov := &fakeProvider{tags: []Tag{
+		{Name: "v1.0", SHA: "aaa", CreatedAt: now.Add(-30 * 24 * time.Hour)}, // anchor
+		{Name: "v1.1", SHA: "bbb", CreatedAt: now.Add(-time.Hour)},           // in window
+		{Name: "v1.2", SHA: "ccc", CreatedAt: now},                           // in window
+	}}
+	lastSyncedAt := now.Add(-time.Hour)
+
+	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, false, lastSyncedAt); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	if len(prov.tagSinceCalls) != 1 {
+		t.Fatalf("ListTags since calls = %v, want 1", prov.tagSinceCalls)
+	}
+	if want := lastSyncedAt.Add(-syncTagLookback); !prov.tagSinceCalls[0].Equal(want) {
+		t.Fatalf("ListTags since = %v, want %v", prov.tagSinceCalls[0], want)
+	}
+
+	events := emitter.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("emitted %d events, want v1.1 and v1.2: %+v", len(events), events)
+	}
+	prev := make(map[string]string, len(events))
+	for _, ev := range events {
+		name, _ := ev.NewValues["ref.name"].(string)
+		prev[name], _ = ev.NewValues["ref.prev_name"].(string)
+	}
+	if _, ok := prev["v1.0"]; ok {
+		t.Fatal("anchor tag v1.0 was emitted")
+	}
+	if prev["v1.1"] != "v1.0" {
+		t.Fatalf("v1.1 prev_name = %q, want the anchor v1.0", prev["v1.1"])
+	}
+	if prev["v1.2"] != "v1.1" {
+		t.Fatalf("v1.2 prev_name = %q, want v1.1", prev["v1.2"])
+	}
+}
+
+// The first sync baselines the whole tag set without emitting or consulting a
+// cutoff.
+func TestSyncTags_BaselineMarksWithoutEmitting(t *testing.T) {
+	svc, emitter := newSyncRefsTestService(t)
+	prov := &fakeProvider{tags: []Tag{{Name: "v1.0", SHA: "aaa", CreatedAt: time.Now()}}}
+
+	if err := svc.syncTagsAndReleases(context.Background(), prov, "owner", "repo", 1, 99, true, time.Time{}); err != nil {
+		t.Fatalf("baseline sync: %v", err)
+	}
+	if got := len(emitter.snapshot()); got != 0 {
+		t.Fatalf("baseline emitted %d events, want 0", got)
+	}
+	if len(prov.tagSinceCalls) != 1 || !prov.tagSinceCalls[0].IsZero() {
+		t.Fatalf("ListTags since = %v, want zero on first sync", prov.tagSinceCalls)
+	}
+	var n int
+	if err := svc.db.QueryRow(`SELECT COUNT(*) FROM scm_processed_refs WHERE ref_type = 'tag'`).Scan(&n); err != nil {
+		t.Fatalf("count ledger: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("tag ledger rows = %d, want 1", n)
 	}
 }

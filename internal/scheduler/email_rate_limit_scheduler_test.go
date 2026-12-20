@@ -81,7 +81,7 @@ func setupRateLimitedChannel(t *testing.T) (ctx context.Context, es *EmailSchedu
 	if err != nil {
 		t.Fatalf("marshal channel config: %v", err)
 	}
-	if err := db.QueryRowContext(ctx, `
+	if err := db.QueryRowWriteContext(ctx, `
 		INSERT INTO channels (name, type, direction, status, config)
 		VALUES ('Flooded channel', 'email', 'inbound', 'enabled', ?)
 		RETURNING id
@@ -287,7 +287,7 @@ func TestEmailScheduler_RepliesDoNotConsumeNewTicketQuota(t *testing.T) {
 	rawMessage := func(id string, uid uint32, inReplyTo string) *email.FetchedMessage {
 		headers := "From: customer@example.com\r\nSubject: Quota " + id + "\r\nMessage-ID: <" + id + "@example.com>\r\n"
 		if inReplyTo != "" {
-			headers += "In-Reply-To: <" + inReplyTo + "@example.com>\r\n"
+			headers += "In-Reply-To: " + inReplyTo + "\r\n"
 		}
 		return &email.FetchedMessage{
 			UID: uid,
@@ -300,13 +300,23 @@ func TestEmailScheduler_RepliesDoNotConsumeNewTicketQuota(t *testing.T) {
 			Raw: []byte(headers + "\r\nbody " + id + "\r\n"),
 		}
 	}
-	// New conversation, a reply to it, then a second new conversation.
-	client.messages = []*email.FetchedMessage{
-		rawMessage("quota-a", 1, ""),
-		rawMessage("quota-reply", 2, "quota-a"),
-		rawMessage("quota-b", 3, ""),
+	// The first poll creates the new conversation.
+	client.messages = []*email.FetchedMessage{rawMessage("quota-a", 1, "")}
+	if ok := es.processChannel(ctx, channelInfo{ID: channelID, Name: "Flooded channel"}); !ok {
+		t.Fatal("processChannel failed")
 	}
 
+	// The notice sent to the customer carries a recipient-bound reply key
+	// (WI-2365); the reply quotes it, and a second new conversation follows.
+	var firstItemID int
+	if err := db.QueryRowContext(ctx, `SELECT id FROM items WHERE channel_id = ?`, channelID).Scan(&firstItemID); err != nil {
+		t.Fatalf("load first item: %v", err)
+	}
+	replyKey := testutils.SeedReplyKey(t, db, channelID, firstItemID, "customer@example.com")
+	client.messages = []*email.FetchedMessage{
+		rawMessage("quota-reply", 2, replyKey),
+		rawMessage("quota-b", 3, ""),
+	}
 	if ok := es.processChannel(ctx, channelInfo{ID: channelID, Name: "Flooded channel"}); !ok {
 		t.Fatal("processChannel failed")
 	}

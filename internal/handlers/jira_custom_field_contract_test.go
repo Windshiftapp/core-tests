@@ -30,15 +30,15 @@ func TestJiraImportPersistsOnlyValidTypedCustomFieldValues(t *testing.T) {
 			Action:        "skip",
 		},
 	}
+	labels := jiraChoiceLabels{}
+	labels.add("customfield_select", jiraChoiceLabel{Label: "Red"})
+	labels.add("customfield_multi", jiraChoiceLabel{Label: "Alpha"})
 	fieldIDs, optionIDs, err := handler.ensureCustomFields(
 		t.Context(),
 		"job-jsm",
 		mappings,
 		nil,
-		map[string][]string{
-			"customfield_select": {"Red"},
-			"customfield_multi":  {"Alpha"},
-		},
+		labels,
 	)
 	if err != nil {
 		t.Fatalf("ensure importer custom fields: %v", err)

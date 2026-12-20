@@ -51,7 +51,7 @@ func TestProcessEmailRejectsMissingInputWithoutPanic(t *testing.T) {
 func TestTrackingPreclaimRecoversOnlyStaleIncompleteClaims(t *testing.T) {
 	db := newProcessorRegressionTestDB(t)
 	var channelID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction)
 		VALUES ('Inbound', 'email', 'inbound') RETURNING id
 	`).Scan(&channelID); err != nil {
@@ -86,10 +86,10 @@ func TestTrackingPreclaimRecoversOnlyStaleIncompleteClaims(t *testing.T) {
 	}
 
 	var workspaceID, itemID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Test', 'TST') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Test', 'TST') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, frac_index)
 		VALUES (?, 1, 'Claimed item', ?) RETURNING id
 	`, workspaceID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
@@ -121,16 +121,16 @@ func TestTrackingPreclaimRecoversOnlyStaleIncompleteClaims(t *testing.T) {
 	}
 }
 
-// TestSenderThreadParticipationIsItemScoped pins the WI-1546 contract: the
-// thread belongs to the item, not to a channel, so a prior participant on the
-// item's thread authorizes regardless of which channel their messages used,
-// while a participant on some other item's thread does not.
-func TestSenderThreadParticipationIsItemScoped(t *testing.T) {
+// TestSenderReplyGrantIsItemScoped pins the WI-2365 contract: a sender may
+// append to an item only when that item records them as its unverified contact,
+// its creator, or an active external participant. Thread history, including a
+// message on another channel, is not an identity.
+func TestSenderReplyGrantIsItemScoped(t *testing.T) {
 	db := newProcessorRegressionTestDB(t)
 	insertChannel := func(name string) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(`
+		if err := db.QueryRowWrite(`
 			INSERT INTO channels (name, type, direction)
 			VALUES (?, 'email', 'inbound') RETURNING id
 		`, name).Scan(&id); err != nil {
@@ -142,41 +142,59 @@ func TestSenderThreadParticipationIsItemScoped(t *testing.T) {
 	secondChannelID := insertChannel("Second mailbox")
 
 	var workspaceID, itemID, otherItemID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Thread', 'THR') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Thread', 'THR') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
-	if err := db.QueryRow(`
-		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, frac_index)
-		VALUES (?, 1, 'Thread item', ?, ?) RETURNING id
+	if err := db.QueryRowWrite(`
+		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, contact_email, frac_index)
+		VALUES (?, 1, 'Thread item', ?, 'sender@example.com', ?) RETURNING id
 	`, workspaceID, firstChannelID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
 		t.Fatalf("insert item: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, frac_index)
 		VALUES (?, 2, 'Other item', ?, ?) RETURNING id
 	`, workspaceID, secondChannelID, testutils.NextTestFracIndex()).Scan(&otherItemID); err != nil {
 		t.Fatalf("insert other item: %v", err)
 	}
-	// Sender last participated on a different email channel than the item's.
-	if _, err := db.ExecWrite(`
-		INSERT INTO email_message_tracking
-			(channel_id, message_id, dedup_key, from_email, item_id)
-		VALUES (?, '<other-channel@example.com>', '<other-channel@example.com>', 'sender@example.com', ?)
-	`, secondChannelID, itemID); err != nil {
-		t.Fatalf("insert cross-channel participant: %v", err)
+	// The sender has thread history on both items, on a channel other than the
+	// first item's. History alone must not authorize either of them.
+	for _, entry := range []struct {
+		channelID int
+		itemID    int
+		messageID string
+	}{
+		{secondChannelID, itemID, "<other-channel@example.com>"},
+		{secondChannelID, otherItemID, "<other-item@example.com>"},
+	} {
+		if _, err := db.ExecWrite(`
+			INSERT INTO email_message_tracking
+				(channel_id, message_id, dedup_key, from_email, item_id)
+			VALUES (?, ?, ?, 'sender@example.com', ?)
+		`, entry.channelID, entry.messageID, entry.messageID, entry.itemID); err != nil {
+			t.Fatalf("insert thread history: %v", err)
+		}
 	}
 
 	processor := NewProcessor(db, blobstore.Disabled())
-	if !processor.senderIsThreadParticipant(context.Background(), itemID, "sender@example.com") {
-		t.Fatal("participant on the item's thread (other channel) was not authorized")
+	ctx := context.Background()
+	if !processor.senderIsThreadParticipant(ctx, itemID, "SENDER@example.com") {
+		t.Fatal("the item's recorded contact was not authorized")
 	}
-	// Participation on a different item authorizes nothing on this one.
-	if processor.senderIsThreadParticipant(context.Background(), otherItemID, "sender@example.com") {
-		t.Fatal("participation on another item's thread authorized this item")
+	// A grant on one item authorizes nothing on another.
+	if processor.senderIsThreadParticipant(ctx, otherItemID, "sender@example.com") {
+		t.Fatal("a grant on another item authorized this item")
 	}
-	// Unknown senders stay rejected.
-	if processor.senderIsThreadParticipant(context.Background(), itemID, "stranger@example.com") {
+	if processor.senderIsThreadParticipant(ctx, itemID, "stranger@example.com") {
 		t.Fatal("unknown sender was authorized")
+	}
+
+	// Clearing the contact closes the grant even though thread history remains.
+	if _, err := db.ExecWrite(`UPDATE items SET contact_email = NULL WHERE id = ?`, itemID); err != nil {
+		t.Fatalf("clear contact: %v", err)
+	}
+	if processor.senderIsThreadParticipant(ctx, itemID, "sender@example.com") {
+		t.Fatal("thread history authorized a sender without a current grant")
 	}
 }
 
@@ -186,23 +204,23 @@ func TestSenderThreadParticipationIsItemScoped(t *testing.T) {
 func TestSenderThreadParticipationAcceptsExternalParticipant(t *testing.T) {
 	db := newProcessorRegressionTestDB(t)
 	var workspaceID, itemID, otherItemID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Participants', 'PRT') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Participants', 'PRT') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, frac_index)
 		VALUES (?, 1, 'Participant item', ?) RETURNING id
 	`, workspaceID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
 		t.Fatalf("insert item: %v", err)
 	}
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, frac_index)
 		VALUES (?, 2, 'Other item', ?) RETURNING id
 	`, workspaceID, testutils.NextTestFracIndex()).Scan(&otherItemID); err != nil {
 		t.Fatalf("insert other item: %v", err)
 	}
 	var customerID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO portal_customers (name, email, created_via)
 		VALUES ('Participant', 'participant@example.com', 'agent') RETURNING id
 	`).Scan(&customerID); err != nil {
@@ -231,19 +249,19 @@ func TestSenderThreadParticipationAcceptsExternalParticipant(t *testing.T) {
 func TestSenderThreadParticipationRevokedByParticipantRemoval(t *testing.T) {
 	db := newProcessorRegressionTestDB(t)
 	var workspaceID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Removal', 'RMV') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Removal', 'RMV') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
 	var channelID int
-	if err := db.QueryRow(`INSERT INTO channels (name, type, direction) VALUES ('Mailbox', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction) VALUES ('Mailbox', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
 		t.Fatalf("insert channel: %v", err)
 	}
 	var customerID int
-	if err := db.QueryRow(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Participant', 'participant@example.com', 'agent') RETURNING id`).Scan(&customerID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Participant', 'participant@example.com', 'agent') RETURNING id`).Scan(&customerID); err != nil {
 		t.Fatalf("insert customer: %v", err)
 	}
 	var itemID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, frac_index)
 		VALUES (?, 1, 'Removal item', ?, ?) RETURNING id
 	`, workspaceID, channelID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
@@ -304,7 +322,7 @@ func TestSenderThreadParticipationRevokedByParticipantRemoval(t *testing.T) {
 	// The creator is not a participant; a participant removal must not affect the
 	// creator's own reply access.
 	var creatorCustomerID int
-	if err := db.QueryRow(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Creator', 'creator@example.com', 'agent') RETURNING id`).Scan(&creatorCustomerID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO portal_customers (name, email, created_via) VALUES ('Creator', 'creator@example.com', 'agent') RETURNING id`).Scan(&creatorCustomerID); err != nil {
 		t.Fatalf("insert creator: %v", err)
 	}
 	if _, err := db.ExecWrite(`UPDATE items SET creator_portal_customer_id = ? WHERE id = ?`, creatorCustomerID, itemID); err != nil {
@@ -315,30 +333,30 @@ func TestSenderThreadParticipationRevokedByParticipantRemoval(t *testing.T) {
 	}
 }
 
-// TestFindParentItemRoutesPortalReplyAcrossChannels is the WI-1546 loop: a
-// portal ticket's synthetic anchor was minted on the portal channel; the
-// customer replies by email to the notification, so the message arrives on the
-// email intake channel quoting the anchor. Matching must find the portal item,
-// and the creator must be recognized without any prior tracked message.
+// TestFindParentItemRoutesPortalReplyAcrossChannels is the WI-1546 loop under
+// the WI-2365 reply-key contract: the customer replies to a notice delivered
+// from the email mailbox, quoting the recipient-bound Message-ID the outbox
+// recorded for their address. The synthetic submission anchor is not a reply
+// key, so quoting it (or one addressed to someone else) starts a new request.
 func TestFindParentItemRoutesPortalReplyAcrossChannels(t *testing.T) {
 	db := newProcessorRegressionTestDB(t)
 	var workspaceID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Portal loop', 'PLP') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Portal loop', 'PLP') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
 	var portalChannelID, emailChannelID int
-	if err := db.QueryRow(`INSERT INTO channels (name, type, direction) VALUES ('Portal', 'portal', 'inbound') RETURNING id`).Scan(&portalChannelID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction) VALUES ('Portal', 'portal', 'inbound') RETURNING id`).Scan(&portalChannelID); err != nil {
 		t.Fatalf("insert portal channel: %v", err)
 	}
-	if err := db.QueryRow(`INSERT INTO channels (name, type, direction) VALUES ('Mailbox', 'email', 'inbound') RETURNING id`).Scan(&emailChannelID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction) VALUES ('Mailbox', 'email', 'inbound') RETURNING id`).Scan(&emailChannelID); err != nil {
 		t.Fatalf("insert email channel: %v", err)
 	}
 	var customerID int
-	if err := db.QueryRow(`INSERT INTO portal_customers (name, email) VALUES ('Customer', 'customer@example.com') RETURNING id`).Scan(&customerID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO portal_customers (name, email) VALUES ('Customer', 'customer@example.com') RETURNING id`).Scan(&customerID); err != nil {
 		t.Fatalf("insert customer: %v", err)
 	}
 	var itemID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, creator_portal_customer_id, frac_index)
 		VALUES (?, 1, 'Portal request', ?, ?, ?) RETURNING id
 	`, workspaceID, portalChannelID, customerID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
@@ -355,64 +373,90 @@ func TestFindParentItemRoutesPortalReplyAcrossChannels(t *testing.T) {
 	}
 
 	processor := NewProcessor(db, blobstore.Disabled())
-	parent := processor.findParentItem(context.Background(), &ParsedEmail{
+	ctx := context.Background()
+	if parent := processor.findParentItem(ctx, &ParsedEmail{
 		InReplyTo: anchorID,
+		From:      EmailAddress{Address: "customer@example.com"},
+	}); parent != nil {
+		t.Fatalf("synthetic anchor authorized item %d; only an outbox reply key may", *parent)
+	}
+
+	// The notice sent from the mailbox carries a key bound to the customer.
+	replyKey := SeedReplyKey(t, db, emailChannelID, itemID, "customer@example.com")
+	parent := processor.findParentItem(ctx, &ParsedEmail{
+		InReplyTo: replyKey,
 		From:      EmailAddress{Address: "customer@example.com"},
 	})
 	if parent == nil || *parent != itemID {
 		t.Fatalf("portal reply parent = %v, want %d", parent, itemID)
 	}
 
-	// A stranger quoting the leaked anchor must not land on the ticket.
-	if strangerParent := processor.findParentItem(context.Background(), &ParsedEmail{
-		InReplyTo: anchorID,
+	// A stranger quoting the leaked key must not land on the ticket.
+	if strangerParent := processor.findParentItem(ctx, &ParsedEmail{
+		InReplyTo: replyKey,
 		From:      EmailAddress{Address: "stranger@example.com"},
 	}); strangerParent != nil {
 		t.Fatalf("stranger reply matched item %d; hijack guard failed", *strangerParent)
 	}
 
-	// A participant of the email conversation (an outbound notice recipient is
-	// recorded under their from_email) may also append.
-	if _, err := db.ExecWrite(`
-		INSERT INTO email_message_tracking
-			(channel_id, message_id, dedup_key, from_email, item_id, direction)
-		VALUES (?, '<notice@example.com>', '<notice@example.com>', 'customer@example.com', ?, 'outbound')
-	`, emailChannelID, itemID); err != nil {
-		t.Fatalf("insert participant row: %v", err)
-	}
-	if !processor.senderIsThreadParticipant(context.Background(), itemID, "customer@example.com") {
-		t.Fatal("thread participant lost authorization after channel change")
+	// The key names the customer as its recipient, so they stay authorized
+	// even after the ticket's mailbox changed.
+	if !processor.senderIsThreadParticipant(ctx, itemID, "customer@example.com") {
+		t.Fatal("reply key recipient lost authorization after channel change")
 	}
 }
 
+// TestFindParentItemAcceptsLegacyBareMessageID covers the pre-upgrade path: an
+// outbound Message-ID recorded before recipient-bound keys existed still
+// authorizes on a ticket that has never issued one. Issuing a key closes the
+// legacy path for good, even though the old tracking row remains.
 func TestFindParentItemAcceptsLegacyBareMessageID(t *testing.T) {
 	db := newProcessorRegressionTestDB(t)
 	var workspaceID, channelID, itemID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Legacy thread', 'LTH') RETURNING id`).Scan(&workspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Legacy thread', 'LTH') RETURNING id`).Scan(&workspaceID); err != nil {
 		t.Fatalf("insert workspace: %v", err)
 	}
-	if err := db.QueryRow(`INSERT INTO channels (name, type, direction) VALUES ('Legacy mailbox', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO channels (name, type, direction) VALUES ('Legacy mailbox', 'email', 'inbound') RETURNING id`).Scan(&channelID); err != nil {
 		t.Fatalf("insert channel: %v", err)
 	}
-	if err := db.QueryRow(`
-		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, frac_index)
-		VALUES (?, 1, 'Legacy thread item', ?, ?) RETURNING id
+	if err := db.QueryRowWrite(`
+		INSERT INTO items (workspace_id, workspace_item_number, title, channel_id, contact_email, frac_index)
+		VALUES (?, 1, 'Legacy thread item', ?, 'sender@example.com', ?) RETURNING id
 	`, workspaceID, channelID, testutils.NextTestFracIndex()).Scan(&itemID); err != nil {
 		t.Fatalf("insert item: %v", err)
 	}
+	// A generation-0 outbound row: no recipient, so any sender gets only the
+	// grant check below.
 	if _, err := db.ExecWrite(`
 		INSERT INTO email_message_tracking
-			(channel_id, message_id, dedup_key, from_email, item_id)
-		VALUES (?, 'legacy@example.com', 'legacy@example.com', 'sender@example.com', ?)
+			(channel_id, message_id, dedup_key, from_email, item_id, direction, key_generation)
+		VALUES (?, 'legacy@example.com', 'legacy@example.com', 'sender@example.com', ?, 'outbound', 0)
 	`, channelID, itemID); err != nil {
 		t.Fatalf("insert legacy tracking: %v", err)
 	}
 
-	parent := NewProcessor(db, blobstore.Disabled()).findParentItem(context.Background(), &ParsedEmail{
+	processor := NewProcessor(db, blobstore.Disabled())
+	ctx := context.Background()
+	parent := processor.findParentItem(ctx, &ParsedEmail{
 		InReplyTo: "<legacy@example.com>",
 		From:      EmailAddress{Address: "sender@example.com"},
 	})
 	if parent == nil || *parent != itemID {
 		t.Fatalf("legacy bare Message-ID parent = %v, want %d", parent, itemID)
+	}
+	if strangerParent := processor.findParentItem(ctx, &ParsedEmail{
+		InReplyTo: "<legacy@example.com>",
+		From:      EmailAddress{Address: "stranger@example.com"},
+	}); strangerParent != nil {
+		t.Fatalf("legacy ID authorized a sender without a grant on item %d", *strangerParent)
+	}
+
+	// Once the ticket has issued a recipient-bound key, the legacy ID is dead.
+	SeedReplyKey(t, db, channelID, itemID, "sender@example.com")
+	if legacyParent := processor.findParentItem(ctx, &ParsedEmail{
+		InReplyTo: "<legacy@example.com>",
+		From:      EmailAddress{Address: "sender@example.com"},
+	}); legacyParent != nil {
+		t.Fatalf("legacy ID authorized item %d after a reply key was issued", *legacyParent)
 	}
 }

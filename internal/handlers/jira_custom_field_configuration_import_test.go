@@ -43,10 +43,13 @@ func TestConfiguredJiraChoiceOptionsAndContextsArePreserved(t *testing.T) {
 			},
 		},
 	}
-	labels := map[string][]string{mapping.JiraID: {"Observed"}}
+	labels := jiraChoiceLabels{}
+	labels.add(mapping.JiraID, jiraChoiceLabel{Label: "Observed"})
 	mergeJiraConfiguredChoiceLabels(labels, captures)
 	if got := labels[mapping.JiraID]; len(got) != 3 ||
-		got[0] != "Observed" || got[1] != "Production" || got[2] != "Production / EU" {
+		got[jiraChoiceLabel{Label: "observed"}].Label != "Observed" ||
+		got[jiraChoiceLabel{Label: "production"}].Label != "Production" ||
+		got[jiraChoiceLabel{Parent: "production", Label: "eu"}].display() != "Production / EU" {
 		t.Fatalf("merged labels = %#v", got)
 	}
 

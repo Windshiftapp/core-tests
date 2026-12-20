@@ -67,23 +67,6 @@ func TestParseJiraTimestamp(t *testing.T) {
 	}
 }
 
-// TestParseJiraTimestamp_LiteralZLegacyLayout pins behavior for the suspect
-// legacy layout `2006-01-02T15:04:05.000Z0700` (literal 'Z' followed by digits).
-// If this ever flips, jiraTimestampLayouts needs review — either the layout is
-// dead and should be removed, or real fixtures exist and the parser needs to
-// handle them robustly.
-func TestParseJiraTimestamp_LiteralZLegacyLayout(t *testing.T) {
-	t.Parallel()
-	got := ParseJiraTimestamp("2025-01-02T03:04:05.123Z0200")
-	// Characterization: today this does NOT parse because `Z` is a literal in
-	// the layout but the test input uses it followed by an offset, which the
-	// stdlib doesn't accept consistently. If the layout is later fixed or
-	// removed, update this assertion.
-	if got != nil {
-		t.Logf("note: legacy 'Z0700' layout now parses: %v — re-evaluate jiraTimestampLayouts", *got)
-	}
-}
-
 func TestMapJiraServiceManagementRequestTypeAsFirstClassField(t *testing.T) {
 	t.Parallel()
 
@@ -291,5 +274,26 @@ func TestConvertADFToMarkdownWithUsers(t *testing.T) {
 				t.Fatalf("want %q, got %q", tc.want, got)
 			}
 		})
+	}
+}
+
+// WI-2269: Jira textarea custom fields carry rich text. Map them to Windshift's
+// richtext field so migrated release notes render as Markdown.
+func TestMapJiraTextareaCustomFieldToRichText(t *testing.T) {
+	t.Parallel()
+
+	suggestion := MapJiraFieldToWindshift(JiraCustomField{
+		ID:   "customfield_10001",
+		Name: "Release notes",
+		Schema: &JiraFieldSchema{
+			Type:   "string",
+			Custom: "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+		},
+	})
+	if suggestion.WindshiftFieldType != FieldTypeRichtext {
+		t.Fatalf("windshift type = %q, want %q", suggestion.WindshiftFieldType, FieldTypeRichtext)
+	}
+	if !suggestion.CanMap || suggestion.PreserveRaw {
+		t.Fatalf("textarea field should map cleanly: %#v", suggestion)
 	}
 }

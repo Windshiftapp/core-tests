@@ -60,7 +60,7 @@ func TestCloudClientListObjectSchemasAcceptsCurrentAssetsPagination(t *testing.T
 	}
 }
 
-func TestDiscoverAssetsWorkspaceBaseUsesReadOnlyServiceDeskEndpoint(t *testing.T) {
+func TestDiscoverAssetsWorkspaceIDUsesReadOnlyServiceDeskEndpoint(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,25 +85,26 @@ func TestDiscoverAssetsWorkspaceBaseUsesReadOnlyServiceDeskEndpoint(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 
-	base, err := discoverAssetsWorkspaceBase(
+	workspaceID, err := discoverAssetsWorkspaceID(
 		server.URL,
 		"Basic test-token",
 		server.Client(),
 	)
 	if err != nil {
-		t.Fatalf("discoverAssetsWorkspaceBase() error = %v", err)
+		t.Fatalf("discoverAssetsWorkspaceID() error = %v", err)
 	}
-	want := server.URL + "/jsm/assets/workspace/workspace-1/v1"
-	if base != want {
-		t.Fatalf("base = %q, want %q", base, want)
+	if workspaceID != "workspace-1" {
+		t.Fatalf("workspaceID = %q, want workspace-1", workspaceID)
 	}
 }
 
 // TestCloudRoutingProbeResolvesSupportedAssetsWorkspace is the regression for
-// WI-1705: Cloud routing must resolve the supported workspace Assets API for
-// both site (legacy token) and gateway (scoped token) routing, and report
-// Assets unavailable (empty base) instead of falling back to the deprecated
-// /rest/assets/1.0 navlist endpoint when discovery fails.
+// WI-1705 and the Assets routing contract: platform requests may use the site
+// URL, but the Assets read API only works through the api.atlassian.com gateway,
+// so the resolved base must be gateway-hosted whenever the cloud ID is known.
+// A gateway rejection falls back to site-hosted discovery for credentials the
+// site accepts. When discovery fails on both, Assets reports unavailable (empty
+// base) instead of falling back to the deprecated /rest/assets/1.0 endpoint.
 func TestCloudRoutingProbeResolvesSupportedAssetsWorkspace(t *testing.T) {
 	t.Parallel()
 
@@ -115,6 +116,7 @@ func TestCloudRoutingProbeResolvesSupportedAssetsWorkspace(t *testing.T) {
 	tests := []struct {
 		name                string
 		tenantInfoStatus    int
+		siteMyselfStatus    int
 		gatewayMyselfStatus int
 		siteAssetsStatus    int
 		gatewayAssetsStatus int
@@ -122,8 +124,9 @@ func TestCloudRoutingProbeResolvesSupportedAssetsWorkspace(t *testing.T) {
 		wantAssetsPath      string
 	}{
 		{
-			name:             "legacy site token resolves the site workspace API",
+			name:             "no cloud ID falls back to the site workspace API",
 			tenantInfoStatus: http.StatusNotFound,
+			siteMyselfStatus: http.StatusOK,
 			siteAssetsStatus: http.StatusOK,
 			wantViaGateway:   false,
 			wantAssetsPath:   "/jsm/assets/workspace/" + workspaceID + "/v1",
@@ -131,25 +134,46 @@ func TestCloudRoutingProbeResolvesSupportedAssetsWorkspace(t *testing.T) {
 		{
 			name:                "scoped token resolves the gateway workspace API",
 			tenantInfoStatus:    http.StatusOK,
+			siteMyselfStatus:    http.StatusUnauthorized,
 			gatewayMyselfStatus: http.StatusOK,
 			gatewayAssetsStatus: http.StatusOK,
 			wantViaGateway:      true,
 			wantAssetsPath:      "/gateway/" + cloudID + "/jsm/assets/workspace/" + workspaceID + "/v1",
 		},
 		{
+			name:                "site-authenticated token keeps the platform route and reads Assets through the gateway",
+			tenantInfoStatus:    http.StatusOK,
+			siteMyselfStatus:    http.StatusOK,
+			gatewayAssetsStatus: http.StatusOK,
+			wantViaGateway:      false,
+			wantAssetsPath:      "/gateway/" + cloudID + "/jsm/assets/workspace/" + workspaceID + "/v1",
+		},
+		{
 			name:             "site workspace discovery failure reports unavailable",
 			tenantInfoStatus: http.StatusNotFound,
+			siteMyselfStatus: http.StatusOK,
 			siteAssetsStatus: http.StatusNotFound,
 			wantViaGateway:   false,
 			wantAssetsPath:   "",
 		},
 		{
-			name:                "declined gateway probe falls back to the site workspace API",
+			name:                "declined gateway probe keeps the site platform route with gateway Assets",
 			tenantInfoStatus:    http.StatusOK,
+			siteMyselfStatus:    http.StatusUnauthorized,
 			gatewayMyselfStatus: http.StatusUnauthorized,
+			gatewayAssetsStatus: http.StatusOK,
+			wantViaGateway:      false,
+			wantAssetsPath:      "/gateway/" + cloudID + "/jsm/assets/workspace/" + workspaceID + "/v1",
+		},
+		{
+			name:                "site workspace discovery still reads Assets through the gateway",
+			tenantInfoStatus:    http.StatusOK,
+			siteMyselfStatus:    http.StatusInternalServerError,
+			gatewayMyselfStatus: http.StatusUnauthorized,
+			gatewayAssetsStatus: http.StatusUnauthorized,
 			siteAssetsStatus:    http.StatusOK,
 			wantViaGateway:      false,
-			wantAssetsPath:      "/jsm/assets/workspace/" + workspaceID + "/v1",
+			wantAssetsPath:      "/gateway/" + cloudID + "/jsm/assets/workspace/" + workspaceID + "/v1",
 		},
 	}
 
@@ -166,6 +190,8 @@ func TestCloudRoutingProbeResolvesSupportedAssetsWorkspace(t *testing.T) {
 						return
 					}
 					http.Error(w, "tenant info unavailable", tt.tenantInfoStatus)
+				case "/rest/api/3/myself":
+					writeStatus(w, tt.siteMyselfStatus)
 				case "/gateway/" + cloudID + "/rest/api/3/myself":
 					writeStatus(w, tt.gatewayMyselfStatus)
 				case "/gateway/" + cloudID + "/rest/servicedeskapi/assets/workspace":
@@ -196,6 +222,55 @@ func TestCloudRoutingProbeResolvesSupportedAssetsWorkspace(t *testing.T) {
 				t.Fatalf("assetsBase = %q, want %q", routing.assetsBase, wantAssets)
 			}
 		})
+	}
+}
+
+// TestAssetsSchemaRequestsUseTheGatewayAfterSiteDiscovery covers the host of
+// the first schema request when the gateway rejects workspace discovery but the
+// site serves it: the read API still belongs to the api.atlassian.com gateway.
+func TestAssetsSchemaRequestsUseTheGatewayAfterSiteDiscovery(t *testing.T) {
+	t.Parallel()
+
+	const (
+		cloudID     = "cloud-1"
+		workspaceID = "ws-1"
+	)
+	var schemaPaths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/_edge/tenant_info":
+			_, _ = fmt.Fprintf(w, `{"cloudId":%q}`, cloudID)
+		case "/rest/api/3/myself":
+			http.Error(w, "policy", http.StatusForbidden)
+		case "/gateway/" + cloudID + "/rest/api/3/myself":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/gateway/" + cloudID + "/rest/servicedeskapi/assets/workspace":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/rest/servicedeskapi/assets/workspace":
+			_, _ = fmt.Fprintf(w, `{"values":[{"workspaceId":%q}]}`, workspaceID)
+		case "/gateway/" + cloudID + "/jsm/assets/workspace/" + workspaceID + "/v1/objectschema/list":
+			schemaPaths = append(schemaPaths, r.URL.Path)
+			_, _ = w.Write([]byte(`{"values":[],"isLast":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	routing := cloudRoutingProbeWithGateway(server.URL, "Basic test-token", server.Client(), server.URL+"/gateway/")
+	client := &cloudClient{
+		assetsURL:  routing.assetsBase,
+		authHeader: "Basic test-token",
+		httpClient: server.Client(),
+		limiter:    rate.NewLimiter(rate.Inf, 1),
+	}
+	if _, err := client.ListObjectSchemas(context.Background()); err != nil {
+		t.Fatalf("ListObjectSchemas: %v", err)
+	}
+	wantPath := "/gateway/" + cloudID + "/jsm/assets/workspace/" + workspaceID + "/v1/objectschema/list"
+	if len(schemaPaths) != 1 || schemaPaths[0] != wantPath {
+		t.Fatalf("schema request paths = %v, want [%s]", schemaPaths, wantPath)
 	}
 }
 
