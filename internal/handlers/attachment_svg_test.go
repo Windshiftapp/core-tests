@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -187,7 +188,7 @@ func TestUploadThemeLogo_AcceptsSVGAndServesSandboxed(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("upload response success = false; body=%s", rec.Body.String())
 	}
-	wantURL := "/api/portal-assets/" + itoa(response.AttachmentID)
+	wantURL := "/api/portal-assets/" + strconv.Itoa(response.AttachmentID)
 	if response.LogoURL != wantURL {
 		t.Fatalf("logo_url = %q, want %q", response.LogoURL, wantURL)
 	}
@@ -205,7 +206,7 @@ func TestUploadThemeLogo_AcceptsSVGAndServesSandboxed(t *testing.T) {
 
 	portal := &PortalHandler{db: tdb.Database, storage: storage}
 	dlReq := httptest.NewRequest(http.MethodGet, wantURL, nil)
-	dlReq.SetPathValue("id", itoa(response.AttachmentID))
+	dlReq.SetPathValue("id", strconv.Itoa(response.AttachmentID))
 	dlRec := httptest.NewRecorder()
 	portal.DownloadPortalAttachment(dlRec, dlReq)
 

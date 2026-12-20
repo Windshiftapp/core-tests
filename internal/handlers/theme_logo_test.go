@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -371,7 +372,7 @@ func TestUploadThemeLogo_AdminAllowedNonAdminForbidden(t *testing.T) {
 		if !response.Success {
 			t.Fatalf("upload response success = false; body=%s", rec.Body.String())
 		}
-		wantURL := "/api/portal-assets/" + itoa(response.AttachmentID)
+		wantURL := "/api/portal-assets/" + strconv.Itoa(response.AttachmentID)
 		if response.LogoURL != wantURL {
 			t.Fatalf("logo_url = %q, want %q", response.LogoURL, wantURL)
 		}

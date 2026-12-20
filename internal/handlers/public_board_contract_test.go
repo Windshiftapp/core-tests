@@ -19,6 +19,8 @@ import (
 	"windshift/internal/testutils/factory"
 )
 
+const publicBoardItemLimit = 500
+
 func TestPublicBoardAttachmentVisibilityChangeRevokesDownload(t *testing.T) {
 	fixture := newPublicBoardContractFixture(t)
 	path := fixture.handler.storage.Path("visibility.png")
@@ -147,7 +149,7 @@ func newPublicBoardContractFixture(t *testing.T) *publicBoardContractFixture {
 	}
 
 	return &publicBoardContractFixture{
-		db: db, handler: NewPublicBoardHandler(db, nil, blobstore.NewLocal(t.TempDir())),
+		db: db, handler: NewPublicBoardHandler(services.NewPublicBoardService(db.GetDatabase(), nil), blobstore.NewLocal(t.TempDir())),
 		collectionID: collectionID, statusA: statusA, statusB: statusB, newestItemID: newestItemID,
 	}
 }
@@ -234,10 +236,17 @@ func TestPublicCommentsRewriteAttachmentsAndExcludePrivateContent(t *testing.T) 
 		t.Fatalf("insert comments: %v", err)
 	}
 
-	comments, err := fixture.handler.loadPublicComments(fixture.newestItemID, "large-board")
-	if err != nil {
-		t.Fatalf("loadPublicComments: %v", err)
+	key := fmt.Sprintf("PBIG-%d", publicBoardItemLimit+1)
+	request := httptest.NewRequest(http.MethodGet, "/api/public/board/large-board/items/"+key, nil)
+	request.SetPathValue("slug", "large-board")
+	request.SetPathValue("key", key)
+	rec := httptest.NewRecorder()
+	fixture.handler.GetPublicBoardItem(rec, request)
+	var detail models.PublicBoardItemResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &detail) != nil {
+		t.Fatalf("item detail: %d %s", rec.Code, rec.Body)
 	}
+	comments := detail.Comments
 	if len(comments) != 1 {
 		t.Fatalf("comments = %+v, want one non-private comment", comments)
 	}
@@ -397,7 +406,7 @@ func TestPublicBoardMilestoneSwimlanesAreOptIn(t *testing.T) {
 		}
 	}
 
-	handler := NewPublicBoardHandler(db, nil, blobstore.NewLocal(t.TempDir()))
+	handler := NewPublicBoardHandler(services.NewPublicBoardService(db, nil), blobstore.NewLocal(t.TempDir()))
 	getBoard := func() models.PublicBoardResponse {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/api/public/board/milestone-board", nil)

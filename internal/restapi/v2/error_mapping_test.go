@@ -3,13 +3,44 @@
 package v2
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
 	"testing"
 
+	"windshift/internal/repository"
 	"windshift/internal/services"
 )
+
+func TestMissingEntityErrorMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mapErr  func(error) error
+		message string
+	}{
+		{"catalog", func(err error) error { return readError(err, "Entry was not found") }, "Entry was not found"},
+		{"label", labelMutationError, "Label was not found"},
+		{"bulk label", bulkLabelError, "Label was not found"},
+		{"preferences", preferenceMutationError, "Theme was not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, missing := range []error{repository.ErrNotFound, sql.ErrNoRows} {
+				err := tc.mapErr(fmt.Errorf("lookup: %w", missing))
+				var apiErr *Error
+				if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound || apiErr.Code != "not_found" || apiErr.Message != tc.message {
+					t.Fatalf("mapping %v: got %#v", missing, err)
+				}
+			}
+			failure := errors.New(sql.ErrNoRows.Error())
+			err := tc.mapErr(failure)
+			var apiErr *Error
+			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusInternalServerError || apiErr.Code != "internal_error" || !errors.Is(err, failure) {
+				t.Fatalf("unexpected failure: got %#v", err)
+			}
+		})
+	}
+}
 
 // Error classification must be type-driven: only typed client errors map to
 // 4xx. An untyped error whose message happens to contain a sniffed phrase
