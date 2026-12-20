@@ -3,6 +3,7 @@ package tests
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -49,6 +50,42 @@ type homepageMilestone struct {
 	MilestoneID int `json:"milestone_id"`
 }
 
+func TestHomepageUpcomingMilestonesByDateWithoutActivity(t *testing.T) {
+	t.Parallel()
+	server, cleanup := StartTestServer(t, GetDBType())
+	defer cleanup()
+	server.BearerToken = CreateBearerToken(t, server)
+	workspaceID, _ := CreateTestWorkspace(t, server, "Upcoming milestones", shortKey("UPM"))
+	userID, username, password := CreateTestUserWithCredentials(t, server, "upcoming_reader", "upcoming@test.com")
+	AssignWorkspaceRole(t, server, userID, workspaceID, "Viewer")
+	token, _ := CreateAuthCredentialsForUser(t, server, username, password)
+	create := func(name, status, date string) homepageMilestone {
+		t.Helper()
+		body := map[string]any{"name": name, "status": status}
+		if date != "" {
+			body["target_date"] = date
+		}
+		resp := MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/v2/workspaces/%d/milestones", workspaceID), body)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusCreated)
+		var result map[string]any
+		DecodeJSON(t, resp, &result)
+		return homepageMilestone{MilestoneID: ExtractIDFromResponse(t, result)}
+	}
+	create("Past", "in-progress", "2000-01-01")
+	create("Finished", "completed", "2090-01-01")
+	create("Cancelled", "cancelled", "2090-01-01")
+	create("Undated", "planning", "")
+	create("Fourth", "planning", "2090-01-05")
+	third := create("Third", "planning", "2090-01-04")
+	first := create("First", "in-progress", "2090-01-02")
+	second := create("Second", "planning", "2090-01-02")
+	want := []homepageMilestone{first, second, third}
+	if got := getHomepageActivity(t, server, token).UpcomingMilestones; !slices.Equal(got, want) {
+		t.Fatalf("upcoming milestones = %v, want %v", got, want)
+	}
+}
+
 func TestHomepageFiltersActivityAfterWorkspaceAccessRevocation(t *testing.T) {
 	server, cleanup := StartTestServer(t, GetDBType())
 	defer cleanup()
@@ -59,8 +96,9 @@ func TestHomepageFiltersActivityAfterWorkspaceAccessRevocation(t *testing.T) {
 	workspaceID, _ := CreateTestWorkspace(t, server, "Homepage Permission Feed", shortKey("HPF"))
 	LockDownWorkspace(t, server, workspaceID)
 	milestoneResp := MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/v2/workspaces/%d/milestones", workspaceID), map[string]interface{}{
-		"name":   "Revoked homepage milestone",
-		"status": "in-progress",
+		"name":        "Revoked homepage milestone",
+		"status":      "in-progress",
+		"target_date": "2090-01-01",
 	})
 	AssertStatusCode(t, milestoneResp, http.StatusCreated)
 	var milestoneResult map[string]interface{}

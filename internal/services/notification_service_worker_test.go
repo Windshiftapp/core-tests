@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"windshift/internal/models"
+	"windshift/internal/sideeffects"
 )
 
 type recordingNotificationManager struct {
@@ -41,25 +42,35 @@ func newNotificationWorkerHarness(
 	workers, queueSize int,
 	process func(context.Context, *NotificationEvent) error,
 ) *NotificationService {
-	workerCtx, workerCancel := context.WithCancel(context.Background())
 	service := &NotificationService{
 		config: NotificationServiceConfig{
 			EventWorkers:        workers,
-			EventBufferSize:     queueSize,
+			EventBufferSize:     workers + queueSize,
+			EventBufferBytes:    1 << 20,
+			MaxPayloadBytes:     1 << 20,
+			MaxEventAge:         time.Hour,
 			EventProcessTimeout: time.Hour,
 			ShutdownTimeout:     time.Second,
 		},
-		eventChan:      make(chan queuedNotificationEvent, queueSize),
 		cacheStop:      make(chan struct{}),
 		ruleCache:      &RuleCache{LastRefreshed: time.Now()},
-		workerCtx:      workerCtx,
-		workerCancel:   workerCancel,
 		processEventFn: process,
 	}
-	service.wg.Add(workers)
-	for workerID := 0; workerID < workers; workerID++ {
-		go service.eventProcessor(workerID)
+	lane, err := sideeffects.NewLane(sideeffects.LaneConfig{
+		Name:             "notifications",
+		Capacity:         workers + queueSize,
+		ByteCapacity:     1 << 20,
+		MaxPayloadBytes:  1 << 20,
+		MaxEventAge:      time.Hour,
+		Workers:          workers,
+		ExecutionTimeout: time.Hour,
+		Handler:          sideeffects.HandlerFunc(service.handleLaneCandidate),
+	})
+	if err != nil {
+		panic(err)
 	}
+	service.lane = lane
+	lane.Start(context.Background())
 	return service
 }
 
@@ -130,7 +141,7 @@ func TestNotificationServiceNotifyUsersUsesOneRecipientBatch(t *testing.T) {
 	}
 }
 
-func TestNotificationServiceShutdownDeadlineReportsUndrainedWork(t *testing.T) {
+func TestNotificationServiceShutdownDeadlineDiscardsQueuedWork(t *testing.T) {
 	started := make(chan struct{})
 	var once sync.Once
 	process := func(ctx context.Context, _ *NotificationEvent) error {
@@ -144,14 +155,11 @@ func TestNotificationServiceShutdownDeadlineReportsUndrainedWork(t *testing.T) {
 	<-started
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := service.CloseContext(ctx); err == nil {
-		t.Fatal("shutdown deadline returned nil")
+	if err := service.CloseContext(ctx); err != nil {
+		t.Fatalf("CloseContext: %v", err)
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) && service.GetStats()["active_workers"] != 0 {
-		<-time.After(time.Millisecond)
-	}
-	if active := service.GetStats()["active_workers"]; active != 0 {
-		t.Fatalf("active workers after cancellation = %d", active)
+	stats := service.GetStats()
+	if stats["active_workers"] != 0 || stats["pending_events"] != 0 {
+		t.Fatalf("shutdown left work behind: %+v", stats)
 	}
 }

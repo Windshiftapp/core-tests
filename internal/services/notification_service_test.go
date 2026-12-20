@@ -160,7 +160,7 @@ func TestUnreadEmailBatchesReauthorizeAssetNotifications(t *testing.T) {
 	insertID := func(label, query string, args ...any) int {
 		t.Helper()
 		var id int
-		if err := env.db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := env.db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", label, err)
 		}
 		return id
@@ -571,56 +571,55 @@ func TestNotificationService_AssignmentIncludesItemKey(t *testing.T) {
 	}
 }
 
-func TestNotificationService_ForceRefreshLoadsNewAssignments(t *testing.T) {
+func TestNotificationService_CommittedSchemeChangesTakeEffectWithoutRefresh(t *testing.T) {
+	t.Parallel()
 	db := createTestDB(t)
 	defer func() { _ = db.Close() }()
 
 	env := seedBaseNotificationEnv(t, db)
 
-	manager := newStubNotificationManager()
+	manager := newDedupNotificationManager()
 	service := NewNotificationService(db, manager, nil, NotificationServiceConfig{
 		RefreshInterval: time.Hour,
 		EventBufferSize: 10,
 	})
 	defer func() { _ = service.Close() }()
 
-	itemID := 55
-
-	// Emit event before notification settings are linked - no notification expected
-	service.EmitEvent(&NotificationEvent{
+	event := &NotificationEvent{
 		EventType:   models.EventItemAssigned,
 		WorkspaceID: env.workspaceID,
 		ActorUserID: env.actorUserID,
-		ItemID:      itemID,
+		ItemID:      55,
 		AssigneeID:  &env.assigneeID,
 		Title:       "Assignment",
 		TemplateData: map[string]interface{}{
 			"item.key": "TST-55",
 		},
-	})
-	manager.expectNoNotification(t, 200*time.Millisecond)
-
+	}
+	assertCount := func(want int) {
+		t.Helper()
+		if err := service.processEvent(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+		if manager.count() != want {
+			t.Fatalf("inbox = %+v, want %d rows", manager.rows, want)
+		}
+	}
+	assertCount(0)
 	attachNotificationSettingAndRule(t, db, env)
-	if err := service.ForceRefreshCache(); err != nil {
-		t.Fatalf("ForceRefreshCache failed: %v", err)
+	assertCount(1)
+	if manager.rows[0].UserID != env.assigneeID {
+		t.Fatalf("notification = %+v, want assignee %d", manager.rows[0], env.assigneeID)
 	}
 
-	service.EmitEvent(&NotificationEvent{
-		EventType:   models.EventItemAssigned,
-		WorkspaceID: env.workspaceID,
-		ActorUserID: env.actorUserID,
-		ItemID:      itemID,
-		AssigneeID:  &env.assigneeID,
-		Title:       "Assignment",
-		TemplateData: map[string]interface{}{
-			"item.key": "TST-55",
-		},
-	})
-
-	notification := manager.waitForNotification(t, 2*time.Second)
-	if notification.UserID != env.assigneeID {
-		t.Fatalf("expected notification for user %d, got %d", env.assigneeID, notification.UserID)
+	emptySet := insertConfigurationSet(t, db, "No notifications")
+	if err := database.WithTx(db, func(tx database.Tx) error {
+		_, err := tx.Exec(`UPDATE workspace_configuration_sets SET configuration_set_id = ? WHERE workspace_id = ?`, emptySet, env.workspaceID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
+	assertCount(1)
 }
 
 type notificationTestEnv struct {
@@ -825,7 +824,14 @@ func attachAllEventRulesWithMixedFlags(t *testing.T, db database.Database, env f
 		{models.EventItemLinked, 0, 0, 1, 0},
 		{models.EventItemUnlinked, 0, 0, 1, 0},
 		{models.EventStatusChanged, 0, 0, 0, 1},
-		{models.EventMention, 1, 0, 0, 0},
+		{models.EventSLAWarning, 1, 0, 0, 0},
+		{models.EventSLABreached, 0, 1, 0, 0},
+		{models.EventApprovalRequested, 0, 1, 0, 0},
+		{models.EventApprovalStepStarted, 0, 0, 1, 0},
+		{models.EventApprovalDecided, 0, 1, 0, 0},
+		{models.EventApprovalCompleted, 0, 1, 0, 0},
+		{models.EventApprovalCancelled, 0, 0, 1, 0},
+		{models.EventApprovalEscalated, 1, 0, 0, 0},
 	}
 
 	for _, r := range rules {
@@ -842,7 +848,7 @@ func attachAllEventRulesWithMixedFlags(t *testing.T, db database.Database, env f
 	}
 }
 
-func TestNotificationService_AllEventTypes(t *testing.T) {
+func TestNotificationService_AllConfigurableEventTypes(t *testing.T) {
 	db := createTestDB(t)
 	defer func() { _ = db.Close() }()
 
@@ -979,17 +985,41 @@ func TestNotificationService_AllEventTypes(t *testing.T) {
 			expectedType:     "status_change",
 			expectedContains: "Status changed to",
 		},
-		{
-			name:             "mention.created notifies assignee",
-			eventType:        models.EventMention,
-			title:            "Mention",
-			templateData:     map[string]interface{}{"item.key": "FTW-1", "item.title": "Test Item", "actor.name": "Actor", "source.type": "comment"},
-			assigneeID:       &env.assigneeID,
-			creatorID:        &env.creatorID,
-			expectedUserID:   env.assigneeID,
-			expectedType:     "mention",
-			expectedContains: "mentioned you",
-		},
+	}
+	for _, tc := range []struct {
+		event, title, kind, copy string
+		userID                   int
+	}{
+		{models.EventSLAWarning, "SLA Warning", "info", "SLA warning (Response) for: FTW-1", env.assigneeID},
+		{models.EventSLABreached, "SLA Breached", "info", "SLA breached (Response) for: FTW-1", env.creatorID},
+		{models.EventApprovalRequested, "Approval Requested", "approval", "Approval requested for: FTW-1", env.creatorID},
+		{models.EventApprovalStepStarted, "Approval Step Started", "approval", "An approval step is open on: FTW-1", env.watcherID},
+		{models.EventApprovalDecided, "Approval approve", "approval", "Approval approve for: FTW-1", env.creatorID},
+		{models.EventApprovalCompleted, "Approval approved", "approval", "Approval approved for: FTW-1", env.creatorID},
+		{models.EventApprovalCancelled, "Approval Cancelled", "approval", "Approval Cancelled for: FTW-1", env.watcherID},
+		{models.EventApprovalEscalated, "Approval Escalated", "approval", "Approval Escalated for: FTW-1", env.assigneeID},
+	} {
+		cases = append(cases, testCase{
+			name: tc.event, eventType: tc.event, title: tc.title,
+			templateData: map[string]any{"item.key": "FTW-1", "sla.metric": "Response"},
+			assigneeID:   &env.assigneeID, creatorID: &env.creatorID, expectedUserID: tc.userID, expectedType: tc.kind, expectedContains: tc.copy,
+		})
+	}
+	covered := make(map[string]bool)
+	for _, tc := range cases {
+		if covered[tc.eventType] {
+			t.Fatalf("duplicate notification delivery case %q", tc.eventType)
+		}
+		covered[tc.eventType] = true
+	}
+	for _, event := range models.GetAvailableNotificationEvents() {
+		if !covered[event.Type] {
+			t.Errorf("configurable event %q has no delivery case", event.Type)
+		}
+		delete(covered, event.Type)
+	}
+	if len(covered) > 0 {
+		t.Errorf("delivery cases not in the configurable registry: %v", covered)
 	}
 
 	expectedURL := fmt.Sprintf("/workspaces/%d/items/%d", env.workspaceID, env.itemID)
@@ -1018,8 +1048,12 @@ func TestNotificationService_AllEventTypes(t *testing.T) {
 			if !strings.Contains(notification.Message, tc.expectedContains) {
 				t.Errorf("expected Message to contain %q, got %q", tc.expectedContains, notification.Message)
 			}
-			if notification.ActionURL != expectedURL {
-				t.Errorf("expected ActionURL %q, got %q", expectedURL, notification.ActionURL)
+			wantURL := expectedURL
+			if tc.eventType == models.EventItemDeleted {
+				wantURL = ""
+			}
+			if notification.ActionURL != wantURL {
+				t.Errorf("expected ActionURL %q, got %q", wantURL, notification.ActionURL)
 			}
 		})
 	}

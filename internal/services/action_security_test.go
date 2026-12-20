@@ -53,7 +53,7 @@ func TestExecuteActionManuallyRejectsItemFromAnotherWorkspace(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -94,7 +94,7 @@ func TestSetFieldUsesValidatedItemUpdatePath(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -206,7 +206,7 @@ func TestBindingDispatchRevalidatesStoredRunnerPool(t *testing.T) {
 		runs:  &RunService{},
 		pools: emptyRunnerPoolLister{},
 	}
-	err := service.startRunForBinding(context.Background(), &models.WorkspaceAgentBinding{
+	_, err := service.startRunForBinding(context.Background(), &models.WorkspaceAgentBinding{
 		ID:           13,
 		Lifecycle:    models.AgentLifecycleReady,
 		TargetPoolID: &poolID,
@@ -248,7 +248,7 @@ func TestAssetCreateItemActionEnforcesActorWorkspacePermission(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -589,7 +589,7 @@ func TestBuildHTTPHeadersRejectsCaseInsensitiveDuplicates(t *testing.T) {
 	service := &ActionService{}
 	_, err := service.buildHTTPHeadersWithCredentials(context.Background(), &models.HTTPClientConfig{
 		DefaultHeaders: map[string]string{"X-Trace": "one", " x-trace ": "two"},
-	}, nil, 1, 2)
+	}, nil, 1, 2, false)
 	if err == nil {
 		t.Fatal("case-insensitive duplicate default headers unexpectedly succeeded")
 	}
@@ -597,7 +597,7 @@ func TestBuildHTTPHeadersRejectsCaseInsensitiveDuplicates(t *testing.T) {
 	_, err = service.buildHTTPHeadersWithCredentials(context.Background(), &models.HTTPClientConfig{}, map[string]string{
 		"X-Trace": "one",
 		"x-trace": "two",
-	}, 1, 2)
+	}, 1, 2, false)
 	if err == nil {
 		t.Fatal("case-insensitive duplicate request headers unexpectedly succeeded")
 	}
@@ -609,7 +609,7 @@ func TestBuildHTTPHeadersAllowsCallerToOverrideNonSecretDefault(t *testing.T) {
 	service := &ActionService{}
 	got, err := service.buildHTTPHeadersWithCredentials(context.Background(), &models.HTTPClientConfig{
 		DefaultHeaders: map[string]string{"Content-Type": "application/json"},
-	}, map[string]string{"content-type": "text/plain"}, 1, 2)
+	}, map[string]string{"content-type": "text/plain"}, 1, 2, false)
 	if err != nil {
 		t.Fatalf("buildHTTPHeadersWithCredentials: %v", err)
 	}
@@ -699,7 +699,7 @@ func TestCreateAssetActionEnforcesSetSchemaAndDefaultStatus(t *testing.T) {
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert fixture: %v", err)
 		}
 		return id
@@ -829,7 +829,7 @@ func TestActionHTTPClientHonorsAllowLocalConnections(t *testing.T) {
 		utils.SetAllowLocalConnections(true)
 		atomic.StoreInt32(&hits, 0)
 
-		got, err := doHTTPRequest(context.Background(), http.MethodGet, srv.URL, "", nil, nil, 5, []string{"http://**"})
+		got, err := (&ActionService{}).doHTTPRequest(context.Background(), http.MethodGet, srv.URL, "", nil, models.HTTPClientConfig{TimeoutSecs: 5, AllowedURLPatterns: []string{"http://**"}}, false)
 		if err != nil {
 			t.Fatalf("doHTTPRequest to loopback with ALLOW_LOCAL_CONNECTIONS=true: %v", err)
 		}
@@ -852,7 +852,7 @@ func TestActionHTTPClientHonorsAllowLocalConnections(t *testing.T) {
 		utils.SetAllowLocalConnections(false)
 		atomic.StoreInt32(&hits, 0)
 
-		_, err := doHTTPRequest(context.Background(), http.MethodGet, srv.URL, "", nil, nil, 5, []string{"http://**"})
+		_, err := (&ActionService{}).doHTTPRequest(context.Background(), http.MethodGet, srv.URL, "", nil, models.HTTPClientConfig{TimeoutSecs: 5, AllowedURLPatterns: []string{"http://**"}}, false)
 		if err == nil {
 			t.Fatal("doHTTPRequest to loopback with ALLOW_LOCAL_CONNECTIONS=false succeeded")
 		}

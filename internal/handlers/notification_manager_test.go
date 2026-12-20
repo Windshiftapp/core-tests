@@ -118,6 +118,15 @@ func TestNotificationManagerBulkInsertAndCompactCache(t *testing.T) {
 		persisted.AuthorizationScope != models.NotificationScopeSystem || deliveryState != "pending" || deliveryAttempts != 0 {
 		t.Fatalf("persisted notification = %+v delivery_state:%s attempts:%d", persisted, deliveryState, deliveryAttempts)
 	}
+	// The insert invalidates the compact cache page rather than merging into it;
+	// the next read repopulates it from the committed rows.
+	if _, ok := manager.cacheSnapshot(1); ok {
+		t.Fatal("cache was not invalidated after insert")
+	}
+	page, err := manager.GetUserNotifications(1, notificationCachePageSize, 0)
+	if err != nil || len(page) != notificationCachePageSize {
+		t.Fatalf("repopulated page: len=%d err=%v", len(page), err)
+	}
 	cache, ok := manager.cacheSnapshot(1)
 	if !ok || len(cache.Notifications) != notificationCachePageSize || cache.Complete {
 		t.Fatalf("cache snapshot = ok:%v len:%d complete:%v", ok, len(cache.Notifications), cache.Complete)
@@ -131,6 +140,9 @@ func TestNotificationManagerBulkInsertAndCompactCache(t *testing.T) {
 	stats := manager.GetStats()
 	if stats["insert_batches"] != 1 || stats["inserted"] != 1000 || stats["max_cache_entry_bytes"] <= 0 {
 		t.Fatalf("manager stats = %+v", stats)
+	}
+	if stats["cache_invalidations"] != 1 {
+		t.Fatalf("cache_invalidations = %d, want 1", stats["cache_invalidations"])
 	}
 	dispatcher.mu.Lock()
 	pushCount := len(dispatcher.notifications)

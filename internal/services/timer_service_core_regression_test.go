@@ -44,7 +44,7 @@ func TestStopTimerWithoutRealCustomerCreatesWorklog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StopTimerByID: %v", err)
 	}
-	if !result.WorklogCreated {
+	if !result.Booked {
 		t.Fatal("timer on a no-customer project did not create a worklog")
 	}
 
@@ -80,7 +80,13 @@ func TestStopTimerAttributesWorklogToUserLocalStartDate(t *testing.T) {
 	if _, err := fixture.db.ExecWrite("UPDATE users SET timezone = 'America/Los_Angeles' WHERE id = ?", fixture.userID); err != nil {
 		t.Fatalf("update timezone: %v", err)
 	}
-	start := time.Date(2026, time.July, 14, 0, 30, 0, 0, time.UTC)
+	location, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	// Keep the start inside the bookable 24h window and assert the worklog
+	// date follows the user-local start date rather than the UTC one.
+	start := time.Now().UTC().Add(-3 * time.Hour)
 	if _, err := fixture.db.ExecWrite("UPDATE active_timers SET start_time_utc = ? WHERE id = ?", start.Unix(), fixture.timerID); err != nil {
 		t.Fatalf("update timer start: %v", err)
 	}
@@ -92,8 +98,9 @@ func TestStopTimerAttributesWorklogToUserLocalStartDate(t *testing.T) {
 	if err := fixture.db.QueryRow("SELECT date FROM time_worklogs WHERE user_id = ?", fixture.userID).Scan(&dateUnix); err != nil {
 		t.Fatalf("read worklog date: %v", err)
 	}
-	if got := time.Unix(dateUnix, 0).UTC().Format(time.DateOnly); got != "2026-07-13" {
-		t.Fatalf("worklog date = %s, want user-local timer start date 2026-07-13", got)
+	want := start.In(location).Format(time.DateOnly)
+	if got := time.Unix(dateUnix, 0).UTC().Format(time.DateOnly); got != want {
+		t.Fatalf("worklog date = %s, want user-local timer start date %s", got, want)
 	}
 }
 
@@ -146,7 +153,7 @@ func newTimerServiceFixture(t *testing.T, withCustomer, withItem bool) timerServ
 	return timerServiceFixture{
 		db:          db,
 		repo:        repo,
-		service:     NewTimerService(repo, repository.NewItemRepository(db), nil, nil),
+		service:     NewTimerService(repo, repository.NewTimeWorklogDraftRepository(db), repository.NewItemRepository(db), NewTimeWorklogService(db), nil, nil),
 		userID:      userID,
 		workspaceID: workspaceID,
 		projectID:   projectID,

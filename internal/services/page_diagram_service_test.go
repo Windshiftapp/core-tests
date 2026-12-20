@@ -20,6 +20,7 @@ type pageDiagramTestHarness struct {
 	workspaceID  int
 	pages        *PageApplicationService
 	pageDiagrams *PageDiagramService
+	permissions  *PermissionService
 }
 
 func newPageDiagramTestHarness(t *testing.T) pageDiagramTestHarness {
@@ -40,6 +41,7 @@ func newPageDiagramTestHarness(t *testing.T) pageDiagramTestHarness {
 		workspaceID:  data.WorkspaceID,
 		pages:        pages,
 		pageDiagrams: NewPageDiagramService(tdb.GetDatabase(), blobstore.NewLocal(t.TempDir()), pages, pageAuth, permissions),
+		permissions:  permissions,
 	}
 }
 
@@ -260,7 +262,7 @@ func TestPageDiagramService_EnforcesPageViewAndEdit(t *testing.T) {
 	diagram := h.createPage(t, "Permissions", "")
 
 	var viewerID int
-	if err := h.tdb.QueryRow(`
+	if err := h.tdb.QueryRowWrite(`
 		INSERT INTO users (username, email, first_name, last_name, password_hash, is_active)
 		VALUES ('diagram_viewer', 'diagram_viewer@test.com', 'Diagram', 'Viewer', 'hash', true)
 		RETURNING id
@@ -277,6 +279,9 @@ func TestPageDiagramService_EnforcesPageViewAndEdit(t *testing.T) {
 	`, viewerID, h.workspaceID, viewerRoleID); err != nil {
 		t.Fatalf("assign viewer role: %v", err)
 	}
+	// The first explicit Viewer assignment restricts the implicit Everyone
+	// fallback; production resets the permission cache after this mutation.
+	h.permissions.OnEveryoneAccessChanged()
 	viewer := AuditActor{UserID: viewerID, Username: "diagram_viewer", Source: "test"}
 	if _, err := h.pageDiagrams.Get(context.Background(), viewer, diagram.PageID, diagram.AttachmentID); err != nil {
 		t.Fatalf("viewer get diagram: %v", err)

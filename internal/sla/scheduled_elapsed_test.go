@@ -18,12 +18,12 @@ type capturingSideEffects struct {
 	warningElapsedMs int64
 }
 
-func (c *capturingSideEffects) EmitBreach(_ context.Context, _ database.Tx, cycle *models.ItemSLACycle) error {
+func (c *capturingSideEffects) EmitBreach(_ context.Context, _ database.Tx, cycle *models.ItemSLACycle, _ int, _ time.Time) error {
 	c.breachElapsedMs = cycle.ElapsedMs
 	return nil
 }
 
-func (c *capturingSideEffects) EmitWarning(_ context.Context, _ database.Tx, cycle *models.ItemSLACycle, _ string) error {
+func (c *capturingSideEffects) EmitWarning(_ context.Context, _ database.Tx, cycle *models.ItemSLACycle, _ int, _ string, _ time.Time) error {
 	c.warningElapsedMs = cycle.ElapsedMs
 	return nil
 }

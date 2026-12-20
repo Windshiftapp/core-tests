@@ -234,7 +234,7 @@ func TestRepoDirNames(t *testing.T) {
 		{RepoSlug: "acme/core-tests"},
 		{RepoSlug: "other/core"}, // collides with acme/core's "core"
 	}
-	got := repoDirNames(repos)
+	got := repoprep.PlanWorkspace(repoSlugs(repos)).Subdirs
 	want := []string{"core", "core-tests", "core-2"}
 	if len(got) != len(want) {
 		t.Fatalf("len: want %d, got %d (%v)", len(want), len(got), got)

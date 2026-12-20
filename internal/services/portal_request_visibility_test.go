@@ -23,7 +23,7 @@ func TestPortalRequestVisibilityForLinkedIntakes(t *testing.T) {
 	ctx := context.Background()
 
 	var otherWorkspaceID int
-	if err := db.QueryRow(`INSERT INTO workspaces (name, key) VALUES ('Other WS', 'OVIS') RETURNING id`).Scan(&otherWorkspaceID); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Other WS', 'OVIS') RETURNING id`).Scan(&otherWorkspaceID); err != nil {
 		t.Fatalf("insert other workspace: %v", err)
 	}
 
@@ -78,7 +78,7 @@ func TestPortalRequestVisibilityForLinkedIntakes(t *testing.T) {
 
 	// Ownership mirrors the listing: the linked-intake ticket is readable and
 	// commentable through the portal; the hidden ones are 404-material.
-	if ok, err := service.VerifyRequestOwnership(ctx, linkedTicket, portalChannelID, nil, &customerID); err != nil || !ok {
+	if ok, err := service.VerifyRequestEngagement(ctx, linkedTicket, portalChannelID, nil, &customerID); err != nil || !ok {
 		t.Fatalf("linked-intake ticket ownership = %v, %v; want true, nil", ok, err)
 	}
 	for hidden, why := range map[int]string{
@@ -87,7 +87,7 @@ func TestPortalRequestVisibilityForLinkedIntakes(t *testing.T) {
 		internalTicket:       "internal intake",
 		wrongWorkspaceTicket: "item outside served workspaces",
 	} {
-		if ok, err := service.VerifyRequestOwnership(ctx, hidden, portalChannelID, nil, &customerID); err != nil || ok {
+		if ok, err := service.VerifyRequestEngagement(ctx, hidden, portalChannelID, nil, &customerID); err != nil || ok {
 			t.Fatalf("hidden ticket %d ownership = %v, %v; want false, nil (%s)", hidden, ok, err, why)
 		}
 	}
@@ -95,7 +95,7 @@ func TestPortalRequestVisibilityForLinkedIntakes(t *testing.T) {
 	// Ownership still requires the caller to be the creator: another customer
 	// cannot read the linked-intake ticket through this portal.
 	otherCustomerID := insertVisibilityCustomer(t, db, "Other", "other-vis@example.com")
-	if ok, err := service.VerifyRequestOwnership(ctx, linkedTicket, portalChannelID, nil, &otherCustomerID); err != nil || ok {
+	if ok, err := service.VerifyRequestEngagement(ctx, linkedTicket, portalChannelID, nil, &otherCustomerID); err != nil || ok {
 		t.Fatalf("other-customer ownership = %v, %v; want false, nil", ok, err)
 	}
 }
@@ -142,10 +142,10 @@ func TestPortalRequestVisibilityIgnoresLegacyMailboxPortalLink(t *testing.T) {
 		t.Fatalf("internal-intake ticket %d leaked into the portal via the legacy mailbox link", internalTicket)
 	}
 
-	if ok, err := service.VerifyRequestOwnership(ctx, portalTicket, portalChannelID, nil, &customerID); err != nil || !ok {
+	if ok, err := service.VerifyRequestEngagement(ctx, portalTicket, portalChannelID, nil, &customerID); err != nil || !ok {
 		t.Fatalf("portal-intake ownership = %v, %v; want true, nil", ok, err)
 	}
-	if ok, err := service.VerifyRequestOwnership(ctx, internalTicket, portalChannelID, nil, &customerID); err != nil || ok {
+	if ok, err := service.VerifyRequestEngagement(ctx, internalTicket, portalChannelID, nil, &customerID); err != nil || ok {
 		t.Fatalf("internal-intake ownership = %v, %v; want false, nil", ok, err)
 	}
 }
@@ -164,12 +164,12 @@ func insertVisibilityPortal(t *testing.T, db database.Database, name, configJSON
 	var id int
 	var err error
 	if configJSON == "" {
-		err = db.QueryRow(`
+		err = db.QueryRowWrite(`
 			INSERT INTO channels (name, type, direction, status)
 			VALUES (?, 'portal', 'inbound', 'enabled') RETURNING id
 		`, name).Scan(&id)
 	} else {
-		err = db.QueryRow(`
+		err = db.QueryRowWrite(`
 			INSERT INTO channels (name, type, direction, status, config)
 			VALUES (?, 'portal', 'inbound', 'enabled', ?) RETURNING id
 		`, name, configJSON).Scan(&id)
@@ -187,7 +187,7 @@ func insertVisibilityMailbox(t *testing.T, db database.Database, name string, co
 		config = configJSON[0]
 	}
 	var id int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, config)
 		VALUES (?, 'email', 'inbound', 'enabled', ?) RETURNING id
 	`, name, config).Scan(&id); err != nil {
@@ -203,7 +203,7 @@ func insertVisibilityIntake(t *testing.T, db database.Database, mailboxID, works
 		portal = *portalChannelID
 	}
 	var id int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO intakes (mailbox_id, folder, workspace_id, portal_channel_id, item_type_id, status)
 		VALUES (?, ?, ?, ?, ?, ?) RETURNING id
 	`, mailboxID, folder, workspaceID, portal, itemTypeID, status).Scan(&id); err != nil {
@@ -219,7 +219,7 @@ func insertVisibilityTicket(t *testing.T, db database.Database, channelID int, i
 		intake = *intakeID
 	}
 	var id int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO items (workspace_id, workspace_item_number, title, description, channel_id, intake_id, creator_portal_customer_id, frac_index)
 		VALUES (?, ?, ?, 'd', ?, ?, ?, ?) RETURNING id
 	`, workspaceID, number, title, channelID, intake, customerID, testutils.NextTestFracIndex()).Scan(&id); err != nil {
@@ -231,7 +231,7 @@ func insertVisibilityTicket(t *testing.T, db database.Database, channelID int, i
 func insertVisibilityCustomer(t *testing.T, db database.Database, name, email string) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(`INSERT INTO portal_customers (name, email) VALUES (?, ?) RETURNING id`, name, email).Scan(&id); err != nil {
+	if err := db.QueryRowWrite(`INSERT INTO portal_customers (name, email) VALUES (?, ?) RETURNING id`, name, email).Scan(&id); err != nil {
 		t.Fatalf("insert customer %s: %v", name, err)
 	}
 	return id

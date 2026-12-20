@@ -29,6 +29,12 @@ func (db *blockingItemCountDB) QueryRowContext(ctx context.Context, query string
 	return db.Database.QueryRowContext(ctx, query, args...)
 }
 
+// QueryRowReadContext must block as well: the cached item count load uses the
+// explicit reader path, and these tests exercise its cancellation behavior.
+func (db *blockingItemCountDB) QueryRowReadContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return db.QueryRowContext(ctx, query, args...)
+}
+
 type observedDoneContext struct {
 	context.Context
 	observed chan struct{}
@@ -224,9 +230,9 @@ func TestItemListCountCacheSweepEvictsOverBoundEntries(t *testing.T) {
 	now := time.Now()
 	itemListCountCache.Lock()
 	for i := 0; i < itemListCountCacheMaxEntries+256; i++ {
-		itemListCountCache.entries[fmt.Sprintf("workspace:%d", i)] = itemListCountCacheEntry{
-			count:     1,
-			expiresAt: now.Add(time.Minute),
+		itemListCountCache.entries[fmt.Sprintf("workspace:%d", i)] = &itemListCountCacheEntry{
+			count:    1,
+			loadedAt: now,
 		}
 	}
 	sweepItemListCountCacheLocked(now)
@@ -243,13 +249,13 @@ func TestItemListCountCacheSweepDropsEntriesExpiredBeyondGrace(t *testing.T) {
 
 	now := time.Now()
 	itemListCountCache.Lock()
-	itemListCountCache.entries["stale"] = itemListCountCacheEntry{
-		count:     1,
-		expiresAt: now.Add(-itemListCountCacheSweepGrace - time.Second),
+	itemListCountCache.entries["stale"] = &itemListCountCacheEntry{
+		count:    1,
+		loadedAt: now.Add(-itemListCountCacheTTL - itemListCountCacheSweepGrace - time.Second),
 	}
-	itemListCountCache.entries["fresh"] = itemListCountCacheEntry{
-		count:     2,
-		expiresAt: now.Add(time.Minute),
+	itemListCountCache.entries["fresh"] = &itemListCountCacheEntry{
+		count:    2,
+		loadedAt: now,
 	}
 	sweepItemListCountCacheLocked(now)
 	_, stale := itemListCountCache.entries["stale"]
@@ -264,7 +270,7 @@ func TestItemListCountCacheSweepDropsEntriesExpiredBeyondGrace(t *testing.T) {
 	}
 }
 
-func TestInvalidateItemListCountCacheKeepsGenerationTombstone(t *testing.T) {
+func TestInvalidateItemListCountCacheDetachesOldEntry(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)
 	t.Cleanup(func() { tdb.Close() })
 	db := tdb.GetDatabase()
@@ -276,16 +282,10 @@ func TestInvalidateItemListCountCacheKeepsGenerationTombstone(t *testing.T) {
 
 	key := itemListCountCacheKey(db, 501)
 	itemListCountCache.Lock()
-	entry, ok := itemListCountCache.entries[key]
+	_, ok := itemListCountCache.entries[key]
 	itemListCountCache.Unlock()
-	if !ok {
-		t.Fatal("invalidation dropped the generation tombstone")
-	}
-	if entry.generation == 0 {
-		t.Fatal("invalidation did not bump the generation")
-	}
-	if !entry.expiresAt.IsZero() {
-		t.Fatalf("invalidated entry should be expired, got expiresAt=%v", entry.expiresAt)
+	if ok {
+		t.Fatal("invalidation retained the old cache entry")
 	}
 	if count := loadItemCount(t, db, 501, `SELECT 2`); count != 2 {
 		t.Fatalf("post-invalidation count = %d, want fresh 2", count)
@@ -300,7 +300,7 @@ func isolateItemListCountCache(t *testing.T) {
 	itemListCountCache.Lock()
 	savedEntries := itemListCountCache.entries
 	savedSweep := itemListCountCache.lastSweep
-	itemListCountCache.entries = make(map[string]itemListCountCacheEntry)
+	itemListCountCache.entries = make(map[string]*itemListCountCacheEntry)
 	itemListCountCache.lastSweep = time.Time{}
 	itemListCountCache.Unlock()
 	t.Cleanup(func() {

@@ -23,6 +23,7 @@ func TestActionCredentialRepository(t *testing.T) {
 		CREATE TABLE workspaces (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
 		CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT);
 		CREATE TABLE action_credentials (
+			owner_workspace_id INTEGER,
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,
 			credential_type TEXT NOT NULL,
@@ -221,7 +222,7 @@ func TestActionCredentialRepository(t *testing.T) {
 	})
 
 	t.Run("Rotate replaces ciphertext but keeps metadata", func(t *testing.T) {
-		if err := repo.RotateActionCredential(alphaOnlyID, "ciphertext-alpha-v2", "lin_…"); err != nil {
+		if err := repo.RotateActionCredential(alphaOnlyID, "ciphertext-alpha-v2", "lin_…", nil); err != nil {
 			t.Fatalf("rotate: %v", err)
 		}
 		got, err := repo.GetActionCredentialByID(alphaOnlyID)

@@ -2,9 +2,9 @@ package services
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"windshift/internal/database"
 	"windshift/internal/repository"
@@ -40,15 +40,8 @@ type timerTestEnv struct {
 func newTimerTestEnv(t *testing.T) *timerTestEnv {
 	t.Helper()
 
-	dsn := fmt.Sprintf("file:timersvc-%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := database.NewSQLiteDB(dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := testutils.CreateTestDB(t, true).DB
 	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Initialize(); err != nil {
-		t.Fatalf("init schema: %v", err)
-	}
 
 	permService, err := NewPermissionService(db, DefaultPermissionCacheConfig())
 	if err != nil {
@@ -65,7 +58,7 @@ func newTimerTestEnv(t *testing.T) *timerTestEnv {
 		itemRepo:    itemRepo,
 		permService: permService,
 		timePerm:    timePerm,
-		svc:         NewTimerService(repo, itemRepo, timePerm, permService),
+		svc:         NewTimerService(repo, repository.NewTimeWorklogDraftRepository(db), itemRepo, NewTimeWorklogService(db), timePerm, permService),
 	}
 	env.bootstrap()
 	return env
@@ -76,6 +69,10 @@ func (e *timerTestEnv) createItemOnly(workspaceID int, title string) int {
 	id, _ := e.createItem(workspaceID, title)
 	return id
 }
+
+// projectPtr adapts the legacy int project id to the optional-project start
+// contract.
+func (e *timerTestEnv) projectPtr(id int) *int { return &id }
 
 // createItem creates an item through the production CreateItem path in the
 // given workspace, returning the item ID and its generated workspace number.
@@ -151,7 +148,7 @@ func (e *timerTestEnv) bootstrap() {
 
 func TestTimerService_StartTimer_RejectsInaccessibleWorkspace(t *testing.T) {
 	env := newTimerTestEnv(t)
-	_, err := env.svc.StartTimer(env.userID, env.gatedWSID, env.projectID, nil, "work")
+	_, err := env.svc.StartTimer(env.userID, env.gatedWSID, env.projectPtr(env.projectID), nil, "work")
 	if !errors.Is(err, ErrTimerNotFound) {
 		t.Fatalf("expected ErrTimerNotFound, got %v", err)
 	}
@@ -163,7 +160,7 @@ func TestTimerService_StartTimer_RejectsItemFromOtherWorkspace(t *testing.T) {
 	// gatedWSID. The cross-workspace check must reject this even though
 	// the workspace itself is accessible.
 	otherWSItem := env.gatedItemID
-	_, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectID, &otherWSItem, "work")
+	_, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectPtr(env.projectID), &otherWSItem, "work")
 	if !errors.Is(err, ErrTimerNotFound) {
 		t.Fatalf("expected ErrTimerNotFound, got %v", err)
 	}
@@ -174,7 +171,7 @@ func TestTimerService_StartTimer_RejectsItemInGatedWorkspace(t *testing.T) {
 	// Supplying both workspace and item from a gated workspace — the
 	// workspace check fires first and we still get a 404-style error.
 	gatedItem := env.gatedItemID
-	_, err := env.svc.StartTimer(env.userID, env.gatedWSID, env.projectID, &gatedItem, "work")
+	_, err := env.svc.StartTimer(env.userID, env.gatedWSID, env.projectPtr(env.projectID), &gatedItem, "work")
 	if !errors.Is(err, ErrTimerNotFound) {
 		t.Fatalf("expected ErrTimerNotFound, got %v", err)
 	}
@@ -183,7 +180,7 @@ func TestTimerService_StartTimer_RejectsItemInGatedWorkspace(t *testing.T) {
 func TestTimerService_StartTimer_HappyPath(t *testing.T) {
 	env := newTimerTestEnv(t)
 	item := env.openItemID
-	timer, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectID, &item, "work")
+	timer, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectPtr(env.projectID), &item, "work")
 	if err != nil {
 		t.Fatalf("StartTimer: %v", err)
 	}
@@ -203,7 +200,7 @@ func TestTimerService_StartTimer_HappyPath(t *testing.T) {
 
 func TestTimerService_StartTimer_RejectsInactiveProject(t *testing.T) {
 	env := newTimerTestEnv(t)
-	_, err := env.svc.StartTimer(env.userID, env.openWSID, env.inactiveProjID, nil, "work")
+	_, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectPtr(env.inactiveProjID), nil, "work")
 	if !errors.Is(err, ErrTimerProjectInactive) {
 		t.Fatalf("expected ErrTimerProjectInactive, got %v", err)
 	}
@@ -222,13 +219,13 @@ func TestTimerService_StopActiveForUser_DropsRevokedItemLink(t *testing.T) {
 	}
 	exec(`INSERT INTO active_timers (workspace_id, item_id, project_id, user_id, description, start_time_utc, created_at)
 	      VALUES (?, ?, ?, ?, 'leaked', ?, ?)`,
-		env.openWSID, env.gatedItemID, env.projectID, env.userID, 1000, 1000)
+		env.openWSID, env.gatedItemID, env.projectID, env.userID, time.Now().Add(-2*time.Minute).Unix(), time.Now().Add(-2*time.Minute).Unix())
 
 	res, err := env.svc.StopActiveForUser(env.userID)
 	if err != nil {
 		t.Fatalf("StopActiveForUser: %v", err)
 	}
-	if !res.WorklogCreated {
+	if !res.Booked {
 		t.Fatal("worklog not created")
 	}
 	// Verify the persisted worklog has no item_id — the suspect link was
@@ -245,14 +242,19 @@ func TestTimerService_StopActiveForUser_DropsRevokedItemLink(t *testing.T) {
 func TestTimerService_StopActiveForUser_PreservesValidItemLink(t *testing.T) {
 	env := newTimerTestEnv(t)
 	item := env.openItemID
-	if _, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectID, &item, "work"); err != nil {
+	timer, err := env.svc.StartTimer(env.userID, env.openWSID, env.projectPtr(env.projectID), &item, "work")
+	if err != nil {
 		t.Fatalf("StartTimer: %v", err)
+	}
+	start := time.Now().UTC().Add(-2 * time.Minute).Unix()
+	if _, err := env.db.ExecWrite(`UPDATE active_timers SET start_time_utc = ? WHERE id = ?`, start, timer.ID); err != nil {
+		t.Fatalf("set elapsed time: %v", err)
 	}
 	res, err := env.svc.StopActiveForUser(env.userID)
 	if err != nil {
 		t.Fatalf("StopActiveForUser: %v", err)
 	}
-	if !res.WorklogCreated {
+	if !res.Booked {
 		t.Fatal("worklog not created")
 	}
 	var itemID *int

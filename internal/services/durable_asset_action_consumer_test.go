@@ -260,19 +260,19 @@ func waitForDurableAssetExecutions(t *testing.T, db interface {
 }
 
 func durableAssetFixture(t *testing.T, db interface {
-	QueryRow(string, ...any) *sql.Row
+	QueryRowWrite(string, ...any) *sql.Row
 }) (userID, setID, typeID, assetID int) {
 	return durableAssetFixtureWithEmail(t, db, "durable-asset@example.test")
 }
 
 func durableAssetFixtureWithEmail(t *testing.T, db interface {
-	QueryRow(string, ...any) *sql.Row
+	QueryRowWrite(string, ...any) *sql.Row
 }, email string) (userID, setID, typeID, assetID int) {
 	t.Helper()
 	insert := func(label, query string, args ...any) int {
 		t.Helper()
 		var id int
-		if err := db.QueryRow(query, args...).Scan(&id); err != nil {
+		if err := db.QueryRowWrite(query, args...).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", label, err)
 		}
 		return id

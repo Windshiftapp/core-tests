@@ -12,7 +12,7 @@ func TestBuildChatContextHintForCurrentPage(t *testing.T) {
 		View:        "workspace-pages",
 		WorkspaceID: 42,
 		PageID:      9,
-	})
+	}, chatHintTestTools)
 
 	for _, want := range []string{
 		"currently viewing knowledge page 9 in workspace 42",
@@ -29,7 +29,7 @@ func TestBuildChatContextHintForWorkspacePagesIndex(t *testing.T) {
 	hint := buildChatContextHint(&ChatContext{
 		View:        "workspace-pages",
 		WorkspaceID: 42,
-	})
+	}, chatHintTestTools)
 
 	for _, want := range []string{
 		"knowledge pages area for workspace 42",
@@ -47,7 +47,7 @@ func TestBuildChatContextHintForCurrentItemByID(t *testing.T) {
 		View:        "item-detail",
 		WorkspaceID: 42,
 		ItemID:      123,
-	})
+	}, chatHintTestTools)
 
 	for _, want := range []string{
 		"currently viewing work item 123 in workspace 42",
@@ -66,7 +66,7 @@ func TestBuildChatContextHintForCurrentPersonalItem(t *testing.T) {
 	hint := buildChatContextHint(&ChatContext{
 		View:   "item-detail",
 		ItemID: 123,
-	})
+	}, chatHintTestTools)
 
 	if strings.Contains(hint, "workspace 0") {
 		t.Fatalf("hint should not mention workspace 0:\n%s", hint)
@@ -80,7 +80,7 @@ func TestBuildChatContextHintForCurrentItemByKey(t *testing.T) {
 	hint := buildChatContextHint(&ChatContext{
 		View:    "item-detail",
 		ItemKey: "WI-348",
-	})
+	}, chatHintTestTools)
 
 	for _, want := range []string{
 		"currently viewing work item WI-348",
@@ -96,7 +96,7 @@ func TestBuildChatContextHintForCurrentItemByKey(t *testing.T) {
 }
 
 func TestBuildChatContextHintIgnoresUnsupportedViews(t *testing.T) {
-	if hint := buildChatContextHint(&ChatContext{View: "homepage"}); hint != "" {
+	if hint := buildChatContextHint(&ChatContext{View: "homepage"}, chatHintTestTools); hint != "" {
 		t.Fatalf("expected empty hint, got %q", hint)
 	}
 }

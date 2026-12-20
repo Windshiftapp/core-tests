@@ -10,6 +10,12 @@ import (
 	"windshift/internal/utils"
 )
 
+// TestSSRFSafeTransportBlocksLocalTargetsWhenExplicitlyDisallowed pins the
+// broker egress policy. With local connections disallowed the transport must
+// refuse a loopback target even when a process-level proxy points at it, and the
+// proxy hook must return nil so the environment proxy cannot become an
+// unchecked alternate dial path. With local connections allowed the same
+// transport must reach the target.
 func TestSSRFSafeTransportBlocksLocalTargetsWhenExplicitlyDisallowed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -23,13 +29,20 @@ func TestSSRFSafeTransportBlocksLocalTargetsWhenExplicitlyDisallowed(t *testing.
 	t.Setenv("HTTPS_PROXY", server.URL)
 
 	blockedTransport := ssrfSafeTransport(time.Second)
+	transport, ok := blockedTransport.(*http.Transport)
+	if !ok {
+		t.Fatalf("ssrfSafeTransport returned %T, want *http.Transport", blockedTransport)
+	}
+	// The proxy hook must be wired (so HTTP(S)_PROXY works when allowed) but
+	// must yield nil while local connections are disallowed.
+	gateRequest, _ := http.NewRequest(http.MethodGet, "https://target.example/x", http.NoBody)
+	if proxyURL, err := transport.Proxy(gateRequest); err != nil || proxyURL != nil {
+		t.Fatalf("blocked-mode proxy = %v (err %v), want nil", proxyURL, err)
+	}
 	blockedRequest, _ := http.NewRequest(http.MethodGet, server.URL, nil)
 	if response, err := blockedTransport.RoundTrip(blockedRequest); err == nil {
 		_ = response.Body.Close()
 		t.Fatal("SSRF-safe transport connected to a loopback target")
-	}
-	if transport, ok := blockedTransport.(*http.Transport); !ok || transport.Proxy != nil {
-		t.Fatal("SSRF-safe transport honored proxy environment variables")
 	}
 
 	utils.SetAllowLocalConnections(true)

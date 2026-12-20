@@ -10,111 +10,23 @@ import (
 
 	"windshift/internal/database"
 	"windshift/internal/models"
+	"windshift/internal/testutils"
 )
 
-// newPagesTestDB spins up an in-memory SQLite with the minimum schema the
-// PageService and PageRepository touch. Avoids database.Initialize() so an
-// unrelated module's startup migration cannot break these tests.
 func newPagesTestDB(t *testing.T) database.Database {
 	t.Helper()
-	dsn := fmt.Sprintf("file:pages-%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := database.NewSQLiteDB(dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := testutils.CreateFreshDB(t, true)
 	t.Cleanup(func() { _ = db.Close() })
-
-	for _, stmt := range []string{
-		`CREATE TABLE workspaces (id INTEGER PRIMARY KEY, name TEXT, key TEXT)`,
-		// is_active mirrors the production users column so GrantPermission's
-		// principal validation (slice 21) can run against this minimal
-		// schema. The production users table has many more columns, but
-		// Page revision listings join author display names as well.
-		`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, first_name TEXT NOT NULL, last_name TEXT NOT NULL, is_active BOOLEAN DEFAULT true)`,
-		`CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT, is_active BOOLEAN DEFAULT true)`,
-		`CREATE TABLE workspace_roles (id INTEGER PRIMARY KEY, name TEXT)`,
-		`CREATE TABLE pages (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			workspace_id INTEGER NOT NULL,
-			parent_id INTEGER,
-			title TEXT NOT NULL,
-			slug TEXT NOT NULL,
-			metadata TEXT NOT NULL DEFAULT '{}',
-			content TEXT NOT NULL DEFAULT '',
-			content_hash TEXT NOT NULL DEFAULT '',
-			excerpt TEXT NOT NULL DEFAULT '',
-			created_by INTEGER NOT NULL,
-			updated_by INTEGER,
-			archived_by INTEGER,
-			is_home BOOLEAN NOT NULL DEFAULT FALSE,
-			inherit_permissions BOOLEAN NOT NULL DEFAULT TRUE,
-			rank TEXT,
-			frac_index TEXT,
-			path TEXT NOT NULL DEFAULT '/',
-			depth INTEGER NOT NULL DEFAULT 0,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			archived_at DATETIME
-			-- No UNIQUE on slug: it is display-only and nothing resolves a
-			-- page by it. Mirrors schema/pages.sql.
-		)`,
-		`CREATE TABLE page_revisions (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			page_id INTEGER NOT NULL,
-			revision_number INTEGER NOT NULL,
-			title TEXT NOT NULL,
-			slug TEXT NOT NULL,
-			content TEXT NOT NULL DEFAULT '',
-			content_hash TEXT NOT NULL DEFAULT '',
-			excerpt TEXT NOT NULL DEFAULT '',
-			parent_id INTEGER,
-			path TEXT NOT NULL DEFAULT '/',
-			depth INTEGER NOT NULL DEFAULT 0,
-			change_summary TEXT NOT NULL DEFAULT '',
-			change_type TEXT NOT NULL DEFAULT 'edit',
-			created_by INTEGER NOT NULL,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(page_id, revision_number)
-		)`,
-		`CREATE TABLE page_permissions (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			page_id INTEGER NOT NULL,
-			principal_type TEXT NOT NULL,
-			principal_id INTEGER NOT NULL,
-			permission_level TEXT NOT NULL,
-			granted_by INTEGER,
-			granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(page_id, principal_type, principal_id, permission_level)
-		)`,
-		`CREATE TABLE page_chunks (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			page_id INTEGER NOT NULL,
-			workspace_id INTEGER NOT NULL,
-			revision_number INTEGER NOT NULL,
-			position INTEGER NOT NULL,
-			heading_path TEXT NOT NULL DEFAULT '',
-			content TEXT NOT NULL,
-			token_count INTEGER NOT NULL DEFAULT 0,
-			byte_start INTEGER NOT NULL DEFAULT 0,
-			byte_end INTEGER NOT NULL DEFAULT 0,
-			content_hash TEXT NOT NULL DEFAULT '',
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(page_id, revision_number, position)
-		)`,
-		// Per-sibling-set unique index for frac_index. Mirrors the
-		// production schema so tests exercise the same uniqueness
-		// surface — historically this index was missing here, which is
-		// why the global-uniqueness bug went unnoticed at the unit
-		// level for a while.
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_pages_frac_index_scoped
-			ON pages(workspace_id, COALESCE(parent_id, -1), frac_index)
-			WHERE frac_index IS NOT NULL`,
-		`INSERT INTO workspaces (id, name, key) VALUES (1, 'ws', 'WS'), (2, 'ws2', 'WS2')`,
-		`INSERT INTO users (id, username, first_name, last_name) VALUES (1, 'alice', 'Alice', 'Author'), (2, 'bob', 'Bob', 'Editor')`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatalf("exec %q: %v", stmt, err)
-		}
+	if err := db.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecWrite(`INSERT INTO workspaces (id, name, key) VALUES (1, 'ws', 'WS'), (2, 'ws2', 'WS2')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecWrite(`INSERT INTO users (id, email, username, first_name, last_name) VALUES
+		(1, 'alice@example.test', 'alice', 'Alice', 'Author'),
+		(2, 'bob@example.test', 'bob', 'Bob', 'Editor')`); err != nil {
+		t.Fatal(err)
 	}
 	return db
 }

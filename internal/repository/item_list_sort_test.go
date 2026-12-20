@@ -26,7 +26,7 @@ func TestFindAllWithDetailsCustomFieldSortContracts(t *testing.T) {
 		{`INSERT INTO custom_field_definitions (name, field_type, options) VALUES ('Choice', 'select', '["One","Two","Ten"]') RETURNING id`, &selectFieldID},
 		{`INSERT INTO custom_field_definitions (name, field_type) VALUES ('Reviewers', 'multi_user') RETURNING id`, &multiUserFieldID},
 	} {
-		if err := db.QueryRow(fixture.query).Scan(fixture.dest); err != nil {
+		if err := db.QueryRowWrite(fixture.query).Scan(fixture.dest); err != nil {
 			t.Fatalf("seed sort fixture: %v", err)
 		}
 	}
@@ -86,7 +86,7 @@ func TestFindAllWithDetailsCustomFieldSortContracts(t *testing.T) {
 func TestFindAllWithDetailsOrdersBubblePagesByEffectiveActivity(t *testing.T) {
 	db := newItemListTestDB(t, "item-list-bubble-order")
 
-	workspaceID64 := testutils.InsertID(t, db, 
+	workspaceID64 := testutils.InsertID(t, db,
 		`INSERT INTO workspaces (name, key, description, active) VALUES (?, ?, '', true)`,
 		"Bubble Test",
 		"BUB",

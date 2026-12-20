@@ -21,7 +21,7 @@ func TestPortalOrgShareReassignedContact(t *testing.T) {
 	ctx := context.Background()
 
 	var portalChannelID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, config)
 		VALUES ('Portal', 'portal', 'inbound', 'enabled', ?)
 		RETURNING id
@@ -82,7 +82,7 @@ func TestPortalOrgShareDeletedRequest(t *testing.T) {
 	ctx := context.Background()
 
 	var portalChannelID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, config)
 		VALUES ('Portal', 'portal', 'inbound', 'enabled', ?)
 		RETURNING id
@@ -122,9 +122,9 @@ func TestPortalOrgShareDeletedRequest(t *testing.T) {
 	if sees() {
 		t.Fatalf("deleted ticket must not appear in the portal list")
 	}
-	ok, err := service.VerifyRequestOwnership(ctx, ticket, portalChannelID, nil, &colleague)
+	ok, err := service.VerifyRequestEngagement(ctx, ticket, portalChannelID, nil, &colleague)
 	if err != nil {
-		t.Fatalf("VerifyRequestOwnership: %v", err)
+		t.Fatalf("VerifyRequestEngagement: %v", err)
 	}
 	if ok {
 		t.Fatalf("deleted ticket must not be readable by direct id")
@@ -142,7 +142,7 @@ func TestPortalOrgShareMergedDuplicateStates(t *testing.T) {
 	ctx := context.Background()
 
 	var portalChannelID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, config)
 		VALUES ('Portal', 'portal', 'inbound', 'enabled', ?)
 		RETURNING id
@@ -203,7 +203,7 @@ func TestPortalOrgShareArchivedWorkspace(t *testing.T) {
 	ctx := context.Background()
 
 	var portalChannelID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO channels (name, type, direction, status, config)
 		VALUES ('Portal', 'portal', 'inbound', 'enabled', ?)
 		RETURNING id

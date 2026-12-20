@@ -293,6 +293,34 @@ func (e *approvalTestEnv) itemStatusID() int {
 // Tests
 // ----------------------------------------------------------------------------
 
+func TestApprovalIntegrityEntryRollback(t *testing.T) {
+	t.Parallel()
+	e := newApprovalTestEnv(t)
+	e.createApprovalSet(approvalSetSpec{steps: []approvalStepSpec{userStep(0, "Review", e.approver1)}})
+	req, err := e.approvalService.RequestApproval(t.Context(), e.itemID, e.statusReviewID, e.statusOpenID, e.requestor)
+	if err != nil || req == nil || req.Status != models.ApprovalRequestStatusPending {
+		t.Fatalf("open review: %+v, %v", req, err)
+	}
+	// A gate without steps must roll back both the transition and the prior approval's cancellation.
+	reject := e.insertTransition(e.workflowID, e.statusOpenID, e.statusRejectedID)
+	if _, err := e.db.ExecWrite(`
+		INSERT INTO approval_set_statuses (approval_set_id, status_id, approve_transition_id, deny_transition_id)
+		SELECT approval_set_id, ?, ?, ? FROM approval_set_statuses WHERE id = ?`,
+		e.statusOpenID, e.transitionOpenToReview, reject, req.ApprovalSetStatusID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.workflowService.PerformTransition(t.Context(), PerformTransitionRequest{
+		ItemID: e.itemID, ToStatusID: e.statusOpenID, ActorUserID: e.requestor,
+	}, repository.NewItemRepository(e.db), nil, e.approvalService)
+	if err == nil || !strings.Contains(err.Error(), "has no steps") || result != nil || e.itemStatusID() != e.statusReviewID {
+		t.Fatalf("failed entry: result=%+v status=%d err=%v", result, e.itemStatusID(), err)
+	}
+	pending, err := e.approvalService.GetPendingForItem(t.Context(), e.itemID)
+	if err != nil || pending == nil || pending.ID != req.ID || len(pending.Decisions) != 1 {
+		t.Fatalf("previous approval lost: %+v %v", pending, err)
+	}
+}
+
 func TestApproval_Sequential_QuorumAny_Approves(t *testing.T) {
 	env := newApprovalTestEnv(t)
 	env.createApprovalSet(approvalSetSpec{
@@ -1518,9 +1546,13 @@ func TestApproval_ApproverResolverSourcesAndSelfApproval(t *testing.T) {
 				}
 				expected = env.approver2
 			case models.ApprovalSourceCustomField:
-				fieldID := 42
+				id, err := repository.NewCustomFieldRepository(env.db).Create(&models.CustomFieldDefinition{Name: "Reviewer", FieldType: "user"}, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				fieldID := int(id)
 				step.ApproverFieldID = &fieldID
-				if _, err := env.db.Exec(`UPDATE items SET custom_field_values = ? WHERE id = ?`, fmt.Sprintf(`{"42":%d}`, env.approver3), env.itemID); err != nil {
+				if _, err := env.db.ExecWrite(`UPDATE items SET custom_field_values = ? WHERE id = ?`, fmt.Sprintf(`{"%d":%d}`, fieldID, env.approver3), env.itemID); err != nil {
 					t.Fatalf("seed custom field: %v", err)
 				}
 				expected = env.approver3

@@ -6,6 +6,9 @@ import (
 
 	"windshift/internal/database"
 	"windshift/internal/logger"
+	"windshift/internal/models"
+	"windshift/internal/repository"
+	"windshift/internal/services"
 	"windshift/internal/testutils"
 )
 
@@ -20,7 +23,7 @@ func newAuditTestDB(t *testing.T, fullName string) (database.Database, int) {
 	}
 	db := tdb.DB
 	var uid int64
-	err := db.QueryRow(`
+	err := db.QueryRowWrite(`
 		INSERT INTO users (username, email, first_name, last_name, password_hash, created_at, updated_at)
 		VALUES (?, ?, ?, '', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
 	`, fullName, fullName+"@example.test", fullName).Scan(&uid)
@@ -30,11 +33,8 @@ func newAuditTestDB(t *testing.T, fullName string) (database.Database, int) {
 	return db, int(uid)
 }
 
-// TestEmitActionAudit_WritesRow ensures that agent-driven action mutations
-// land an audit row distinguishable from cookie-auth writes via the
-// `details.source` field. The HTTP handler already audits these mutations;
-// this test pins the equivalent behavior for the chat / MCP path.
-func TestEmitActionAudit_WritesRow(t *testing.T) {
+// Agent action writes persist audit metadata atomically with the definition.
+func TestActionWriteMetaPersistsAuditWithDefinition(t *testing.T) {
 	db, userID := newAuditTestDB(t, "Alice")
 
 	env := &Env{
@@ -44,7 +44,8 @@ func TestEmitActionAudit_WritesRow(t *testing.T) {
 		Source:   SourceAIChat,
 	}
 
-	emitActionAudit(env, logger.ActionAutomationCreate, 7, 123, "My Automation")
+	workspaceID := testutils.InsertID(t, db, `INSERT INTO workspaces (name, key) VALUES ('Audit', 'AUD')`)
+	created := createAuditedAction(t, env, workspaceID, "My Automation")
 
 	// Read back the row.
 	var (
@@ -79,8 +80,8 @@ func TestEmitActionAudit_WritesRow(t *testing.T) {
 	if gotResourceType != logger.ResourceAutomation {
 		t.Errorf("resource_type: want %q, got %q", logger.ResourceAutomation, gotResourceType)
 	}
-	if gotResourceID != 123 {
-		t.Errorf("resource_id: want 123, got %d", gotResourceID)
+	if gotResourceID != created.ID {
+		t.Errorf("resource_id: want %d, got %d", created.ID, gotResourceID)
 	}
 	if gotResourceName != "My Automation" {
 		t.Errorf("resource_name: want %q, got %q", "My Automation", gotResourceName)
@@ -97,9 +98,24 @@ func TestEmitActionAudit_WritesRow(t *testing.T) {
 		t.Errorf("source: want %q, got %q", SourceAIChat, gotSource)
 	}
 	// workspace_id round-trips through JSON as a float64.
-	if ws, ok := parsed["workspace_id"].(float64); !ok || int(ws) != 7 {
-		t.Errorf("details.workspace_id: want 7, got %v", parsed["workspace_id"])
+	if ws, ok := parsed["workspace_id"].(float64); !ok || int(ws) != workspaceID {
+		t.Errorf("details.workspace_id: want %d, got %v", workspaceID, parsed["workspace_id"])
 	}
+	if revision, ok := parsed["revision_id"].(float64); !ok || created.CurrentRevisionID == nil || int(revision) != *created.CurrentRevisionID {
+		t.Fatalf("audit is not bound to the persisted revision: %v", parsed)
+	}
+}
+
+func createAuditedAction(t *testing.T, env *Env, workspaceID int, name string) *models.Action {
+	t.Helper()
+	definitions := services.NewActionDefinitionService(env.DB, repository.NewActionRepository(env.DB), nil)
+	created, validation, err := definitions.Create(&models.Action{
+		WorkspaceID: workspaceID, Name: name, TriggerType: models.ActionTriggerManual, CreatedBy: &env.UserID,
+	}, nil, nil, env.actionWriteMeta(logger.ActionAutomationCreate, map[string]any{"workspace_id": workspaceID}))
+	if err != nil || len(validation) != 0 {
+		t.Fatalf("create audited action: validation=%v error=%v", validation, err)
+	}
+	return created
 }
 
 // TestAuditWrite_WritesRow pins the generic write-audit helper every mutating
@@ -196,13 +212,17 @@ func TestAuditWrite_StandardAgentAddsCorrelationWithoutToolPayloads(t *testing.T
 	}
 }
 
-// TestEmitActionAudit_MCPSource sanity-checks that the MCP adapter's Source
-// constant is recorded distinctly from the chat path.
-func TestEmitActionAudit_MCPSource(t *testing.T) {
+func TestActionWriteMetaPersistsMCPUpdateSource(t *testing.T) {
 	db, userID := newAuditTestDB(t, "Bob")
 
 	env := &Env{DB: db, UserID: userID, Username: "Bob", Source: SourceMCP}
-	emitActionAudit(env, logger.ActionAutomationUpdate, 1, 9, "x")
+	workspaceID := testutils.InsertID(t, db, `INSERT INTO workspaces (name, key) VALUES ('MCP audit', 'MCP')`)
+	action := createAuditedAction(t, env, workspaceID, "Original")
+	action.Name = "Updated"
+	definitions := services.NewActionDefinitionService(db, repository.NewActionRepository(db), nil)
+	if _, validation, err := definitions.Save(action, nil, nil, false, true, models.ActionActorUpdate{}, env.actionWriteMeta(logger.ActionAutomationUpdate, map[string]any{"workspace_id": workspaceID})); err != nil || len(validation) != 0 {
+		t.Fatalf("update audited action: validation=%v error=%v", validation, err)
+	}
 
 	var source string
 	if err := db.QueryRow(`SELECT source FROM audit_logs WHERE action_type = ? ORDER BY id DESC LIMIT 1`,

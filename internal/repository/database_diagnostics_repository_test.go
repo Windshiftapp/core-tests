@@ -72,13 +72,23 @@ func TestDatabaseDiagnosticsRepositoryRegistersNamedPools(t *testing.T) {
 		t.Fatalf("register SSH pool: %v", err)
 	}
 	stats := repo.PoolStats()
-	if len(stats) != 2 {
-		t.Fatalf("pool count = %d, want 2", len(stats))
+	if len(stats) != 4 {
+		t.Fatalf("pool count = %d, want 4 (reader+writer for main and ssh)", len(stats))
 	}
-	if stats[0].Name != "main" || stats[0].MaxOpenConnections != 4 {
-		t.Fatalf("main stats = %+v", stats[0])
+	byKey := make(map[string]DatabasePoolStats, len(stats))
+	for _, poolStats := range stats {
+		byKey[poolStats.Key()] = poolStats
 	}
-	if stats[1].Name != "ssh" || stats[1].MaxOpenConnections != 2 {
-		t.Fatalf("SSH stats = %+v", stats[1])
+	if mainReader := byKey["main/reader"]; mainReader.MaxOpenConnections != 4 {
+		t.Fatalf("main reader stats = %+v", mainReader)
+	}
+	if mainWriter := byKey["main/writer"]; mainWriter.MaxOpenConnections != 1 {
+		t.Fatalf("main writer stats = %+v", mainWriter)
+	}
+	if sshReader := byKey["ssh/reader"]; sshReader.MaxOpenConnections != 2 {
+		t.Fatalf("ssh reader stats = %+v", sshReader)
+	}
+	if sshWriter := byKey["ssh/writer"]; sshWriter.MaxOpenConnections != 1 {
+		t.Fatalf("ssh writer stats = %+v", sshWriter)
 	}
 }

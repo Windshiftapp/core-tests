@@ -3,9 +3,11 @@ package services
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"windshift/internal/database"
+	"windshift/internal/repository"
 	"windshift/internal/services/actiontemplates"
 )
 
@@ -19,7 +21,7 @@ func TestApplyActionTemplateRollsBackOnGraphWriteFailure(t *testing.T) {
 		t.Fatalf("Initialize: %v", err)
 	}
 	var workspaceID int
-	if err := db.QueryRow(`
+	if err := db.QueryRowWrite(`
 		INSERT INTO workspaces (name, key, description, active, is_personal)
 		VALUES ('Templates', 'TPL', '', true, false) RETURNING id
 	`).Scan(&workspaceID); err != nil {
@@ -39,8 +41,8 @@ func TestApplyActionTemplateRollsBackOnGraphWriteFailure(t *testing.T) {
 	if len(templates) == 0 {
 		t.Fatal("embedded action template registry is empty")
 	}
-	if _, err := NewActionTemplateService(db).ApplyToWorkspace(context.Background(), templates[0].Key, workspaceID, 0); err == nil {
-		t.Fatal("template application unexpectedly succeeded")
+	if _, err := NewActionTemplateService(db, repository.NewActionRepository(db)).ApplyToWorkspace(context.Background(), templates[0].Key, workspaceID, 0, ActionWriteMeta{}); err == nil || !strings.Contains(err.Error(), "injected node failure") {
+		t.Fatalf("template application error = %v, want injected node failure", err)
 	}
 
 	for _, table := range []string{"actions", "action_nodes", "action_edges"} {

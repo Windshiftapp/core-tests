@@ -28,7 +28,7 @@ func insertStandardRecoveryRun(t *testing.T, repo *AgentRunRepository, bindingID
 
 func seedStandardRecoveryItem(t *testing.T, db database.Database, itemID int) {
 	t.Helper()
-	if _, err := db.Exec(`
+	if _, err := db.ExecWrite(`
 		INSERT INTO items(id, workspace_id, workspace_item_number, title, is_task, frac_index, created_at, updated_at)
 		VALUES (?, 1, ?, 'Standard recovery item', FALSE, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, itemID, itemID, itemID); err != nil {
@@ -41,11 +41,21 @@ type failClaimedRunGetDB struct {
 	closed *sql.DB
 }
 
-func (db *failClaimedRunGetDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if strings.Contains(query, "FROM agent_runs WHERE id = ?") {
-		return db.closed.QueryRowContext(ctx, query, args...)
+type failClaimedRunGetTx struct {
+	database.Tx
+	closed *sql.DB
+}
+
+func (db *failClaimedRunGetDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (database.Tx, error) {
+	tx, err := db.Database.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
 	}
-	return db.Database.QueryRowContext(ctx, query, args...)
+	return &failClaimedRunGetTx{Tx: tx, closed: db.closed}, nil
+}
+
+func (tx *failClaimedRunGetTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return tx.closed.QueryRowContext(ctx, query, args...)
 }
 
 func TestClaimNextStandardReadbackFailureRequeues(t *testing.T) {
@@ -61,8 +71,8 @@ func TestClaimNextStandardReadbackFailureRequeues(t *testing.T) {
 	}
 	_ = closed.Close()
 	failingRepo := NewAgentRunRepository(&failClaimedRunGetDB{Database: db, closed: closed})
-	if _, err := failingRepo.ClaimNextStandard(ctx, 11, 101, time.Now().UTC()); err == nil {
-		t.Fatal("expected the forced claim readback failure")
+	if _, err := failingRepo.ClaimNextStandard(ctx, 11, 101, time.Now().UTC()); err == nil || !strings.Contains(err.Error(), "load claimed run") {
+		t.Fatalf("expected the forced claim readback failure, got %v", err)
 	}
 
 	run, err := repo.Get(ctx, runID)

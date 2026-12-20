@@ -124,7 +124,7 @@ func TestBindingService_CreateStudioProfileGrantsEditorInRestrictedWorkspace(t *
 				}
 			case "group":
 				var groupID int
-				if err := st.DB.QueryRow(`INSERT INTO groups (name, is_active) VALUES ('agent-editors', true) RETURNING id`).Scan(&groupID); err != nil {
+				if err := st.DB.QueryRowWrite(`INSERT INTO groups (name, is_active) VALUES ('agent-editors', true) RETURNING id`).Scan(&groupID); err != nil {
 					t.Fatalf("create restriction group: %v", err)
 				}
 				if _, err := st.DB.Exec(`
@@ -205,6 +205,37 @@ func TestBindingService_CreateStudioProfileUsesEligibleCentralizedFallbackOnly(t
 	})
 	if !errors.Is(err, ErrAgentProfileCentralizedRequired) {
 		t.Fatalf("user-owned fallback error = %v, want ErrAgentProfileCentralizedRequired", err)
+	}
+}
+
+func TestBindingService_CreateStudioProfileHonorsExplicitCentralizedIdentity(t *testing.T) {
+	ctx := context.Background()
+	st := newBindingTestStack(t, false)
+	security := repository.NewAgentSecurityRepository(st.DB)
+	if err := security.SetAllowCentralizedServiceUsers(ctx, true); err != nil {
+		t.Fatalf("enable centralized identities: %v", err)
+	}
+	workspaceID := 1
+	if err := security.AddAllowlistEntry(ctx, st.SvcUserID, &workspaceID, &st.AdminID, "Agent Studio explicit centralized"); err != nil {
+		t.Fatalf("allowlist centralized identity: %v", err)
+	}
+	llmConnectionID := validTestLLMConnectionID
+
+	// workspace_managed_agents defaults to true, so no acting identity would
+	// normally fall back to a workspace-managed identity. An explicitly
+	// selected centralized identity must still win over that fallback.
+	profile, err := st.BS.CreateStudioProfile(ctx, CreateStudioProfileRequest{
+		WorkspaceID:     workspaceID,
+		CreatedByUserID: st.AdminID,
+		TemplateKey:     "blank",
+		ActingUserID:    st.SvcUserID,
+		LLMConnectionID: &llmConnectionID,
+	})
+	if err != nil {
+		t.Fatalf("create centralized profile: %v", err)
+	}
+	if profile.ActingUserID != st.SvcUserID || profile.IdentityClass != models.AgentIdentityCentralized {
+		t.Fatalf("centralized identity contract = %+v", profile)
 	}
 }
 
@@ -477,7 +508,7 @@ func TestBindingService_StandardProfileNeverFallsThroughToCodingRunner(t *testin
 		ProfileType: models.AgentProfileStandard,
 		Lifecycle:   models.AgentLifecycleReady,
 	}
-	err := st.BS.startRunForBinding(
+	_, err := st.BS.startRunForBinding(
 		context.Background(),
 		binding,
 		1,
@@ -504,7 +535,7 @@ func TestBindingService_RunPrivateProfileTestUsesStandardRuntimeWithoutReadiness
 		Lifecycle:       models.AgentLifecycleDraft,
 		ProfileVersion:  6,
 		LLMConnectionID: &llmConnectionID,
-		CreatedByUserID: st.AdminID,
+		CreatedByUserID: ptrInt(st.AdminID),
 	})
 	if err != nil {
 		t.Fatalf("seed Standard Draft: %v", err)

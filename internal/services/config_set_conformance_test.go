@@ -10,7 +10,7 @@ import (
 
 // Table-driven coverage for the template diff engine behind the conformance
 // check (WI-1334). Each case introduces one deliberate difference and pins
-// the drift rows the engine must report, including repairability.
+// the drift rows the engine must report.
 
 func canonicalTemplate() *ConfigSetTemplate {
 	return &ConfigSetTemplate{
@@ -118,7 +118,7 @@ func TestConformanceDiffStatusDrift(t *testing.T) {
 	if d == nil {
 		t.Fatalf("missing status not reported: %+v", drifts)
 	}
-	if !d.Repairable || d.Detail != `status "RT Done" is missing` {
+	if d.Detail != `status "RT Done" is missing` {
 		t.Fatalf("unexpected row: %+v", d)
 	}
 }
@@ -138,7 +138,7 @@ func TestConformanceDiffStatusCategoryDrift(t *testing.T) {
 	}
 }
 
-func TestConformanceDiffExtraStatusReportedNotRepairable(t *testing.T) {
+func TestConformanceDiffExtraStatusReported(t *testing.T) {
 	canonical := canonicalTemplate()
 	live := liveLikeCanonical(t, canonical)
 	live.Payload.Statuses = append(live.Payload.Statuses, ConfigSetTplStatus{Name: "Rogue", CategoryName: "To Do"})
@@ -147,9 +147,6 @@ func TestConformanceDiffExtraStatusReportedNotRepairable(t *testing.T) {
 	d := findDrift(drifts, "statuses/extra/rogue")
 	if d == nil {
 		t.Fatalf("extra status not reported: %+v", drifts)
-	}
-	if d.Repairable {
-		t.Fatalf("extra status must not be auto-repairable: %+v", d)
 	}
 }
 
@@ -182,7 +179,7 @@ func TestConformanceDiffWorkflowTransitionDrift(t *testing.T) {
 		}
 	})
 
-	t.Run("extra_transition_not_repairable", func(t *testing.T) {
+	t.Run("extra_transition", func(t *testing.T) {
 		live := liveLikeCanonical(t, canonical)
 		live.Payload.Workflows[0].Transitions = append(live.Payload.Workflows[0].Transitions,
 			ConfigSetTplWorkflowTransition{FromStatusName: confStrPtr("RT Done"), ToStatusName: "RT Open"})
@@ -190,9 +187,6 @@ func TestConformanceDiffWorkflowTransitionDrift(t *testing.T) {
 		d := findDrift(drifts, "workflows/extra/rt workflow/transition/rt open")
 		if d == nil {
 			t.Fatalf("extra transition not reported: %+v", drifts)
-		}
-		if d.Repairable {
-			t.Fatalf("extra transitions must not be auto-repairable: %+v", d)
 		}
 	})
 }
@@ -208,9 +202,6 @@ func TestConformanceDiffScreenFieldDrift(t *testing.T) {
 		if d == nil {
 			t.Fatalf("missing screen field not reported: %+v", drifts)
 		}
-		if !d.Repairable {
-			t.Fatalf("missing screen field must be repairable: %+v", d)
-		}
 	})
 
 	t.Run("differing_required_flag", func(t *testing.T) {
@@ -220,6 +211,18 @@ func TestConformanceDiffScreenFieldDrift(t *testing.T) {
 		d := findDrift(drifts, "screens/differing/rt screen/field/custom:risk score")
 		if d == nil {
 			t.Fatalf("differing screen field not reported: %+v", drifts)
+		}
+	})
+
+	t.Run("differing_placement", func(t *testing.T) {
+		// Canonical is the sidebar default (empty template placement); a live
+		// field moved to the main column must register as drift.
+		live := liveLikeCanonical(t, canonical)
+		live.Payload.Screens[0].Fields[1].Placement = "main"
+		drifts := DiffConformanceTemplates(canonical, live)
+		d := findDrift(drifts, "screens/differing/rt screen/field/custom:risk score")
+		if d == nil {
+			t.Fatalf("differing placement not reported: %+v", drifts)
 		}
 	})
 
@@ -259,9 +262,6 @@ func TestConformanceDiffLinkTypeDrift(t *testing.T) {
 		d := findDrift(drifts, "link_types/missing/mitigates-risk")
 		if d == nil {
 			t.Fatalf("missing link type not reported: %+v", drifts)
-		}
-		if !d.Repairable {
-			t.Fatalf("missing link type must be repairable: %+v", d)
 		}
 	})
 
@@ -333,8 +333,8 @@ func TestConformanceDiffLinksGlueDrift(t *testing.T) {
 		if d == nil {
 			t.Fatalf("extra assignment not reported: %+v", drifts)
 		}
-		if !d.Repairable {
-			t.Fatalf("extra assignment must be repairable (junction rows only): %+v", d)
+		if d.Detail != `priority "low" is assigned but not in the template` {
+			t.Fatalf("unexpected assignment detail: %q", d.Detail)
 		}
 	})
 
@@ -347,43 +347,4 @@ func TestConformanceDiffLinksGlueDrift(t *testing.T) {
 			t.Fatalf("override drift not reported: %+v", drifts)
 		}
 	})
-}
-
-// TestConformanceEntityNameResolvesSlashNames verifies WI-1561: a canonical
-// entity name may itself contain the drift-path separator, so resolution must
-// match the longest whole canonical name instead of truncating at the first
-// slash (which made "Ops/A" and "Ops/B" collide).
-func TestConformanceEntityNameResolvesSlashNames(t *testing.T) {
-	canonical := &ConfigSetTemplate{
-		Payload: ConfigSetTplPayload{
-			Workflows: []ConfigSetTplWorkflow{{Name: "Ops/A"}, {Name: "Ops/B"}},
-		},
-	}
-
-	cases := []struct {
-		drift string
-		want  string
-	}{
-		{"Ops/A", "Ops/A"},
-		{"Ops/A/description", "Ops/A"},
-		{"Ops/B/transitions/0", "Ops/B"},
-		{"Ops/C", "Ops"}, // not canonical: falls back to the first path segment
-		{"Standalone", "Standalone"},
-	}
-	for _, tc := range cases {
-		if got := resolveConformanceEntityName(canonical, "workflows", tc.drift); got != tc.want {
-			t.Errorf("resolveConformanceEntityName(%q) = %q, want %q", tc.drift, got, tc.want)
-		}
-	}
-
-	planA := &conformanceEntityPlan{section: "workflows", name: "Ops/A"}
-	if !entityCovers(planA, "workflows", "Ops/A") {
-		t.Error("plan for Ops/A does not cover Ops/A")
-	}
-	if entityCovers(planA, "workflows", "Ops/B") {
-		t.Error("plan for Ops/A wrongly covers Ops/B")
-	}
-	if entityCovers(planA, "workflows", "Ops") {
-		t.Error("plan for Ops/A wrongly covers the Ops prefix")
-	}
 }

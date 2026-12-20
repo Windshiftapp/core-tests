@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+var chatHintTestTools = chatToolSet{
+	"get_action": true, "update_action": true,
+	"describe_action_catalog": true, "create_action": true,
+	"get_task_delivery_summary": true, "get_item_hierarchy": true,
+	"list_collection_items": true, "get_delivery_effort_report": true,
+	"list_queues": true, "get_iteration_progress": true,
+	"get_milestone_progress": true, "get_test_reports_summary": true,
+	"get_active_timer": true, "get_worklog_totals": true, "list_worklogs": true,
+}
+
 // buildChatContextHint is pure: it deterministically maps an optional
 // ChatContext into the per-request system-prompt suffix. We test each of
 // the three branches the chat handler relies on, plus the defensive cases
@@ -56,7 +66,7 @@ func TestBuildChatContextHint(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := buildChatContextHint(tc.ctx)
+			got := buildChatContextHint(tc.ctx, chatHintTestTools)
 			if tc.wantEmpty {
 				if got != "" {
 					t.Fatalf("expected empty hint, got %q", got)
@@ -76,7 +86,7 @@ func TestBuildChatContextHint(t *testing.T) {
 // guards against an LLM-supplied context fooling the prompt builder.
 func TestBuildChatContextHintIgnoresActionIDOnWrongView(t *testing.T) {
 	t.Parallel()
-	got := buildChatContextHint(&ChatContext{View: "item-detail", WorkspaceID: 7, ActionID: 42})
+	got := buildChatContextHint(&ChatContext{View: "item-detail", WorkspaceID: 7, ActionID: 42}, chatHintTestTools)
 	if got != "" {
 		t.Fatalf("expected no hint for non-actions view, got: %s", got)
 	}

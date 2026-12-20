@@ -4,15 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
-)
 
-// Conformance check + repair (WI-1334): a fully populated configuration set
-// is built through the production API, exported as its canonical template,
-// drifted one class at a time, and repaired back — asserting the drift rows
-// name the concrete difference and that repair restores the exact template
-// state without touching item data.
+	"windshift/internal/services"
+)
 
 type conformanceFixture struct {
 	setID            int
@@ -42,37 +39,6 @@ func conformanceCheck(t *testing.T, server *TestServer, configSetID int, canonic
 	}
 	DecodeJSON(t, resp, &decoded)
 	return decoded.Data.Conformant, decoded.Data.DriftCount, decoded.Data.Drifts
-}
-
-func conformanceRepair(t *testing.T, server *TestServer, configSetID int, canonical []byte, ids []string) (repaired int, postConformant bool, outcomes []map[string]any) {
-	repaired, postConformant, outcomes, _ = conformanceRepairDebug(t, server, configSetID, canonical, ids)
-	return repaired, postConformant, outcomes
-}
-
-func conformanceRepairDebug(t *testing.T, server *TestServer, configSetID int, canonical []byte, ids []string) (repaired int, postConformant bool, outcomes, postDrifts []map[string]any) {
-	t.Helper()
-	body := map[string]interface{}{
-		"template": json.RawMessage(canonical),
-	}
-	if ids != nil {
-		body["ids"] = ids
-	}
-	resp := MakeBearerRequest(t, server, http.MethodPost,
-		fmt.Sprintf("/rest/api/v2/configuration-sets/%d/conformance/repair", configSetID), body)
-	defer resp.Body.Close()
-	AssertStatusCode(t, resp, http.StatusOK)
-	var decoded struct {
-		Data struct {
-			RepairedCount int              `json:"repaired_count"`
-			Outcomes      []map[string]any `json:"outcomes"`
-			PostCheck     struct {
-				Conformant bool             `json:"conformant"`
-				Drifts     []map[string]any `json:"drifts"`
-			} `json:"post_check"`
-		} `json:"data"`
-	}
-	DecodeJSON(t, resp, &decoded)
-	return decoded.Data.RepairedCount, decoded.Data.PostCheck.Conformant, decoded.Data.Outcomes, decoded.Data.PostCheck.Drifts
 }
 
 func findDriftRow(drifts []map[string]any, id string) map[string]any {
@@ -239,14 +205,16 @@ func putFixtureTransitions(t *testing.T, server *TestServer, fx conformanceFixtu
 }
 
 func TestConfigurationSetConformance(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
-	defer cleanup()
-	CreateBearerToken(t, server)
-
-	fx := buildConformanceFixture(t, server)
+	fixture := func(t *testing.T) (*TestServer, conformanceFixture) {
+		t.Helper()
+		server, _ := StartTestServer(t, GetDBType())
+		CreateBearerToken(t, server)
+		return server, buildConformanceFixture(t, server)
+	}
 	const workflowOrderDriftID = "workflows/differing/cf workflow/transition/cf open→cf done"
 
 	t.Run("clean_set_conforms", func(t *testing.T) {
+		server, fx := fixture(t)
 		conformant, driftCount, _ := conformanceCheck(t, server, fx.setID, fx.canonical)
 		if !conformant || driftCount != 0 {
 			t.Fatalf("clean fixture reported conformant=%t drift=%d", conformant, driftCount)
@@ -254,6 +222,7 @@ func TestConfigurationSetConformance(t *testing.T) {
 	})
 
 	t.Run("edited_workflow_is_detected_and_named", func(t *testing.T) {
+		server, fx := fixture(t)
 		putFixtureTransitions(t, server, fx, true, 9)
 
 		conformant, _, drifts := conformanceCheck(t, server, fx.setID, fx.canonical)
@@ -267,24 +236,10 @@ func TestConfigurationSetConformance(t *testing.T) {
 		if row["detail"] != `workflow "CF Workflow" transition "CF Open" → "CF Done" differs (order/handles changed)` {
 			t.Fatalf("detail must name the difference: %v", row["detail"])
 		}
-		if row["repairable"] != true {
-			t.Fatalf("edited workflow must be repairable: %v", row)
-		}
-
-		// Per-row repair fixes exactly this row.
-		repaired, postConformant, outcomes, postDrifts := conformanceRepairDebug(t, server, fx.setID, fx.canonical, []string{workflowOrderDriftID})
-		if repaired != 1 || len(outcomes) != 1 {
-			t.Fatalf("per-row repair = %d repaired, %d outcomes: outcomes=%+v postDrifts=%+v", repaired, len(outcomes), outcomes, postDrifts)
-		}
-		if outcomes[0]["status"] != "repaired" {
-			t.Fatalf("outcome = %v", outcomes[0])
-		}
-		if !postConformant {
-			t.Fatalf("per-row repair left drift behind")
-		}
 	})
 
-	t.Run("removed_screen_field_is_detected_and_repaired", func(t *testing.T) {
+	t.Run("removed_screen_field_is_detected", func(t *testing.T) {
+		server, fx := fixture(t)
 		resp := MakeBearerRequest(t, server, http.MethodPut, fmt.Sprintf("/rest/api/v2/screens/%d/fields", fx.screenID), map[string]interface{}{
 			"fields": []map[string]interface{}{
 				{"field_type": "default", "field_identifier": "title", "display_order": 0},
@@ -298,14 +253,10 @@ func TestConfigurationSetConformance(t *testing.T) {
 		if conformant || findDriftRow(drifts, driftID) == nil {
 			t.Fatalf("removed screen field not reported: %+v", drifts)
 		}
-
-		repaired, postConformant, _, postDrifts := conformanceRepairDebug(t, server, fx.setID, fx.canonical, nil)
-		if repaired == 0 || !postConformant {
-			t.Fatalf("repair did not restore the screen: repaired=%d conformant=%t postDrifts=%+v", repaired, postConformant, postDrifts)
-		}
 	})
 
-	t.Run("disabled_link_type_is_detected_and_reactivated", func(t *testing.T) {
+	t.Run("disabled_link_type_is_detected", func(t *testing.T) {
+		server, fx := fixture(t)
 		patch := MakeBearerRequest(t, server, http.MethodPatch, fmt.Sprintf("/rest/api/v2/link-types/%d", fx.linkTypeID), map[string]interface{}{
 			"active": false,
 		})
@@ -317,28 +268,10 @@ func TestConfigurationSetConformance(t *testing.T) {
 		if conformant || findDriftRow(drifts, driftID) == nil {
 			t.Fatalf("disabled link type not reported: %+v", drifts)
 		}
-
-		repaired, postConformant, _, postDrifts := conformanceRepairDebug(t, server, fx.setID, fx.canonical, nil)
-		if repaired == 0 || !postConformant {
-			t.Fatalf("repair did not restore the link type: repaired=%d conformant=%t postDrifts=%+v", repaired, postConformant, postDrifts)
-		}
-		// Repair reactivated the row instead of creating a duplicate.
-		inventory := fetchV2LinkTypes(t, server)
-		count := 0
-		for _, lt := range inventory {
-			if strings.EqualFold(lt.Name, "conforms-to") {
-				count++
-				if !lt.Active {
-					t.Fatalf("link type still inactive after repair: %+v", lt)
-				}
-			}
-		}
-		if count != 1 {
-			t.Fatalf("found %d conforms-to rows, want 1", count)
-		}
 	})
 
-	t.Run("altered_approval_step_is_detected_and_repaired", func(t *testing.T) {
+	t.Run("altered_approval_step_is_detected", func(t *testing.T) {
+		server, fx := fixture(t)
 		// Read the approval set, alter the step's display order, write it back.
 		getResp := MakeBearerRequest(t, server, http.MethodGet, fmt.Sprintf("/rest/api/v2/approval-sets/%d", fx.approvalSetID), nil)
 		var approval struct {
@@ -376,19 +309,15 @@ func TestConfigurationSetConformance(t *testing.T) {
 		if row["detail"] != `approval set "CF Approvals" approval configuration for status "CF Open" differs from the template` {
 			t.Fatalf("detail must name the status: %v", row["detail"])
 		}
-
-		repaired, postConformant, outcomes, postDrifts := conformanceRepairDebug(t, server, fx.setID, fx.canonical, nil)
-		if repaired == 0 || !postConformant {
-			t.Fatalf("repair did not restore the approval set: repaired=%d conformant=%t outcomes=%+v postDrifts=%+v", repaired, postConformant, outcomes, postDrifts)
-		}
 	})
 
-	t.Run("removed_transition_cascades_and_repair_restores_both", func(t *testing.T) {
+	t.Run("removed_transition_and_dependent_approval_binding_are_detected", func(t *testing.T) {
+		server, fx := fixture(t)
 		// Removing Open→Done cascades the approval binding that references it:
 		// one deliberate edit, two drift classes.
 		putFixtureTransitions(t, server, fx, false, 1)
 
-		conformant, driftCount, drifts := conformanceCheck(t, server, fx.setID, fx.canonical)
+		conformant, _, drifts := conformanceCheck(t, server, fx.setID, fx.canonical)
 		if conformant {
 			t.Fatalf("removed transition not detected")
 		}
@@ -398,21 +327,67 @@ func TestConfigurationSetConformance(t *testing.T) {
 		if findDriftRow(drifts, "approval_sets/missing/cf approvals/status/cf open") == nil {
 			t.Fatalf("cascaded approval binding not reported: %+v", drifts)
 		}
-		_ = driftCount
-
-		repaired, postConformant, outcomes, postDrifts := conformanceRepairDebug(t, server, fx.setID, fx.canonical, nil)
-		if repaired < 2 || !postConformant {
-			t.Fatalf("repair did not restore transition and approval binding: repaired=%d conformant=%t outcomes=%+v postDrifts=%+v", repaired, postConformant, outcomes, postDrifts)
-		}
 	})
+}
 
-	t.Run("repair_on_clean_is_a_noop", func(t *testing.T) {
-		repaired, postConformant, outcomes, postDrifts := conformanceRepairDebug(t, server, fx.setID, fx.canonical, nil)
-		if repaired != 0 || len(outcomes) != 0 || !postConformant {
-			t.Fatalf("repair on clean set was not a no-op: repaired=%d outcomes=%+v conformant=%t postDrifts=%+v",
-				repaired, outcomes, postConformant, postDrifts)
-		}
-	})
+func TestConfigurationSetConformancePreservesSharedSelectOptions(t *testing.T) {
+	server, cleanup := StartTestServer(t, GetDBType())
+	defer cleanup()
+	CreateBearerToken(t, server)
+
+	const name = "Shared Severity"
+	low := selectOption{ID: 1, Label: "Low"}
+	fieldID := CreateTestCustomField(t, server, name, "select", mustSerializeOptions(t, 2, []selectOption{low}))
+	screen := createV2ScreenWithFields(t, server, "Shared screen", fieldID)
+	set := createV2ConfigSet(t, server, map[string]any{"name": "Checked set", "create_screen_id": screen})
+	other := createV2ConfigSet(t, server, map[string]any{"name": "Other set", "create_screen_id": screen})
+	template := exportV2Template(t, server, set)
+
+	wantItems := []selectOption{low, {ID: 2, Label: "High"}}
+	options := mustSerializeOptions(t, 3, wantItems)
+	edit := MakeBearerRequest(t, server, http.MethodPatch, fmt.Sprintf("/rest/api/v2/custom-fields/%d", fieldID), map[string]any{"options": options})
+	defer edit.Body.Close()
+	AssertStatusCode(t, edit, http.StatusOK)
+
+	conformant, count, drifts := conformanceCheck(t, server, set, template)
+	row := findDriftRow(drifts, "custom_fields/differing/shared severity")
+	if conformant || count != 1 || row["detail"] != `custom field "Shared Severity" differs: options` {
+		t.Fatalf("unexpected drift report: conformant=%t count=%d drifts=%+v", conformant, count, drifts)
+	}
+
+	var live services.ConfigSetTemplate
+	if err := json.Unmarshal(exportV2Template(t, server, other), &live); err != nil {
+		t.Fatal(err)
+	}
+	fields := live.Payload.CustomFields
+	if len(fields) != 1 || fields[0].Name != name || fields[0].FieldType != "select" {
+		t.Fatalf("unexpected fields on other set: %+v", fields)
+	}
+	var got struct {
+		NextID int            `json:"next_id"`
+		Items  []selectOption `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(fields[0].Options), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.NextID != 3 || !slices.Equal(got.Items, wantItems) {
+		t.Errorf("other set's shared options changed: %+v", got)
+	}
+	if jobs := countPendingJobsOfType(t, server, fieldID, "option_removal"); jobs != 0 {
+		t.Errorf("option-removal jobs for shared field = %d, want 0", jobs)
+	}
+}
+
+func TestConfigurationSetConformanceRepairRouteRemoved(t *testing.T) {
+	server, cleanup := StartTestServer(t, GetDBType())
+	defer cleanup()
+	CreateBearerToken(t, server)
+	set := createV2ConfigSetNamed(t, server, "Former repair target")
+	resp := MakeBearerRequest(t, server, http.MethodPost,
+		fmt.Sprintf("/rest/api/v2/configuration-sets/%d/conformance/repair", set),
+		map[string]any{"template": json.RawMessage(exportV2Template(t, server, set))})
+	defer resp.Body.Close()
+	AssertStatusCode(t, resp, http.StatusNotFound)
 }
 
 func TestConfigurationSetConformanceRequiresSystemAdmin(t *testing.T) {
@@ -437,13 +412,6 @@ func TestConfigurationSetConformanceRequiresSystemAdmin(t *testing.T) {
 	if checkErr.Error.Code != "insufficient_permission" {
 		t.Fatalf("check denial code = %q", checkErr.Error.Code)
 	}
-
-	repair := MakeBearerRequestWithToken(t, server, editorToken, http.MethodPost,
-		fmt.Sprintf("/rest/api/v2/configuration-sets/%d/conformance/repair", fx.setID), map[string]any{
-			"template": json.RawMessage(fx.canonical),
-		})
-	defer repair.Body.Close()
-	AssertStatusCode(t, repair, http.StatusForbidden)
 }
 
 func TestConfigurationSetConformanceDefaultSetRefused(t *testing.T) {

@@ -167,7 +167,7 @@ func TestPortalRequestAttachments(t *testing.T) {
 		AssertStatusCode(t, public, http.StatusCreated)
 
 		private := MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/items/%d/comments", itemID), map[string]any{
-			"content":	"internal note",
+			"content":    "internal note",
 			"is_private": true,
 		})
 		defer private.Body.Close()
@@ -418,7 +418,7 @@ func TestPortalHidesInternalAttachments(t *testing.T) {
 	// creates internal attachments, and it is not reachable from this HTTP
 	// test, so insert the internal row exactly as that importer would.
 	var internalID int
-	if err := server.DB().QueryRow(`
+	if err := server.DB().QueryRowWrite(`
 		INSERT INTO attachments (item_id, entity_type, filename, original_filename, file_path, mime_type, file_size, is_internal)
 		VALUES (?, 'item', 'internal.png', 'agent-note.png', '/tmp/internal.png', 'image/png', 1, true)
 		RETURNING id

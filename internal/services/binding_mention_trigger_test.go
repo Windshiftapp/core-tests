@@ -43,7 +43,7 @@ func seedMentionBinding(t *testing.T, st *bindingTestStack, actingUserID int) in
 		ActingUserKind:  ActingIdentityKindAgent,
 		TokenScopes:     []string{"items:read"},
 		TokenTTLMinutes: 15,
-		CreatedByUserID: st.AdminID,
+		CreatedByUserID: ptrInt(st.AdminID),
 	})
 	if err != nil {
 		t.Fatalf("seed binding: %v", err)
@@ -213,7 +213,7 @@ func TestBindingService_AgentTriggerCannotEnterCodingOrLegacyRunner(t *testing.T
 		t.Fatal(err)
 	}
 	itemID := seedItem(t, st.DB, 1)
-	err = st.BS.startRunForBinding(ctx, binding, 1, itemID, st.AgentID,
+	_, err = st.BS.startRunForBinding(ctx, binding, 1, itemID, st.AgentID,
 		&models.RunTrigger{Kind: "mention", AuthorID: st.AgentID})
 	if !errors.Is(err, ErrAgentChainUnsupported) {
 		t.Fatalf("agent-triggered Legacy run error = %v, want ErrAgentChainUnsupported", err)

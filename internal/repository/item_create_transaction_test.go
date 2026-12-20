@@ -53,7 +53,7 @@ func TestWithItemCreateTransactionRetriesUniqueCollisions(t *testing.T) {
 			}
 
 			attempts := 0
-			itemID, err := WithItemCreateTransaction(context.Background(), tdb.GetDatabase(), func(tx database.Tx) (int, error) {
+			itemID, err := WithItemCreateTransaction(context.Background(), tdb.GetDatabase(), data.WorkspaceID, func(tx database.Tx) (int, error) {
 				attempts++
 				number, rank := test.firstNumber, test.firstRank
 				if attempts > 1 {
@@ -61,7 +61,7 @@ func TestWithItemCreateTransactionRetriesUniqueCollisions(t *testing.T) {
 				}
 
 				var id int
-				if err := tx.QueryRow(`
+				if err := tx.QueryRowWrite(`
 					INSERT INTO items (workspace_id, workspace_item_number, title, frac_index)
 					VALUES (?, ?, 'Retried item', ?)
 					RETURNING id

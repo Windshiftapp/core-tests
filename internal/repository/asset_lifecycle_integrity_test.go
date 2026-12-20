@@ -15,11 +15,11 @@ import (
 )
 
 func assetLifecycleInsertID(t *testing.T, db interface {
-	QueryRow(string, ...interface{}) *sql.Row
+	QueryRowWrite(string, ...interface{}) *sql.Row
 }, query string, args ...interface{}) int {
 	t.Helper()
 	var id int
-	if err := db.QueryRow(query+" RETURNING id", args...).Scan(&id); err != nil {
+	if err := db.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
 		t.Fatalf("insert fixture: %v", err)
 	}
 	return id

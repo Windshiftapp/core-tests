@@ -395,6 +395,9 @@ func TestDerivedEveryonePermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to create workspace: %v", err)
 		}
+		// Production workspace creation invalidates the active-workspace and
+		// Everyone caches; do the same so the shared table sees the new row.
+		permService.InvalidateActiveWorkspaceCache()
 		return int(fixtureWorkspaceID(t, db, key))
 	}
 
@@ -456,6 +459,9 @@ func TestDerivedEveryonePermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to assign Editor: %v", err)
 		}
+		// First assignment for this role+workspace restricts the implicit
+		// Everyone fallback; production resets the permission cache here.
+		permService.OnEveryoneAccessChanged()
 
 		// User A should have edit (explicit)
 		hasEditA, _ := permService.HasWorkspacePermission(userA, workspaceID, models.PermissionItemEdit)
@@ -490,6 +496,7 @@ func TestDerivedEveryonePermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to assign Editor: %v", err)
 		}
+		permService.OnEveryoneAccessChanged()
 
 		// User A: has item.edit ✓, test.view ✓ (Editor role includes test.view read-only),
 		// test.execute ✗ (Tester blocked by Editor cascade, no explicit Tester)
@@ -535,6 +542,7 @@ func TestDerivedEveryonePermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to assign Tester: %v", err)
 		}
+		permService.OnEveryoneAccessChanged()
 
 		// User B: view ✓, edit ✓ (Editor open), test.view ✓ (Editor includes test.view),
 		// test.execute ✗ (Tester restricted)
@@ -580,6 +588,7 @@ func TestDerivedEveryonePermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to assign Viewer: %v", err)
 		}
+		permService.OnEveryoneAccessChanged()
 
 		// User A: view ✓ (explicit), edit ✗, test ✗
 		hasViewA, _ := permService.HasWorkspacePermission(userA, workspaceID, models.PermissionItemView)

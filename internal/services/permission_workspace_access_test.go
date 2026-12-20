@@ -61,7 +61,7 @@ func TestPermissionSnapshotFailsClosedWhenExplicitAssignmentsCannotLoad(t *testi
 
 	wrapped := &failingPermissionQueryDatabase{
 		Database: baseDB,
-		fragment: "SELECT DISTINCT workspace_id, role_id FROM user_workspace_roles",
+		fragment: "FROM user_workspace_roles WHERE user_id = ?",
 	}
 	service, err := NewPermissionService(wrapped, PermissionCacheConfig{
 		TTL: time.Minute, MaxCacheSize: 16, BatchSize: 10,
@@ -71,8 +71,8 @@ func TestPermissionSnapshotFailsClosedWhenExplicitAssignmentsCannotLoad(t *testi
 	}
 	t.Cleanup(func() { _ = service.Close() })
 
-	if _, err := service.GetUserEffectivePermissions(int(userID)); err == nil {
-		t.Fatal("permission snapshot succeeded with incomplete explicit assignments")
+	if _, err := service.GetUserEffectivePermissions(userID); err == nil || !strings.Contains(err.Error(), "injected permission query failure") {
+		t.Fatalf("expected explicit role assignment lookup to fail, got %v", err)
 	}
 	if _, err := service.getUserPermissionCache(int(userID)); err == nil {
 		t.Fatal("incomplete permission snapshot was cached")

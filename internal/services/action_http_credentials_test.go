@@ -39,7 +39,7 @@ func TestBuildHTTPHeadersWithCredentials_InjectsBearer(t *testing.T) {
 		},
 	}
 
-	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, map[string]string{"X-Trace": "abc"}, 0, 7)
+	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, map[string]string{"X-Trace": "abc"}, 0, 7, false)
 	if err != nil {
 		t.Fatalf("build headers: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestBuildHTTPHeadersWithCredentials_BasicAuthEncodes(t *testing.T) {
 			HeaderName:   "Authorization",
 		},
 	}
-	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 0, 1)
+	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 0, 1, false)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestBuildHTTPHeadersWithCredentials_SecretHeaderRefs(t *testing.T) {
 			"X-Signature": sig.ID,
 		},
 	}
-	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 0, 1)
+	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 0, 1, false)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestBuildHTTPHeadersWithCredentials_RejectsSensitiveCallerHeader(t *testing
 	httpCfg := &models.HTTPClientConfig{AllowedURLPatterns: []string{"https://example/**"}}
 	_, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, map[string]string{
 		"Authorization": "Bearer raw-token-from-caller",
-	}, 0, 1)
+	}, 0, 1, false)
 	if err == nil {
 		t.Fatalf("expected rejection of caller-supplied Authorization header")
 	}
@@ -132,7 +132,7 @@ func TestBuildHTTPHeadersWithCredentials_DropsLegacyInlineSensitiveDefault(t *te
 			"Authorization": "Bearer SHOULD-NOT-LEAK-LEGACY",
 		},
 	}
-	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 0, 1)
+	headers, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 0, 1, false)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -162,10 +162,10 @@ func TestBuildHTTPHeadersWithCredentials_ScopeMismatchFails(t *testing.T) {
 			Scheme:       "Bearer",
 		},
 	}
-	if _, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 5, 1); err != nil {
+	if _, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 5, 1, false); err != nil {
 		t.Errorf("same-workspace resolve should succeed: %v", err)
 	}
-	if _, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 6, 1); err == nil {
+	if _, err := as.buildHTTPHeadersWithCredentials(context.Background(), httpCfg, nil, 6, 1, false); err == nil {
 		t.Errorf("cross-workspace resolve should fail")
 	}
 }
@@ -184,6 +184,7 @@ func newTestActionRuntime(t *testing.T) (*ActionService, *ActionCredentialServic
 		CREATE TABLE workspaces (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
 		CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT);
 		CREATE TABLE action_credentials (
+			owner_workspace_id INTEGER,
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,
 			credential_type TEXT NOT NULL,

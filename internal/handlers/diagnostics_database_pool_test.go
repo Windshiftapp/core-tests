@@ -58,8 +58,24 @@ func TestDiagnosticsDatabasePool(t *testing.T) {
 	if response.Pool.SaturationThresholdPct != databasePoolSaturationThresholdPercent {
 		t.Fatalf("threshold = %d, want %d", response.Pool.SaturationThresholdPct, databasePoolSaturationThresholdPercent)
 	}
-	if len(response.Pools) != 1 || response.Pools[0].Name != "main" {
-		t.Fatalf("pools = %+v", response.Pools)
+	if len(response.Pools) != 2 {
+		t.Fatalf("pools = %+v, want separate reader and writer pools", response.Pools)
+	}
+	roles := map[string]bool{}
+	for _, pool := range response.Pools {
+		if pool.Name != "main" {
+			t.Fatalf("pool name = %q, want main", pool.Name)
+		}
+		roles[pool.Role] = true
+		if pool.Role == "writer" && pool.MaxOpenConnections != 1 {
+			t.Fatalf("writer pool max open = %d, want 1", pool.MaxOpenConnections)
+		}
+	}
+	if !roles["reader"] || !roles["writer"] {
+		t.Fatalf("pool roles = %+v, want reader and writer", roles)
+	}
+	if response.Pool.Role != "reader" || response.Pool.MaxOpenConnections != 4 {
+		t.Fatalf("primary pool = %+v, want the reader pool", response.Pool)
 	}
 	if !response.Capacity.Safe || response.Capacity.RequiredConnections != 14 {
 		t.Fatalf("capacity = %+v", response.Capacity)

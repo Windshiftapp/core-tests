@@ -20,168 +20,11 @@ import (
 	"windshift/internal/testutils"
 )
 
-// These tests exercise the SCIM audit-logging paths end-to-end against an
-// in-memory SQLite database. They cover:
-//   - per-member audit events for group membership changes (CreateGroup,
-//     ReplaceGroup, PatchGroup)
-//   - per-attribute change capture in PATCH details
-//   - truthful success=false flag when a member INSERT fails
-//   - the agent-impact alert emitted when a SCIM deactivation would orphan
-//     agent users or tokens
-//
-// Audit writes are synchronous (WI-1892); tests read audit_logs directly and
-// only poll when a path legitimately fans out to several rows.
-
-// newSCIMTestHandler returns a SCIMHandler wired to a fresh in-memory database
-// with just the tables the SCIM paths read/write. No audit batcher is
-// initialized, so LogAudit falls through to an immediate-write path, which
-// makes audit rows observable after a short poll.
 func newSCIMTestHandler(t *testing.T) (*SCIMHandler, database.Database) {
 	t.Helper()
-	// Each test gets its own shared-cache handle so rows don't leak between tests.
-	dsn := "file:scimtest_" + t.Name() + "?mode=memory&cache=shared"
-	db, err := database.NewSQLiteDB(dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	for _, stmt := range []string{
-		`CREATE TABLE users (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			email TEXT UNIQUE NOT NULL,
-			username TEXT UNIQUE NOT NULL,
-			first_name TEXT NOT NULL DEFAULT '',
-			last_name TEXT NOT NULL DEFAULT '',
-			is_active BOOLEAN NOT NULL DEFAULT TRUE,
-			scim_external_id TEXT,
-			scim_managed BOOLEAN NOT NULL DEFAULT FALSE,
-			is_agent BOOLEAN NOT NULL DEFAULT FALSE,
-			agent_owner_user_id INTEGER REFERENCES users(id),
-			-- migration: 20260911_users_offboarded_at
-			offboarded_at DATETIME,
-			-- migration: 20260911_users_scim_deleted_at
-			scim_deleted_at DATETIME,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE groups (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL UNIQUE,
-			description TEXT NOT NULL DEFAULT '',
-			scim_external_id TEXT,
-			scim_managed BOOLEAN NOT NULL DEFAULT FALSE,
-			is_active BOOLEAN NOT NULL DEFAULT TRUE,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE group_members (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			scim_managed BOOLEAN NOT NULL DEFAULT FALSE,
-			added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(group_id, user_id)
-		)`,
-		`CREATE TABLE audit_logs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			user_id INTEGER,
-			username TEXT NOT NULL,
-			ip_address TEXT,
-			user_agent TEXT,
-			action_type TEXT NOT NULL,
-			resource_type TEXT NOT NULL,
-			resource_id INTEGER,
-			resource_name TEXT,
-			details TEXT,
-			success BOOLEAN NOT NULL DEFAULT TRUE,
-			error_message TEXT,
-			source TEXT NOT NULL DEFAULT ''
-		)`,
-		`CREATE TABLE api_tokens (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			name TEXT NOT NULL,
-			token_hash TEXT NOT NULL UNIQUE,
-			token_prefix TEXT NOT NULL,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)`,
-		// Minimal schema for admin lookup + admin notifications. The
-		// handleSCIMUserDeactivation cascade queries system.admin permission
-		// holders and inserts one notification row per admin.
-		`CREATE TABLE permissions (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			permission_key TEXT UNIQUE NOT NULL,
-			permission_name TEXT NOT NULL DEFAULT '',
-			scope TEXT NOT NULL DEFAULT 'global'
-		)`,
-		`CREATE TABLE user_global_permissions (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
-			UNIQUE(user_id, permission_id)
-		)`,
-		// Minimal shape for the notification config-set cache
-		// (NotificationService.loadConfigSetCache queries these at startup).
-		`CREATE TABLE workspaces (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			owner_id INTEGER,
-			active BOOLEAN NOT NULL DEFAULT TRUE,
-			is_personal BOOLEAN NOT NULL DEFAULT FALSE,
-			updated_at DATETIME
-		)`,
-		// Minimal shape for the SCIM cascade: deprovisioning disables the
-		// user's Todoist sync configs alongside agents, tokens, and the
-		// personal workspace.
-		`CREATE TABLE todoist_sync_config (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL,
-			integration_provider_id TEXT NOT NULL,
-			personal_workspace_id INTEGER NOT NULL,
-			enabled BOOLEAN NOT NULL DEFAULT FALSE,
-			updated_at DATETIME
-		)`,
-		`CREATE TABLE configuration_sets (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			is_default BOOLEAN NOT NULL DEFAULT FALSE
-		)`,
-		`CREATE TABLE workspace_configuration_sets (
-			workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-			configuration_set_id INTEGER NOT NULL REFERENCES configuration_sets(id) ON DELETE CASCADE,
-			UNIQUE(workspace_id)
-		)`,
-		`CREATE TABLE notifications (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			title TEXT NOT NULL,
-			message TEXT NOT NULL,
-			type TEXT NOT NULL DEFAULT 'info',
-			metadata TEXT,
-			read BOOLEAN NOT NULL DEFAULT FALSE,
-			timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-			avatar TEXT,
-			action_url TEXT,
-			authorization_scope TEXT NOT NULL DEFAULT 'system',
-			workspace_id INTEGER,
-			item_id INTEGER,
-			source_type TEXT,
-			source_id INTEGER,
-			referenced_entity_type TEXT,
-			referenced_entity_id INTEGER,
-			referenced_workspace_id INTEGER,
-			referenced_workspace_permission TEXT,
-			delivery_key TEXT UNIQUE,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)`,
-		// Seed the system.admin permission so ActiveSystemAdminIDs can join.
-		`INSERT INTO permissions (permission_key, permission_name) VALUES ('system.admin', 'System Administrator')`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatalf("schema: %v", err)
-		}
-	}
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	db := tdb.GetDatabase()
 
 	// Permission service is only used for cache invalidation; a live instance
 	// with warmup disabled is cheap and keeps the handler surface authentic.
@@ -191,6 +34,7 @@ func newSCIMTestHandler(t *testing.T) (*SCIMHandler, database.Database) {
 	if err != nil {
 		t.Fatalf("permission service: %v", err)
 	}
+	t.Cleanup(func() { _ = permService.Close() })
 
 	// Real notification pipeline: the offboarding tests assert the baked-in
 	// admin notification lands in the notifications table.
@@ -198,8 +42,10 @@ func newSCIMTestHandler(t *testing.T) (*SCIMHandler, database.Database) {
 	if err != nil {
 		t.Fatalf("notification manager: %v", err)
 	}
+	t.Cleanup(notifManager.Stop)
 	notifService := services.NewNotificationService(
 		db, notifManager, permService, services.DefaultNotificationServiceConfig())
+	t.Cleanup(func() { _ = notifService.Close() })
 
 	h := NewSCIMHandler(
 		repository.NewSCIMRepository(db),
@@ -242,8 +88,6 @@ func setPathValue(req *http.Request, key, val string) *http.Request {
 func waitForAuditCount(t *testing.T, db database.Database, actionType string, want int) int {
 	t.Helper()
 	deadline := time.Now().Add(1500 * time.Millisecond)
-	tick := time.NewTicker(15 * time.Millisecond)
-	defer tick.Stop()
 	var got int
 	for time.Now().Before(deadline) {
 		if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action_type = ?`, actionType).Scan(&got); err != nil {
@@ -252,7 +96,7 @@ func waitForAuditCount(t *testing.T, db database.Database, actionType string, wa
 		if got == want {
 			return got
 		}
-		<-tick.C
+		<-time.After(15 * time.Millisecond)
 	}
 	return got
 }
@@ -286,7 +130,7 @@ func seedUser(t *testing.T, db database.Database, username string) int {
 	// SCIM write paths refuse non-SCIM-managed targets with 404, so every
 	// helper-seeded user must carry scim_managed = true to stand in for an
 	// IdP-provisioned identity.
-	id := testutils.InsertID(t, db, `INSERT INTO users (email, username, scim_managed) VALUES (?, ?, true)`,
+	id := testutils.InsertID(t, db, `INSERT INTO users (email, username, first_name, last_name, scim_managed) VALUES (?, ?, 'SCIM', 'User', true)`,
 		username+"@example.com", username)
 	return int(id)
 }
@@ -294,7 +138,7 @@ func seedUser(t *testing.T, db database.Database, username string) int {
 // seedGroup inserts a bare-minimum SCIM-managed group row and returns its ID.
 func seedGroup(t *testing.T, db database.Database, name string) int {
 	t.Helper()
-	id := testutils.InsertID(t, db, `INSERT INTO groups (name, scim_managed) VALUES (?, true)`, name)
+	id := testutils.InsertID(t, db, `INSERT INTO groups (name, description, scim_managed) VALUES (?, '', true)`, name)
 	return int(id)
 }
 
@@ -538,13 +382,6 @@ func TestPatchUser_UnknownPath_AuditsNoop(t *testing.T) {
 
 func TestCreateGroup_MemberInsertFailure_AuditsSuccessFalse(t *testing.T) {
 	h, db := newSCIMTestHandler(t)
-	// FK on group_members.user_id → users.id is enforced (schema above) but
-	// SQLite requires PRAGMA foreign_keys = ON per connection to actually
-	// reject inserts. Enable it for this test.
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
-		t.Fatalf("enable fk: %v", err)
-	}
-
 	body := models.SCIMGroup{
 		DisplayName: "ghosts",
 		Members:     []models.SCIMGroupMember{{Value: "99999"}}, // no such user
@@ -580,8 +417,8 @@ func TestCreateGroup_MemberInsertFailure_AuditsSuccessFalse(t *testing.T) {
 func seedAgent(t *testing.T, db database.Database, ownerID int, username string) int {
 	t.Helper()
 	id := testutils.InsertID(t, db, `
-		INSERT INTO users (email, username, is_agent, agent_owner_user_id)
-		VALUES (?, ?, true, ?)
+		INSERT INTO users (email, username, first_name, last_name, is_agent, agent_owner_user_id)
+		VALUES (?, ?, 'SCIM', 'Agent', true, ?)
 	`, username+"@agents.local", username, ownerID)
 	return int(id)
 }
@@ -694,10 +531,7 @@ func TestDeleteUser_NoAgents_NoCascadeOrNotification(t *testing.T) {
 	}
 
 	// Nothing owned by this user — no aggregate audit row, no admin notification.
-	// Wait out the async audit window before asserting nothing landed.
-	settle := time.NewTicker(100 * time.Millisecond)
-	<-settle.C
-	settle.Stop()
+	<-time.After(100 * time.Millisecond)
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action_type = 'scim.user.agent_impact'`).Scan(&n); err != nil {
 		t.Fatalf("count: %v", err)

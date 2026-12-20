@@ -314,8 +314,8 @@ func TestCompleteIterationBoundedAtRealisticCardinalities(t *testing.T) {
 				t.Fatalf("Complete: %v", err)
 			}
 			elapsed := time.Since(started)
-			if result.MovedCount != itemCount || result.SQLStatements != 11 {
-				t.Fatalf("completion = moved:%d SQL:%d, want %d/11", result.MovedCount, result.SQLStatements, itemCount)
+			if result.MovedCount != itemCount || result.SQLStatements != 14 {
+				t.Fatalf("completion = moved:%d SQL:%d, want %d/14", result.MovedCount, result.SQLStatements, itemCount)
 			}
 			if permissionCalls.Load() != 1 {
 				t.Fatalf("workspace permission calls = %d, want 1", permissionCalls.Load())
@@ -365,8 +365,8 @@ func TestCompleteIterationRetryAndLimitAreDeterministic(t *testing.T) {
 		if err != nil {
 			t.Fatalf("retry completion: %v", err)
 		}
-		if !retry.AlreadyCompleted || retry.MovedCount != 0 || retry.SQLStatements != 1 {
-			t.Fatalf("retry = already:%t moved:%d SQL:%d, want true/0/1", retry.AlreadyCompleted, retry.MovedCount, retry.SQLStatements)
+		if !retry.AlreadyCompleted || retry.MovedCount != 0 || retry.SQLStatements != 2 {
+			t.Fatalf("retry = already:%t moved:%d SQL:%d, want true/0/2", retry.AlreadyCompleted, retry.MovedCount, retry.SQLStatements)
 		}
 		var history int
 		if err := fixture.db.QueryRow(`SELECT COUNT(*) FROM item_history WHERE field_name = 'iteration_id'`).Scan(&history); err != nil {

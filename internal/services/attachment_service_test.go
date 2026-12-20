@@ -48,7 +48,7 @@ func TestCreateRecord_NullsItemIDForBrandingTypes(t *testing.T) {
 		"avatar",
 		"workspace_avatar", "workspace_background",
 		"team_avatar", "customer_avatar",
-		"portal_background", "portal_logo", "hub_logo",
+		"portal_background", "portal_logo", "form_logo", "hub_logo",
 	}
 
 	// The bug specifically required item_id to be the workspace id (so a

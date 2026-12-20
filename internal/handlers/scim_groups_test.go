@@ -27,14 +27,14 @@ import (
 // seedLocalGroup inserts a group row with scim_managed = false.
 func seedLocalGroup(t *testing.T, db database.Database, name string) int {
 	t.Helper()
-	id := testutils.InsertID(t, db, `INSERT INTO groups (name, scim_managed) VALUES (?, false)`, name)
+	id := testutils.InsertID(t, db, `INSERT INTO groups (name, description, scim_managed) VALUES (?, '', false)`, name)
 	return int(id)
 }
 
 // seedLocalUser inserts a user row with scim_managed = false.
 func seedLocalUser(t *testing.T, db database.Database, username string) int {
 	t.Helper()
-	id := testutils.InsertID(t, db, `INSERT INTO users (email, username, scim_managed) VALUES (?, ?, false)`,
+	id := testutils.InsertID(t, db, `INSERT INTO users (email, username, first_name, last_name, scim_managed) VALUES (?, ?, 'Local', 'User', false)`,
 		username+"@example.com", username)
 	return int(id)
 }
@@ -72,7 +72,7 @@ func TestSCIMGroupReplacementAndPatchInvalidateRemovedMember(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)
 	db := tdb.GetDatabase()
 	var actorID int
-	err := db.QueryRow(`
+	err := db.QueryRowWrite(`
 		INSERT INTO users (email, username, first_name, last_name, is_active, scim_managed)
 		VALUES ('removed@example.test', 'removed', 'Removed', 'Member', true, true)
 		RETURNING id
@@ -81,7 +81,7 @@ func TestSCIMGroupReplacementAndPatchInvalidateRemovedMember(t *testing.T) {
 		t.Fatalf("insert actor: %v", err)
 	}
 	var workspaceID int
-	err = db.QueryRow(`
+	err = db.QueryRowWrite(`
 		INSERT INTO workspaces (name, key, active, is_personal)
 		VALUES ('SCIM Cache', 'SCIMC', true, false)
 		RETURNING id

@@ -63,8 +63,8 @@ func TestTimeWorklogRepositoryCookieAuthDetailsLifecycle(t *testing.T) {
 	if detail.ItemID == nil || *detail.ItemID != itemID || detail.WorkspaceID == nil || *detail.WorkspaceID != workspaceID || detail.WorkspaceKey != "WL" {
 		t.Fatalf("item details = %+v", detail)
 	}
-	if detail.ProjectMaxHours == nil || *detail.ProjectMaxHours != 20 || detail.ProjectTotalHours == nil || *detail.ProjectTotalHours != 1 {
-		t.Fatalf("project totals = max %v, total %v", detail.ProjectMaxHours, detail.ProjectTotalHours)
+	if detail.ProjectID != projectID || detail.ProjectName != "Worklog project" || detail.DurationMins != 60 {
+		t.Fatalf("worklog details = %+v", detail)
 	}
 	if detail.CustomerID != customerID || detail.CustomerName != "Worklog customer" {
 		t.Fatalf("derived customer = id %d, name %q, want %d/Worklog customer", detail.CustomerID, detail.CustomerName, customerID)

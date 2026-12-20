@@ -13,69 +13,19 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/models"
 	"windshift/internal/services"
+	"windshift/internal/testutils"
 )
 
-// newAttachmentDeleteTestDB stands up just the tables the Delete handler
-// touches when exercising the branding-refusal, NULL-item_id, and
-// avatar-ownership branches. We avoid db.Initialize() so this test stays
-// focused on the authz contract regardless of upstream schema churn.
 func newAttachmentDeleteTestDB(t *testing.T) database.Database {
 	t.Helper()
-	db, err := database.NewSQLiteDB("file::memory:?cache=shared&mode=memory")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := testutils.CreateTestDB(t, true)
 	t.Cleanup(func() { _ = db.Close() })
-
-	for _, stmt := range []string{
-		`CREATE TABLE attachments (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			item_id INTEGER,
-			entity_type TEXT DEFAULT 'item',
-			filename TEXT NOT NULL,
-			original_filename TEXT NOT NULL,
-			file_path TEXT NOT NULL,
-			mime_type TEXT NOT NULL,
-			file_size INTEGER NOT NULL,
-			uploaded_by INTEGER,
-			has_thumbnail BOOLEAN DEFAULT FALSE,
-			thumbnail_path TEXT,
-			category TEXT DEFAULT '',
-			is_internal BOOLEAN NOT NULL DEFAULT false,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE items (id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, creator_portal_customer_id INTEGER)`,
-		`CREATE TABLE item_history (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			item_id INTEGER NOT NULL,
-			user_id INTEGER,
-			field_name TEXT,
-			old_value TEXT,
-			new_value TEXT,
-			changed_at DATETIME
-		)`,
-		`CREATE TABLE audit_logs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			user_id INTEGER,
-			username TEXT NOT NULL,
-			ip_address TEXT,
-			user_agent TEXT,
-			action_type TEXT NOT NULL,
-			resource_type TEXT NOT NULL,
-			resource_id INTEGER,
-			resource_name TEXT,
-			details TEXT,
-			success BOOLEAN NOT NULL DEFAULT TRUE,
-			error_message TEXT,
-			source TEXT NOT NULL DEFAULT ''
-		)`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatalf("exec %q: %v", stmt, err)
-		}
+	if _, err := db.ExecWrite(`INSERT INTO users (id, email, username, first_name, last_name) VALUES
+		(2, 'other@example.test', 'other', 'Other', 'User'),
+		(42, 'tester@example.test', 'tester', 'Test', 'User')`); err != nil {
+		t.Fatal(err)
 	}
-	return db
+	return db.GetDatabase()
 }
 
 // newAttachmentHandler builds a handler whose AttachmentService is wired to
@@ -125,7 +75,7 @@ func insertAttachment(t *testing.T, db database.Database, entityType string, ite
 	// thumbnail_path defaults to '' (not NULL) because the Thumbnail handler
 	// scans it into a plain string; the production schema follows the same
 	// convention via the upload path always providing a value.
-	err := db.QueryRow(`
+	err := db.QueryRowWrite(`
 		INSERT INTO attachments (item_id, entity_type, filename, original_filename, file_path, mime_type, file_size, uploaded_by, thumbnail_path)
 		VALUES (?, ?, 'f.bin', 'f.bin', '/tmp/windshift-test-attachments/f.bin', 'application/octet-stream', 0, ?, '')
 		RETURNING id
@@ -170,6 +120,7 @@ func TestAttachmentDelete_BrandingTypesRefused(t *testing.T) {
 		"customer_avatar",
 		"portal_background",
 		"portal_logo",
+		"form_logo",
 		"hub_logo",
 		"theme_logo",
 	}

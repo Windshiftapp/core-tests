@@ -53,7 +53,7 @@ func newContinuationResponseService(t *testing.T) (*AgentPRService, database.Dat
 		`INSERT INTO workspace_agent_bindings(id,workspace_id,acting_user_id,acting_user_kind,repo_slug,repo_base_ref,scm_connection_id,created_by_user_id) VALUES (3,1,2,'agent','acme/repo','main',2,1)`,
 		`INSERT INTO workspace_agent_binding_repos(binding_id,scm_connection_id,repo_slug,repo_base_ref,is_primary) VALUES (3,2,'acme/repo','main',true)`,
 		`INSERT INTO agent_runs(id,workspace_id,item_id,binding_id,status,triggered_by_user_id) VALUES (42,1,10,3,'running',1)`,
-		`INSERT INTO agent_pr_review_events(id,workspace_repository_id,workspace_id,item_id,pr_number,event_kind,external_id,body,status,agent_run_id) VALUES (9,5,1,10,7,'issue_comment',77,'@agent fix this','running',42)`,
+		`INSERT INTO agent_pr_review_events(id,workspace_repository_id,workspace_id,item_id,pr_number,event_kind,external_id,body,status,agent_run_id) VALUES (9,5,1,10,7,'issue_comment',77,'/agent fix this','running',42)`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -84,6 +84,27 @@ func TestAgentPRContinuation_FailurePostsTerminalResponse(t *testing.T) {
 	var status string
 	if err := db.QueryRow(`SELECT status FROM agent_pr_review_events WHERE id=9`).Scan(&status); err != nil || status != "replied" {
 		t.Fatalf("status=%q err=%v", status, err)
+	}
+}
+
+func TestAgentPRContinuation_StripsWorkspaceCommandFromReplyAndLedger(t *testing.T) {
+	t.Parallel()
+	service, db, captured, itemID, eventID := newContinuationResponseService(t)
+	if _, err := db.Exec(`UPDATE workspaces SET agent_pr_trigger_token='/fix' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	service.AfterRun(context.Background(), PostRunInfo{
+		RunID: 42, WorkspaceID: 1, ItemID: &itemID, BindingID: 3,
+		Status: models.AgentRunStatusFailed, Error: "/FIX failed", Summary: "/fix checked src/fix.go and /fix-tests. /Fix", TriggeredByUserID: 1,
+		Trigger: &models.RunTrigger{ContinuePRNumber: 7, ContinueRepoSlug: "acme/repo", ContinueHeadBranch: "branch", ContinueEventID: eventID},
+	})
+	var body string
+	if err := db.QueryRow(`SELECT terminal_body FROM agent_pr_review_events WHERE id=9`).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	want := "The Windshift coding agent could not complete this review request.\n\nReason: failed\n\n---\n\nchecked src/fix.go and /fix-tests."
+	if body != want || captured.Body != "<!-- windshift-agent event:9 phase:terminal -->\n"+models.AgentCommentMarker+"\n\n"+want {
+		t.Fatalf("ledger = %q, posted = %q", body, captured.Body)
 	}
 }
 

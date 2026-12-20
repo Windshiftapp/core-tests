@@ -9,42 +9,22 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/models"
 	"windshift/internal/repository"
+	"windshift/internal/testutils"
 )
 
 const testServerSecret = "test-server-secret-with-sufficient-length-for-derivation"
 
 func newTestCredentialService(t *testing.T) (*ActionCredentialService, database.Database) {
 	t.Helper()
-	db, err := database.NewSQLiteDB("file::memory:?cache=shared&mode=memory")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := testutils.CreateTestDB(t, true)
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(`
-		CREATE TABLE workspaces (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
-		CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT);
-		CREATE TABLE action_credentials (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL,
-			credential_type TEXT NOT NULL,
-			applies_to_all_workspaces BOOLEAN NOT NULL DEFAULT TRUE,
-			created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-			encrypted_secret TEXT NOT NULL,
-			secret_prefix TEXT,
-			secret_metadata TEXT,
-			is_enabled BOOLEAN DEFAULT TRUE,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE TABLE action_credential_workspaces (
-			credential_id INTEGER NOT NULL REFERENCES action_credentials(id) ON DELETE CASCADE,
-			workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-			PRIMARY KEY (credential_id, workspace_id)
-		);
-		INSERT INTO workspaces (id, name) VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma');
-		INSERT INTO users (id) VALUES (10);
-	`); err != nil {
-		t.Fatalf("seed: %v", err)
+	if _, err := db.ExecWrite(`INSERT INTO workspaces (id, name, key) VALUES
+		(1, 'alpha', 'ALP'), (2, 'beta', 'BET'), (3, 'gamma', 'GAM')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecWrite(`INSERT INTO users (id, email, username, first_name, last_name)
+		VALUES (10, 'owner@example.test', 'owner', 'Test', 'Owner')`); err != nil {
+		t.Fatal(err)
 	}
 	repo := repository.NewActionCredentialRepository(db)
 	return NewActionCredentialService(repo, testServerSecret), db
