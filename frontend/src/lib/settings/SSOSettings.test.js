@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { ssoStore } = vi.hoisted(() => ({
   ssoStore: {
@@ -14,12 +14,16 @@ const { ssoStore } = vi.hoisted(() => ({
 
 vi.mock('../stores/sso.svelte.js', () => ({
   ssoStore,
-}))
+}));
+
+vi.mock('../api/portal.js', () => ({
+  customerOrganisations: { getAll: vi.fn(async () => [{ id: 9, name: 'Customer organisation' }]) },
+}));
 
 vi.mock('../stores/capabilities.svelte.js', () => ({
   capabilitiesStore: {
-      has: vi.fn(() => false),
-    },
+    has: vi.fn(() => false),
+  },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
@@ -28,6 +32,202 @@ vi.mock('../stores/i18n.svelte.js', () => ({
 }));
 
 import SSOSettings from './SSOSettings.svelte';
+
+describe('SSOSettings GitHub providers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ssoStore.loadProviders.mockResolvedValue(undefined);
+    ssoStore.subscribe.mockImplementation((subscriber) => {
+      subscriber({ adminProviders: [] });
+      return () => {};
+    });
+  });
+
+  it('submits an optional target organisation for customer-only GitHub signup', async () => {
+    ssoStore.createProvider.mockResolvedValue(undefined);
+    render(SSOSettings);
+    await fireEvent.click(await screen.findByTestId('sso-add-provider'));
+    await fireEvent.click(document.querySelector('#sso-provider-type'));
+    await fireEvent.click(await screen.findByText('GitHub'));
+    await fireEvent.input(document.querySelector('#client_id'), { target: { value: 'client' } });
+    await fireEvent.input(document.querySelector('#client_secret'), {
+      target: { value: 'secret' },
+    });
+    await fireEvent.click(document.querySelector('#sso-account-type'));
+    await fireEvent.click(await screen.findByText('Portal-only customers'));
+    document.querySelector('#sso-customer-organisation').focus();
+    await fireEvent.click(document.querySelector('#sso-customer-organisation'));
+    await fireEvent.click(await screen.findByTestId('sso-customer-organisation-option-9'));
+    await fireEvent.click(screen.getByTestId('sso-provider-signup'));
+    await fireEvent.click(screen.getByTestId('sso-provider-save'));
+    await waitFor(() => expect(ssoStore.createProvider).toHaveBeenCalledOnce());
+    expect(ssoStore.createProvider.mock.calls[0][0]).toEqual({
+      slug: 'github',
+      name: 'GitHub',
+      provider_type: 'github',
+      enabled: true,
+      is_default: true,
+      client_id: 'client',
+      client_secret: 'secret',
+      auto_provision_users: true,
+      github_organization: '',
+      account_type: 'customer',
+      customer_organisation_id: 9,
+    });
+  });
+
+  it('creates GitHub with signup and organization settings without OIDC-specific fields', async () => {
+    ssoStore.createProvider.mockResolvedValue(undefined);
+    render(SSOSettings);
+    await fireEvent.click(await screen.findByTestId('sso-add-provider'));
+    await fireEvent.click(document.querySelector('#sso-provider-type'));
+    await fireEvent.click(await screen.findByText('GitHub'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByTestId('sso-callback-url')).toHaveTextContent(
+      '/api/sso/callback/github'
+    );
+    expect(dialog.querySelector('#issuer_url')).not.toBeInTheDocument();
+    expect(dialog.querySelector('#scopes')).not.toBeInTheDocument();
+    expect(dialog.querySelector('#attr_email')).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByText('settings.sso.trustIdpEmailVerification')
+    ).not.toBeInTheDocument();
+    await fireEvent.input(dialog.querySelector('#client_id'), {
+      target: { value: 'github-client' },
+    });
+    await fireEvent.input(dialog.querySelector('#client_secret'), {
+      target: { value: 'github-secret' },
+    });
+    await fireEvent.input(dialog.querySelector('#github_organization'), {
+      target: { value: 'Windshiftapp' },
+    });
+    await fireEvent.click(within(dialog).getByTestId('sso-provider-signup'));
+    await fireEvent.click(within(dialog).getByTestId('sso-provider-save'));
+    await waitFor(() =>
+      expect(ssoStore.createProvider).toHaveBeenCalledExactlyOnceWith({
+        slug: 'github',
+        name: 'GitHub',
+        provider_type: 'github',
+        enabled: true,
+        is_default: true,
+        client_id: 'github-client',
+        client_secret: 'github-secret',
+        auto_provision_users: true,
+        github_organization: 'Windshiftapp',
+        account_type: 'internal',
+        customer_organisation_id: undefined,
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it.each([
+    [' Windshiftapp ', 'Windshiftapp'],
+    ['   ', ''],
+  ])('trims optional organization input %j before validation', async (input, expected) => {
+    ssoStore.createProvider.mockResolvedValue(undefined);
+    render(SSOSettings);
+    await fireEvent.click(await screen.findByTestId('sso-add-provider'));
+    await fireEvent.click(document.querySelector('#sso-provider-type'));
+    await fireEvent.click(await screen.findByText('GitHub'));
+    const dialog = screen.getByRole('dialog');
+    await fireEvent.input(dialog.querySelector('#client_id'), { target: { value: 'client' } });
+    await fireEvent.input(dialog.querySelector('#client_secret'), { target: { value: 'secret' } });
+    await fireEvent.input(dialog.querySelector('#github_organization'), {
+      target: { value: input },
+    });
+    await fireEvent.click(within(dialog).getByTestId('sso-provider-save'));
+    expect(
+      within(dialog).queryByText('settings.sso.githubOrganizationInvalid')
+    ).not.toBeInTheDocument();
+    await waitFor(() => expect(ssoStore.createProvider).toHaveBeenCalledOnce());
+    expect(ssoStore.createProvider.mock.calls[0][0].github_organization).toBe(expected);
+  });
+
+  it('shows the add-provider shortcut hint', async () => {
+    render(SSOSettings);
+    const trigger = await screen.findByTestId('sso-add-provider');
+    expect(trigger.querySelector('kbd')).toHaveTextContent('A');
+  });
+
+  it('lists GitHub beside OIDC and edits signup and organization independently', async () => {
+    const github = {
+      id: 2,
+      slug: 'github',
+      name: 'GitHub',
+      provider_type: 'github',
+      enabled: true,
+      is_default: false,
+      client_id: 'github-client',
+      has_client_secret: true,
+      auto_provision_users: true,
+      github_organization: 'Windshiftapp',
+    };
+    const oidc = {
+      id: 1,
+      slug: 'oidc',
+      name: 'Company SSO',
+      provider_type: 'oidc',
+      issuer_url: 'https://idp.example.com',
+    };
+    ssoStore.subscribe.mockImplementation((subscriber) => {
+      subscriber({ adminProviders: [oidc, github] });
+      return () => {};
+    });
+    ssoStore.updateProvider.mockResolvedValue(undefined);
+    render(SSOSettings);
+    expect(await screen.findByTestId('sso-provider-oidc')).toHaveTextContent('Company SSO');
+    expect(screen.getByTestId('sso-provider-github')).toHaveTextContent('Windshiftapp');
+    await fireEvent.click(screen.getByTestId('sso-edit-github'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('#github_organization')).toHaveValue('Windshiftapp');
+    expect(dialog.querySelector('#client_secret')).toHaveValue('');
+    expect(within(dialog).queryByText('settings.sso.testConnection')).not.toBeInTheDocument();
+    await fireEvent.input(dialog.querySelector('#github_organization'), { target: { value: '' } });
+    await fireEvent.click(within(dialog).getByTestId('sso-provider-signup'));
+    await fireEvent.click(within(dialog).getByTestId('sso-provider-save'));
+    await waitFor(() =>
+      expect(ssoStore.updateProvider).toHaveBeenCalledExactlyOnceWith(2, {
+        slug: 'github',
+        name: 'GitHub',
+        provider_type: 'github',
+        enabled: true,
+        is_default: false,
+        client_id: 'github-client',
+        client_secret: '',
+        auto_provision_users: false,
+        github_organization: '',
+        account_type: 'internal',
+        customer_organisation_id: undefined,
+      })
+    );
+  });
+
+  it('rejects an organization URL without submitting the form', async () => {
+    render(SSOSettings);
+    await fireEvent.click(await screen.findByTestId('sso-add-provider'));
+    await fireEvent.click(document.querySelector('#sso-provider-type'));
+    await fireEvent.click(await screen.findByText('GitHub'));
+    const dialog = screen.getByRole('dialog');
+    await fireEvent.input(dialog.querySelector('#client_id'), { target: { value: 'client' } });
+    await fireEvent.input(dialog.querySelector('#client_secret'), { target: { value: 'secret' } });
+    await fireEvent.input(dialog.querySelector('#github_organization'), {
+      target: { value: 'https://github.com/Windshiftapp' },
+    });
+    await fireEvent.click(within(dialog).getByTestId('sso-provider-save'));
+    expect(within(dialog).getByText('settings.sso.githubOrganizationInvalid')).toBeInTheDocument();
+    expect(ssoStore.createProvider).not.toHaveBeenCalled();
+  });
+
+  it('preserves the add-provider keyboard shortcut without opening another modal', async () => {
+    render(SSOSettings);
+    await screen.findByTestId('sso-add-provider');
+    await fireEvent.keyDown(document.body, { key: 'a', code: 'KeyA' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await fireEvent.keyDown(document.body, { key: 'a', code: 'KeyA' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+});
 
 describe('SSOSettings provider submission errors', () => {
   beforeEach(() => {
@@ -143,8 +343,12 @@ describe('SSOSettings attribute mapping', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'common.edit' }));
     const dialog = screen.getByRole('dialog');
 
-    expect(within(dialog).getByLabelText('settings.sso.attributeGivenName')).toHaveValue('first_name');
-    expect(within(dialog).getByLabelText('settings.sso.attributeFamilyName')).toHaveValue('last_name');
+    expect(within(dialog).getByLabelText('settings.sso.attributeGivenName')).toHaveValue(
+      'first_name'
+    );
+    expect(within(dialog).getByLabelText('settings.sso.attributeFamilyName')).toHaveValue(
+      'last_name'
+    );
     expect(within(dialog).getByLabelText('settings.sso.attributeEmail')).toHaveValue('');
 
     await fireEvent.input(within(dialog).getByLabelText('settings.sso.attributeEmail'), {

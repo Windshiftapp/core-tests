@@ -198,3 +198,30 @@ describe('AssetReportTable row actions', () => {
     expect(screen.queryByTestId(/asset-report-action-column/)).toBeNull();
   });
 });
+
+describe('AssetReportTable form-mode removal (WI-2340)', () => {
+  beforeEach(() => {
+    mocks.execute.mockResolvedValue({
+      assets: [{ id: 1, title: 'Laptop' }],
+      total: 1,
+      total_pages: 1,
+    });
+  });
+
+  it('runs the query for a form-mode report instead of rendering an inline form', async () => {
+    render(AssetReportTable, {
+      props: {
+        slug: 'support',
+        sectionId: 'assets',
+        report: { id: 11, name: 'Form report', run_mode: 'form', column_config: ['title'] },
+      },
+    });
+
+    // Form-mode reports are owned by AssetReportFormModal; the table always
+    // renders direct results.
+    expect(await screen.findByText('Laptop')).toBeInTheDocument();
+    expect(mocks.execute).toHaveBeenCalledWith('support', 11, { page: 1, pageSize: 10 });
+    expect(assetReports.getPortalFields).not.toHaveBeenCalled();
+    expect(assetReports.submit).not.toHaveBeenCalled();
+  });
+});

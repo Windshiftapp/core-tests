@@ -6,8 +6,48 @@ import (
 	"errors"
 	"testing"
 
+	"windshift/internal/models"
 	"windshift/internal/testutils"
 )
+
+func TestLabelCatalogLegacyColors(t *testing.T) {
+	t.Parallel()
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	data := setupRepositoryTestData(t, tdb)
+	repo := NewLabelRepository(tdb.GetDatabase())
+	for _, color := range []string{"", "invalid", "#ab12CD"} {
+		id, _, err := repo.Create("Legacy "+color, color)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.AddItemLabel(data.ItemID, int(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]string{"Legacy ": "#3B82F6", "Legacy invalid": "#3B82F6", "Legacy #ab12CD": "#ab12CD"}
+	catalog, err := repo.ListAllWithUsage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []models.Item{{ID: data.ItemID}}
+	if err := repo.LoadForItems(items); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog) != len(want) || len(items[0].Labels) != len(want) {
+		t.Fatalf("catalog = %+v, item labels = %+v", catalog, items[0].Labels)
+	}
+	for _, label := range catalog {
+		if label.Color != want[label.Name] || label.ItemCount != 1 {
+			t.Errorf("catalog label = %+v", label)
+		}
+	}
+	for _, label := range items[0].Labels {
+		if label.Color != want[label.Name] {
+			t.Errorf("item label = %+v", label)
+		}
+	}
+}
 
 func TestLabelAssignmentMutationsTouchItemAndEmitChange(t *testing.T) {
 	tests := []struct {
@@ -178,7 +218,7 @@ func TestLabelCatalogMutationsInvalidateAssignedItemsWithoutActivity(t *testing.
 		{
 			name: "update label",
 			mutate: func(repo *LabelRepository, labelID int) error {
-				return repo.Update(labelID, "Renamed label", "#DC2626")
+				return repo.Update(labelID, new("Renamed label"), new("#DC2626"))
 			},
 		},
 		{

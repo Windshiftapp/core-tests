@@ -52,14 +52,21 @@ const liveJiraImportTests = /.*\/jira-import(?:-xray)?-live\.spec\.ts/;
 // Wire-mail specs need the WIRE_MAILLOOP=1 runner (local Stalwart + TLS
 // skip-verify); they are excluded from every other run, including CI.
 const wireMailLoopTests = /.*\/email-portal-wire-loop\.spec\.ts/;
+const operatorPolicyTests = /.*\/operator-policy\.spec\.ts/;
 const wireMailLoop = (process.env.WIRE_MAILLOOP ?? "") === "1";
 const standardTestIgnore = LIVE_JIRA_IMPORT
-	? [freshSetupTests, /.*\/website-api-docs\.spec\.ts/, ...(wireMailLoop ? [] : [wireMailLoopTests])]
+	? [
+			freshSetupTests,
+			/.*\/website-api-docs\.spec\.ts/,
+			...(wireMailLoop ? [] : [wireMailLoopTests]),
+			...(process.env.WINDSHIFT_OPERATOR_POLICY ? [] : [operatorPolicyTests]),
+		]
 	: [
 			freshSetupTests,
 			liveJiraImportTests,
 			/.*\/website-api-docs\.spec\.ts/,
 			...(wireMailLoop ? [] : [wireMailLoopTests]),
+			...(process.env.WINDSHIFT_OPERATOR_POLICY ? [] : [operatorPolicyTests]),
 		];
 
 /**

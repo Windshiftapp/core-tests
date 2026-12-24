@@ -36,6 +36,17 @@ func newSecurityTestServer(t *testing.T) *TestServer {
 	return server
 }
 
+// newIsolatedSecurityTestServer is the private-server variant for contract
+// tests that mutate process-global state (e.g. user 1's regional settings).
+func newIsolatedSecurityTestServer(t *testing.T) *TestServer {
+	t.Helper()
+
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
+	t.Cleanup(cleanup)
+	CreateBearerToken(t, server)
+	return server
+}
+
 func validTestPNG(t *testing.T) []byte {
 	t.Helper()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGL+/x8AAQUBAQ0KLbQAAAAASUVORK5CYII=")
@@ -212,7 +223,7 @@ func TestAPITokenAuthenticationHTTPContracts(t *testing.T) {
 }
 
 func TestAPITokenExpiryDateHTTPContract(t *testing.T) {
-	server := newSecurityTestServer(t)
+	server := newIsolatedSecurityTestServer(t)
 
 	t.Run("uses UTC by default", func(t *testing.T) {
 		response := MakeAuthRequest(t, server, http.MethodPost, "/api-tokens", map[string]interface{}{

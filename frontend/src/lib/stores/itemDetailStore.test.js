@@ -1,127 +1,128 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configurationSets } from '../api/configuration.js';
-import { items } from '../api/items.js';
-import { customFields, hierarchyLevels, itemTypes, linkTypes, links, priorities, screens } from '../api/configuration.js';
-import { time } from '../api/time.js';
-import { customerOrganisations } from '../api/portal.js';
-import { workspaces } from '../api/workspaces.js';
-import { iterations, milestones } from '../api/milestones.js';
-import { requestTypes } from '../api/channels.js';
-import { getDiagrams } from '../api/misc.js';
 import { actions } from '../api/actions.js';
-
-
-
-
-
-
-
-
+import {
+  configurationSets,
+  customFields,
+  hierarchyLevels,
+  itemTypes,
+  links,
+  linkTypes,
+  priorities,
+  screens,
+} from '../api/configuration.js';
+import { items } from '../api/items.js';
+import { getDiagrams } from '../api/misc.js';
+import { iterations, milestones } from '../api/planning.js';
+import { customerOrganisations } from '../api/portal.js';
+import { time } from '../api/time.js';
+import { workspaces } from '../api/workspaces.js';
 
 vi.mock('../api/items.js', () => ({
   items: {
-        get: vi.fn(),
-        getByKey: vi.fn(),
-        getDetailSummary: vi.fn(),
-        getDetailSummaryByKey: vi.fn(),
-        getChildren: vi.fn(),
-        getAncestors: vi.fn(),
-        getAll: vi.fn(),
-        getAvailableStatusTransitions: vi.fn(),
-        getWatchStatus: vi.fn(),
-        update: vi.fn(),
-        transition: vi.fn(),
-      },
-}))
+    get: vi.fn(),
+    getByKey: vi.fn(),
+    getDetailSummary: vi.fn(),
+    getDetailSummaryByKey: vi.fn(),
+    getChildren: vi.fn(),
+    getAncestors: vi.fn(),
+    getAll: vi.fn(),
+    getAvailableStatusTransitions: vi.fn(),
+    getWatchStatus: vi.fn(),
+    update: vi.fn(),
+    transition: vi.fn(),
+  },
+}));
 
 vi.mock('../api/configuration.js', () => ({
   links: {
-        create: vi.fn(),
-        delete: vi.fn(),
-        getForItem: vi.fn(),
-      },
+    create: vi.fn(),
+    delete: vi.fn(),
+    getForItem: vi.fn(),
+  },
   linkTypes: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   customFields: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   configurationSets: {
-        get: vi.fn(),
-        getAll: vi.fn(),
-      },
+    get: vi.fn(),
+    getAll: vi.fn(),
+  },
   priorities: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   itemTypes: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   hierarchyLevels: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   screens: {
-        get: vi.fn(),
-      },
-}))
+    get: vi.fn(),
+  },
+}));
 
 vi.mock('../api/time.js', () => ({
   time: {
-        projects: {
-          getByWorkspace: vi.fn(),
-        },
-        worklogs: {
-          getByItem: vi.fn(),
-        },
-      },
-}))
+    projects: {
+      getByWorkspace: vi.fn(),
+    },
+    worklogs: {
+      getByItem: vi.fn(),
+    },
+  },
+}));
 
 vi.mock('../api/portal.js', () => ({
   customerOrganisations: {
-        getAll: vi.fn(),
-      },
-}))
+    getAll: vi.fn(),
+  },
+}));
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: {
-        get: vi.fn(),
-        getAll: vi.fn(),
-        getPage: vi.fn(),
-        getBootstrap: vi.fn(),
-        getEffectiveConfig: vi.fn(),
-      },
-}))
+    get: vi.fn(),
+    getAll: vi.fn(),
+    getPage: vi.fn(),
+    getBootstrap: vi.fn(),
+    getEffectiveConfig: vi.fn(),
+  },
+}));
 
-vi.mock('../api/milestones.js', () => ({
+vi.mock('../api/planning.js', () => ({
   milestones: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   iterations: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../api/channels.js', () => ({
   requestTypes: {
-        getFields: vi.fn(),
-      },
-}))
+    getFields: vi.fn(),
+  },
+}));
 
 vi.mock('../api/misc.js', () => ({
   getDiagrams: vi.fn(),
-}))
+  // workspaceDataStore reads the label directory during initialize.
+  labels: { getAll: vi.fn().mockResolvedValue([]) },
+}));
 
 vi.mock('../api/actions.js', () => ({
   actions: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
 }));
-
 
 const { itemDetailStore } = await import('./itemDetailStore.svelte.js');
 const { workspaceDataStore } = await import('./workspaceDataStore.svelte.js');
 
 function mockSuccessfulRelatedLoads() {
+  workspaces.getEffectiveConfig.mockResolvedValue(null);
   workspaces.get.mockResolvedValue({ id: 1, configuration_set_id: null });
   workspaces.getBootstrap.mockImplementation(async (id) => ({
     workspace: { id, configuration_set_id: null },
@@ -181,6 +182,60 @@ describe('itemDetailStore.loadItem request graph', () => {
     mockSuccessfulRelatedLoads();
   });
 
+  it('preserves custom status overrides when transition options are rebuilt', async () => {
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary(
+        { id: 42, workspace_id: 1, status_id: 8, title: 'Translated status' },
+        {
+          transitions: { available_transitions: [{ id: 8, name: 'Review', value: 'review' }] },
+          screen_context: { edit: { fields: [] }, view: { fields: [] } },
+        }
+      )
+    );
+    workspaces.getBootstrap.mockResolvedValue({
+      workspace: { id: 1 },
+      statuses: [{ id: 8, name: 'Review', display_name: 'Prüfung' }],
+    });
+
+    await itemDetailStore.loadItem(1, 42);
+
+    expect(itemDetailStore.statusOptions[0]).toMatchObject({
+      id: 8,
+      label: 'Review',
+      display_name: 'Prüfung',
+    });
+    itemDetailStore.availableStatusTransitions = [{ id: 8, name: 'Review', value: 'review' }];
+    expect(itemDetailStore.statusOptions[0].display_name).toBe('Prüfung');
+  });
+
+  it('treats a failed panel availability section as unknown presence', async () => {
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary(
+        { id: 42, workspace_id: 1, title: 'Partial summary' },
+        {
+          has_approval_history: false,
+          has_personal_tasks: false,
+          has_integration_links: false,
+          has_zammad_links: false,
+          scm_available: false,
+          has_agent_runs: false,
+          section_errors: [{ section: 'panel availability', code: 'unavailable' }],
+        }
+      )
+    );
+
+    await itemDetailStore.loadItem(1, 42);
+
+    expect(itemDetailStore.panelAvailability).toEqual({
+      hasApprovalHistory: null,
+      hasIntegrationLinks: null,
+      hasZammadLinks: null,
+      scmAvailable: null,
+      hasAgentRuns: null,
+      hasPersonalTasks: false,
+    });
+  });
+
   it('loads a key-addressed item and its above-the-fold context in one summary request', async () => {
     const resolvedItem = {
       id: 42,
@@ -208,7 +263,12 @@ describe('itemDetailStore.loadItem request graph', () => {
   });
 
   it('leaves no screen fields from the previous item while the next item loads', async () => {
-    console.log('t3 start cache', JSON.stringify(Object.keys(workspaceDataStore.screenConfigs)), 'wsId', String(workspaceDataStore.workspaceId));
+    console.log(
+      't3 start cache',
+      JSON.stringify(Object.keys(workspaceDataStore.screenConfigs)),
+      'wsId',
+      String(workspaceDataStore.workspaceId)
+    );
     items.getDetailSummary.mockResolvedValue(
       detailSummary(
         {
@@ -228,7 +288,12 @@ describe('itemDetailStore.loadItem request graph', () => {
       )
     );
     await itemDetailStore.loadItem(1, 42);
-    console.log('t3 after load1 cache', JSON.stringify(Object.keys(workspaceDataStore.screenConfigs)), 'cfgcalls', workspaces.getEffectiveConfig.mock.calls.length);
+    console.log(
+      't3 after load1 cache',
+      JSON.stringify(Object.keys(workspaceDataStore.screenConfigs)),
+      'cfgcalls',
+      workspaces.getEffectiveConfig.mock.calls.length
+    );
     expect(itemDetailStore.workspaceScreenSystemFields).toContain('estimate');
 
     // The next load's own hydration fetch stays pending so we can observe the
@@ -266,6 +331,69 @@ describe('itemDetailStore.loadItem request graph', () => {
     expect(itemDetailStore.workspaceScreenSystemFields).toEqual(
       expect.arrayContaining(['priority', 'status'])
     );
+  });
+
+  it('closes only sidebar-owned custom-field editors on an outside click', () => {
+    itemDetailStore.item = {
+      id: 42,
+      workspace_id: 1,
+      custom_field_values: { 7: 'sidebar value', 8: 'main value' },
+    };
+
+    itemDetailStore.startEditing('custom_field_7', { owner: 'sidebar' });
+    itemDetailStore.startEditing('custom_field_8', { owner: 'main' });
+    itemDetailStore.setCustomFieldDraft(7, 'sidebar draft');
+    itemDetailStore.setCustomFieldDraft(8, 'main draft');
+
+    itemDetailStore.cancelSidebarCustomFieldEditing();
+
+    expect(itemDetailStore.editing.customFields.owners[7]).toBeUndefined();
+    expect(itemDetailStore.editing.customFields.values[7]).toBeUndefined();
+    expect(itemDetailStore.editing.customFields.owners[8]).toBe('main');
+    expect(itemDetailStore.editing.customFields.values[8]).toBe('main draft');
+  });
+
+  it('drops custom-field editors and drafts when switching items', async () => {
+    const screenContext = {
+      edit: { id: 31, fields: [{ field_type: 'system', field_identifier: 'estimate' }] },
+      view: null,
+    };
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary(
+        {
+          id: 42,
+          workspace_id: 1,
+          title: 'First item',
+          parent_id: null,
+          item_type_id: 9,
+          request_type_id: null,
+          custom_field_values: { 7: 'first stored value' },
+        },
+        { screen_context: screenContext }
+      )
+    );
+    await itemDetailStore.loadItem(1, 42);
+    itemDetailStore.startEditing('custom_field_7', { owner: 'sidebar' });
+    itemDetailStore.setCustomFieldDraft(7, 'first item draft');
+
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary(
+        {
+          id: 43,
+          workspace_id: 1,
+          title: 'Second item',
+          parent_id: null,
+          item_type_id: 9,
+          request_type_id: null,
+          custom_field_values: { 7: 'second stored value' },
+        },
+        { screen_context: screenContext }
+      )
+    );
+    await itemDetailStore.loadItem(1, 43);
+
+    expect(itemDetailStore.editing.customFields.owners).toEqual({});
+    expect(itemDetailStore.editing.customFields.values).toEqual({ 7: 'second stored value' });
   });
 
   it('preserves active custom-field drafts and screen fields across a same-item reload', async () => {
@@ -311,7 +439,7 @@ describe('itemDetailStore.loadItem request graph', () => {
     );
     await itemDetailStore.loadItem(1, 42);
 
-    expect(itemDetailStore.editing.customFields.active[7]).toBe(true);
+    expect(itemDetailStore.editing.customFields.owners[7]).toBeTruthy();
     expect(itemDetailStore.editing.customFields.values).toEqual({
       7: 'local draft',
       8: 'fresh server value',
@@ -358,8 +486,6 @@ describe('itemDetailStore.loadItem request graph', () => {
     );
   });
 
-
-
   it('aborts a superseded item load and keeps only the latest result', async () => {
     let firstSignal;
     items.getDetailSummary.mockImplementation((id, { signal }) => {
@@ -398,6 +524,199 @@ describe('itemDetailStore.loadItem request graph', () => {
     expect(itemDetailStore.item.id).toBe(102);
     expect(itemDetailStore.itemId).toBe(102);
     expect(itemDetailStore.error).toBeNull();
+  });
+
+  it('drops the outgoing item while a different item summary is pending', async () => {
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary({
+        id: 42,
+        workspace_id: 1,
+        title: 'First item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await itemDetailStore.loadItem(1, 42);
+    expect(itemDetailStore.item.id).toBe(42);
+
+    let resolveSummary;
+    items.getDetailSummary.mockImplementation(
+      () => new Promise((resolve) => (resolveSummary = resolve))
+    );
+
+    const nextLoad = itemDetailStore.loadItem(1, 43);
+
+    // The switch is synchronous: nothing may render 42's title/links and no
+    // panel may mount and fetch against 42 while 43's summary is pending.
+    expect(itemDetailStore.item).toBeNull();
+    expect(itemDetailStore.itemId).toBe(43);
+    expect(itemDetailStore.loading).toBe(true);
+
+    resolveSummary(
+      detailSummary({
+        id: 43,
+        workspace_id: 1,
+        title: 'Second item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await expect(nextLoad).resolves.toMatchObject({ status: 'success' });
+    expect(itemDetailStore.item.id).toBe(43);
+    expect(itemDetailStore.loading).toBe(false);
+  });
+
+  it('keeps the rendered item while the same item reloads', async () => {
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary({
+        id: 42,
+        workspace_id: 1,
+        title: 'First item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await itemDetailStore.loadItem(1, 42);
+
+    let resolveSummary;
+    items.getDetailSummary.mockImplementation(
+      () => new Promise((resolve) => (resolveSummary = resolve))
+    );
+    const reload = itemDetailStore.loadItem(1, 42);
+
+    // A same-item refresh must not tear down the mounted panels.
+    expect(itemDetailStore.item.id).toBe(42);
+    expect(itemDetailStore.loading).toBe(false);
+
+    resolveSummary(
+      detailSummary({
+        id: 42,
+        workspace_id: 1,
+        title: 'First item (edited)',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await expect(reload).resolves.toMatchObject({ status: 'success' });
+    expect(itemDetailStore.item.title).toBe('First item (edited)');
+  });
+
+  it('matches key-addressed reloads by workspace key and item number', async () => {
+    // The summary omits workspace_key, so only the request identity can prove
+    // that the second load targets the item already on screen.
+    items.getDetailSummaryByKey.mockResolvedValue(
+      detailSummary({
+        id: 700,
+        workspace_id: 1,
+        title: 'Key item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await itemDetailStore.loadItem('WI', 7, { workspaceKey: 'WI', itemNumber: 7 });
+    expect(itemDetailStore.item.id).toBe(700);
+
+    items.getDetailSummaryByKey.mockImplementation(() => new Promise(() => {}));
+
+    void itemDetailStore.loadItem('WI', 7, { workspaceKey: 'WI', itemNumber: 7 });
+    expect(itemDetailStore.item?.id).toBe(700);
+
+    // The item number is only unique inside its workspace, so a different
+    // number is a switch to another item.
+    void itemDetailStore.loadItem('WI', 8, { workspaceKey: 'WI', itemNumber: 8 });
+    expect(itemDetailStore.item).toBeNull();
+  });
+
+  it('claims the requested identity before a detail view renders', async () => {
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary({
+        id: 42,
+        workspace_id: 1,
+        title: 'First item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await itemDetailStore.loadItem(1, 42);
+    expect(itemDetailStore.loading).toBe(false);
+
+    // Opening a different item clears the shared snapshot synchronously, before
+    // any child of the new view renders.
+    itemDetailStore.claimRequest(1, 43);
+    expect(itemDetailStore.item).toBeNull();
+    expect(itemDetailStore.itemId).toBe(43);
+    expect(itemDetailStore.loading).toBe(true);
+  });
+
+  it('keeps the snapshot when the claim matches the item on screen', async () => {
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary({
+        id: 42,
+        workspace_id: 1,
+        title: 'First item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await itemDetailStore.loadItem(1, 42);
+
+    itemDetailStore.claimRequest(1, 42);
+    expect(itemDetailStore.item?.id).toBe(42);
+    expect(itemDetailStore.loading).toBe(false);
+  });
+
+  it('aborts the outgoing load when a new identity claims the view', async () => {
+    let resolveOutgoing;
+    items.getDetailSummary.mockImplementation(
+      () => new Promise((resolve) => (resolveOutgoing = resolve))
+    );
+    const outgoing = itemDetailStore.loadItem(1, 42);
+
+    itemDetailStore.claimRequest(1, 43);
+
+    resolveOutgoing(
+      detailSummary({
+        id: 42,
+        workspace_id: 1,
+        title: 'First item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await expect(outgoing).resolves.toEqual({ status: 'superseded' });
+    // The outgoing view's item must not reappear between the claim and the
+    // destination's own load.
+    expect(itemDetailStore.item).toBeNull();
+  });
+
+  it('claims key-addressed identities by workspace key and item number', async () => {
+    items.getDetailSummaryByKey.mockResolvedValue(
+      detailSummary({
+        id: 700,
+        workspace_id: 1,
+        workspace_key: 'WI',
+        workspace_item_number: 7,
+        title: 'Key item',
+        parent_id: null,
+        item_type_id: null,
+        request_type_id: null,
+      })
+    );
+    await itemDetailStore.loadItem('WI', 7, { workspaceKey: 'WI', itemNumber: 7 });
+
+    itemDetailStore.claimRequest('WI', 7, { workspaceKey: 'WI', itemNumber: 7 });
+    expect(itemDetailStore.item?.id).toBe(700);
+
+    itemDetailStore.claimRequest('WI', 8, { workspaceKey: 'WI', itemNumber: 8 });
+    expect(itemDetailStore.item).toBeNull();
   });
 
   it('reports a failed summary request as an error result and clears the item', async () => {
@@ -634,6 +953,43 @@ describe('itemDetailStore same-item reconcile', () => {
     mockSuccessfulRelatedLoads();
   });
 
+  it.each(['summary', 'refresh'])(
+    'reveals a remote description on cancel after a %s',
+    async (source) => {
+      const item = { id: 42, workspace_id: 1, description: 'original' };
+      items.getDetailSummary.mockResolvedValueOnce(detailSummary(item));
+      await itemDetailStore.loadItem(1, 42);
+      itemDetailStore.startEditing('description');
+      const remote = { ...item, description: 'remote' };
+      if (source === 'summary') {
+        items.getDetailSummary.mockResolvedValueOnce(detailSummary(remote));
+        await itemDetailStore.loadItem(1, 42);
+      } else {
+        items.get.mockResolvedValueOnce(remote);
+        await itemDetailStore.refreshCurrentItem();
+      }
+
+      expect(itemDetailStore.editing.description).toMatchObject({
+        active: true,
+        value: 'original',
+      });
+      itemDetailStore.cancelEditing('description');
+      expect(itemDetailStore.item.description).toBe('remote');
+      itemDetailStore.startEditing('description');
+      expect(itemDetailStore.editing.description.value).toBe('remote');
+    }
+  );
+
+  it('closes the description editor when navigating to a different item', async () => {
+    items.getDetailSummary
+      .mockResolvedValueOnce(detailSummary({ id: 42, workspace_id: 1, description: 'first' }))
+      .mockResolvedValueOnce(detailSummary({ id: 43, workspace_id: 1, description: 'next' }));
+    await itemDetailStore.loadItem(1, 42);
+    itemDetailStore.startEditing('description');
+    await itemDetailStore.loadItem(1, 43);
+    expect(itemDetailStore.editing.description).toMatchObject({ active: false, value: 'next' });
+  });
+
   it('keeps the child list rendered while a same-item reconcile is in flight', async () => {
     const children = [
       {
@@ -784,7 +1140,7 @@ describe('itemDetailStore.refreshCurrentItem', () => {
       7: 'local draft',
       8: 'fresh server value',
     });
-    expect(itemDetailStore.editing.customFields.active[7]).toBe(true);
+    expect(itemDetailStore.editing.customFields.owners[7]).toBeTruthy();
   });
 
   it('rejects a transient failure so the SSE layer can resume polling', async () => {
@@ -799,14 +1155,16 @@ describe('itemDetailStore.refreshCurrentItem', () => {
     let resolveSecond;
     items.get
       .mockImplementationOnce(
-        () => new Promise((resolve) => {
-          resolveFirst = resolve;
-        })
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
       )
       .mockImplementationOnce(
-        () => new Promise((resolve) => {
-          resolveSecond = resolve;
-        })
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
       );
 
     const firstCall = itemDetailStore.refreshCurrentItem();
@@ -900,12 +1258,14 @@ describe('itemDetailStore.saveField', () => {
 
   it('persists a team assignment and optimistically updates the team name', async () => {
     itemDetailStore.item = { id: 42, team_id: null, team_name: null };
+    itemDetailStore.teamHasActiveEscalationPolicy = true;
 
     await itemDetailStore.saveField('team', 7, null, null, 'Platform');
 
     expect(items.update).toHaveBeenCalledWith(42, { team_id: 7 });
     expect(itemDetailStore.item.team_id).toBe(7);
     expect(itemDetailStore.item.team_name).toBe('Platform');
+    expect(itemDetailStore.teamHasActiveEscalationPolicy).toBe(false);
   });
 
   it('clears the team assignment', async () => {
@@ -915,6 +1275,54 @@ describe('itemDetailStore.saveField', () => {
 
     expect(items.update).toHaveBeenCalledWith(42, { team_id: null });
     expect(itemDetailStore.item.team_id).toBeNull();
+  });
+});
+
+describe('itemDetailStore.saveField concurrent reconcile', () => {
+  beforeEach(() => {
+    itemDetailStore.reset();
+    workspaceDataStore.reset();
+    vi.clearAllMocks();
+    mockSuccessfulRelatedLoads();
+  });
+
+  it('closes the committed custom-field editor when a reconcile supersedes the save', async () => {
+    const item = {
+      id: 42,
+      workspace_id: 1,
+      title: 'Item',
+      parent_id: null,
+      item_type_id: null,
+      request_type_id: null,
+      custom_field_values: { 7: 'stored value' },
+    };
+    items.getDetailSummary.mockResolvedValue(detailSummary(item));
+    await itemDetailStore.loadItem(1, 42);
+
+    itemDetailStore.startEditing('custom_field_7');
+    itemDetailStore.editing.customFields.values[7] = 'edited value';
+    expect(itemDetailStore.editing.customFields.owners[7]).toBeTruthy();
+
+    // Hold the save open so a live reconcile can land while it is in flight.
+    let releaseSave;
+    items.update.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSave = () => resolve({ custom_field_values: { 7: 'edited value' } });
+        })
+    );
+    const save = itemDetailStore.saveField('custom_field_7', 'edited value');
+
+    // The SSE reconcile reloads the same item and bumps the load token.
+    items.getDetailSummary.mockResolvedValue(
+      detailSummary({ ...item, custom_field_values: { 7: 'edited value' } })
+    );
+    await itemDetailStore.loadItem(1, 42);
+
+    releaseSave();
+    await save;
+
+    expect(itemDetailStore.editing.customFields.owners[7]).toBeUndefined();
   });
 });
 
@@ -985,24 +1393,6 @@ describe('itemDetailStore optional item data', () => {
     expect(itemDetailStore.timeWorklogs).toEqual([{ id: 200, item_id: 99, duration_minutes: 60 }]);
   });
 
-  it('loads time-modal-only picker data once', async () => {
-    customerOrganisations.getAll.mockResolvedValue([{ id: 1 }]);
-    items.getAll.mockResolvedValue({ data: [{ id: 2 }] });
-    workspaces.getPage.mockResolvedValue(
-      { data: [{ id: 3 }], pagination: { total: 1 } }
-    );
-
-    await Promise.all([itemDetailStore.loadTimeModalData(), itemDetailStore.loadTimeModalData()]);
-    await itemDetailStore.loadTimeModalData();
-
-    expect(customerOrganisations.getAll).toHaveBeenCalledTimes(1);
-    expect(items.getAll).toHaveBeenCalledTimes(1);
-    expect(workspaces.getPage).toHaveBeenCalledTimes(1);
-    expect(itemDetailStore.customers).toEqual([{ id: 1 }]);
-    expect(itemDetailStore.workItems).toEqual([{ id: 2 }]);
-    expect(itemDetailStore.workspaces).toEqual([{ id: 3 }]);
-  });
-
   it('single-flights diagram requests and caches the result', async () => {
     let resolveDiagrams;
     getDiagrams.mockReturnValue(
@@ -1044,6 +1434,57 @@ describe('itemDetailStore optional item data', () => {
 });
 
 describe('itemDetailStore.saveField rapid edits', () => {
+  it('reports a failed queued write but still persists later queued fields after leaving', async () => {
+    let finish;
+    items.update
+      .mockImplementationOnce(
+        (_id, data) =>
+          new Promise((resolve) => {
+            finish = () => resolve(data);
+          })
+      )
+      .mockRejectedValueOnce(new Error('Story points denied'));
+    const first = itemDetailStore.saveField('custom_field_7', 'first');
+    const failure = expect(first).rejects.toThrow('Failed to save queued item edits');
+    await itemDetailStore.saveField('story_points', 8);
+    await itemDetailStore.saveField('estimate_minutes', 120);
+    itemDetailStore.reset();
+    finish();
+    await failure;
+
+    expect(items.update.mock.calls).toEqual([
+      [42, { custom_field_values: { 7: 'first' } }],
+      [42, { story_points: 8 }],
+      [42, { estimate_minutes: 120 }],
+    ]);
+    expect(itemDetailStore.item).toBeNull();
+    expect(itemDetailStore.saving).toBe(false);
+  });
+
+  it('keeps queued edits bound to the outgoing item after reset without changing destination state', async () => {
+    let finish;
+    items.update.mockImplementationOnce(
+      (_id, data) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...data });
+        })
+    );
+    const first = itemDetailStore.saveField('custom_field_7', 'first');
+    const queued = itemDetailStore.saveField('story_points', 8);
+
+    itemDetailStore.reset();
+    itemDetailStore.item = { id: 99, title: 'Destination', story_points: 3 };
+    finish();
+    await Promise.all([first, queued]);
+
+    expect(items.update.mock.calls).toEqual([
+      [42, { custom_field_values: { 7: 'first' } }],
+      [42, { story_points: 8 }],
+    ]);
+    expect(itemDetailStore.item).toEqual({ id: 99, title: 'Destination', story_points: 3 });
+    expect(itemDetailStore.saving).toBe(false);
+  });
+
   beforeEach(() => {
     itemDetailStore.reset();
     itemDetailStore.item = {
@@ -1167,7 +1608,6 @@ describe('itemDetailStore.saveField rapid edits', () => {
       expect.arrayContaining(['estimate', 'priority', 'status'])
     );
   });
-
 });
 
 describe('itemDetailStore test case modal workspace scope', () => {

@@ -107,7 +107,7 @@ func TestV1ObjectTranslationUpsertWritesAudit(t *testing.T) {
 // TestSecuritySettingsUpdateAuditsOldAndNew covers WI-1900: a settings update
 // records the previous and new value, not just the final state.
 func TestSecuritySettingsUpdateAuditsOldAndNew(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	response := MakeAuthRequest(t, server, http.MethodPut, "/admin/security-settings", map[string]any{
@@ -148,7 +148,7 @@ func TestSecuritySettingsUpdateAuditsOldAndNew(t *testing.T) {
 // TestWorkItemStalenessUpdateAuditsOldAndNew covers WI-1900: the staleness
 // threshold update records the previous and new value.
 func TestWorkItemStalenessUpdateAuditsOldAndNew(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	response := MakeAuthRequest(t, server, http.MethodPut, "/admin/work-item-staleness", map[string]any{

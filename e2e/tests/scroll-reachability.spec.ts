@@ -86,8 +86,10 @@ for (const height of [480, 320]) {
 			await page.getByTestId("workspace-breadcrumb-picker").click();
 			await page.getByTestId("workspaces-search").fill(prefix);
 			const menu = page.getByTestId("workspace-breadcrumb-picker-menu");
-			const last = page.getByTestId("workspace-dropdown-item").last();
-			await expect(last).toBeAttached();
+			const results = menu.getByTestId("workspace-dropdown-item");
+			await expect(results).toHaveCount(10);
+			const last = results.last();
+			await expect(last).toContainText(prefix);
 			const target = await last.getAttribute("href");
 			await menu.hover();
 			await page.mouse.wheel(0, 3000);
@@ -134,7 +136,7 @@ for (const height of [480, 320]) {
 		const menu = page.getByTestId("llm-connection-provider-listbox");
 		const last = page.getByTestId("llm-connection-provider-option").last();
 		await expect(last).toBeAttached();
-		const label = await last.innerText();
+		const [label] = await last.allInnerTexts();
 		await menu.press("End");
 		await expect(last).toBeInViewport();
 		await expectInsideViewport(menu);
@@ -307,8 +309,11 @@ test("create modal workspace chip reaches its last option on a short screen", as
 		await page.getByTestId("create-workspace-chip-search").fill(prefix);
 		const list = page.getByTestId("create-workspace-chip-listbox");
 		const last = page.getByTestId("create-workspace-chip-option").last();
-		await expect(last).toBeAttached();
-		const key = (await last.innerText()).trim().split("\n").at(-1);
+		await expect(page.getByTestId("create-workspace-chip-option")).toHaveCount(
+			12,
+		);
+		const [option] = await last.allInnerTexts();
+		const key = option.trim().split("\n").at(-1);
 		if (!key) throw new Error("Final workspace option has no key");
 		await list.hover();
 		await page.mouse.wheel(0, 3000);
@@ -341,7 +346,7 @@ test("collection field selector reaches its last field on a short screen", async
 		await page.getByTestId("field-selector-trigger").click();
 		const last = page.getByTestId(/^field-option-/).last();
 		await expect(last).toBeAttached();
-		const label = await last.innerText();
+		const [label] = await last.allInnerTexts();
 		// The catalog grows with custom fields created by other specs on the
 		// shared server, so the list can be taller than one fixed wheel gesture.
 		await scrollToContent(
@@ -481,7 +486,9 @@ test("long custom-field modal reaches its submit action on a short screen", asyn
 	// the wheel scrolls instead of racing the content height.
 	await expect
 		.poll(() =>
-			dialog.evaluate((element) => element.scrollHeight > element.clientHeight + 1),
+			dialog.evaluate(
+				(element) => element.scrollHeight > element.clientHeight + 1,
+			),
 		)
 		.toBe(true);
 	await dialog.hover();
@@ -498,7 +505,9 @@ test("admin approval set editor reaches its save action on a short screen", asyn
 	const scroll = page.getByTestId("approval-set-detail-scroll");
 	await expect
 		.poll(() =>
-			scroll.evaluate((element) => element.scrollHeight > element.clientHeight + 1),
+			scroll.evaluate(
+				(element) => element.scrollHeight > element.clientHeight + 1,
+			),
 		)
 		.toBe(true);
 	const save = page.getByTestId("approval-set-save");
@@ -584,7 +593,9 @@ test("icon picker reaches its last color on a short screen", async ({
 		await page.goto(`/workspaces/${workspace.id}/pages/${created.id}`);
 		// Wait for the page data and title row to settle so the picker anchors to
 		// the trigger's final position, not the pre-layout one.
-		await expect(page.locator("#page-title-input")).toHaveValue("Icon scrolling");
+		await expect(page.locator("#page-title-input")).toHaveValue(
+			"Icon scrolling",
+		);
 		const trigger = page.getByTestId("page-icon-picker-trigger");
 		await waitForStableBox(trigger);
 		await trigger.click();
@@ -637,7 +648,8 @@ test("page work-item search reaches its last result on a short screen", async ({
 		await page.getByTestId("page-work-items-search-list").hover();
 		await page.mouse.wheel(0, 3000);
 		const last = results.last();
-		const title = (await last.innerText()).split("\n")[0];
+		const [result] = await last.allInnerTexts();
+		const title = result.split("\n")[0];
 		await expect(last).toBeInViewport();
 		await expectInsideViewport(page.getByTestId("page-work-items-popover"));
 		await last.click();

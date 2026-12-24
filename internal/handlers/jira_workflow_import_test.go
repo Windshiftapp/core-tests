@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strconv"
 	"testing"
 
@@ -755,5 +756,108 @@ func TestEnsureWorkflowsImportsSameStatusLoopTransition(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("loop transition count = %d, want 1", count)
+	}
+}
+
+func TestEnsureWorkflowsIgnoresBuiltinGuardsWithoutEquivalent(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	insertJiraImportConnection(t, tdb.Database, "connection-builtin-guards")
+	insertJiraImportJob(t, tdb.Database, "job-builtin-guards", "connection-builtin-guards", "running", []string{"APP"})
+
+	insertID := func(query string, args ...interface{}) int {
+		t.Helper()
+		var id int
+		if err := tdb.QueryRowWrite(query+" RETURNING id", args...).Scan(&id); err != nil {
+			t.Fatalf("insert fixture: %v", err)
+		}
+		return id
+	}
+	categoryID := insertID(`INSERT INTO status_categories (name, color) VALUES ('Jira Builtin', '#123456')`)
+	openID := insertID(
+		`INSERT INTO statuses (name, description, category_id) VALUES ('Jira Builtin Open', '', ?)`,
+		categoryID,
+	)
+	doneID := insertID(
+		`INSERT INTO statuses (name, description, category_id) VALUES ('Jira Builtin Done', '', ?)`,
+		categoryID,
+	)
+	bugID := insertID(`INSERT INTO item_types (name) VALUES ('Jira Builtin Bug')`)
+	workspaceID := insertID(`INSERT INTO workspaces (name, key) VALUES ('Jira Builtin Workspace', 'APP')`)
+
+	statuses := []jira.JiraStatus{{ID: "open", Name: "Open"}, {ID: "done", Name: "Done"}}
+	client := &fakeJiraWorkflowImportClient{
+		project: jira.JiraProject{ID: "10000", Key: "APP", Name: "App"},
+		issueTypeStatuses: []jira.JiraIssueTypeWithStatuses{
+			{ID: "bug", Name: "Bug", Statuses: statuses},
+		},
+		configuration: &jira.JiraProjectWorkflowConfiguration{
+			IssueTypeWorkflowIDs: map[string]string{"bug": "wf-builtin"},
+			Workflows: []jira.JiraWorkflowConfiguration{
+				{
+					ID:        "wf-builtin",
+					Name:      "Builtin flow",
+					StatusIDs: []string{"open", "done"},
+					Transitions: []jira.JiraConfiguredWorkflowTransition{
+						{ID: "init", Type: jira.JiraWorkflowTransitionInitial, ToStatusID: "open"},
+						{
+							ID:             "finish",
+							Type:           jira.JiraWorkflowTransitionDirected,
+							FromStatusIDs:  []string{"open"},
+							ToStatusID:     "done",
+							ConditionCount: 1,
+							Guards: []jira.JiraWorkflowGuard{{
+								Kind: "permission", Mode: "condition",
+								Args: map[string]any{"permission": "Resolve Issue"},
+							}},
+						},
+					},
+				},
+			},
+			RulesComplete: false,
+		},
+	}
+	handler := NewJiraImportHandler(tdb.GetDatabase(), "jira-builtin-guard-test-secret-32", "", blobstore.Disabled())
+	if err := handler.ensureWorkflowsAndConfigSet(
+		context.Background(),
+		"job-builtin-guards",
+		"APP",
+		workspaceID,
+		map[string]int{"open": openID, "done": doneID},
+		map[string]int{"bug": bugID},
+		client,
+	); err != nil {
+		t.Fatalf("ensureWorkflowsAndConfigSet() error = %v", err)
+	}
+
+	var workflowID int
+	var metadataJSON string
+	if err := tdb.QueryRow(`
+		SELECT windshift_id, metadata_json FROM jira_import_id_mappings
+		WHERE job_id = 'job-builtin-guards' AND entity_type = 'workflow' AND jira_id = 'wf-builtin'
+	`).Scan(&workflowID, &metadataJSON); err != nil {
+		t.Fatalf("query workflow mapping: %v", err)
+	}
+
+	var conditionSetCount int
+	if err := tdb.QueryRow(
+		`SELECT COUNT(*) FROM condition_sets WHERE workflow_id = ?`,
+		workflowID,
+	).Scan(&conditionSetCount); err != nil {
+		t.Fatalf("count condition sets: %v", err)
+	}
+	if conditionSetCount != 0 {
+		t.Fatalf("condition sets = %d, want none for ignored built-in guards", conditionSetCount)
+	}
+
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(metadataJSON), &metadata); err != nil {
+		t.Fatalf("decode workflow metadata: %v", err)
+	}
+	if metadata["review_locked_transition_count"] != float64(0) {
+		t.Fatalf("review_locked_transition_count = %v, want 0", metadata["review_locked_transition_count"])
+	}
+	if metadata["ignored_guard_count"] != float64(1) {
+		t.Fatalf("ignored_guard_count = %v, want 1", metadata["ignored_guard_count"])
 	}
 }

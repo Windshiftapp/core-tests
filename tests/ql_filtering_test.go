@@ -10,7 +10,7 @@ import (
 
 // TestQLFiltering tests comprehensive QL filtering capabilities
 func TestQLFiltering(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	var workspaceID int
@@ -1253,33 +1253,6 @@ func TestQLFiltering(t *testing.T) {
 
 	// Test 9: Negative tests
 	t.Run("NegativeTests", func(t *testing.T) {
-		t.Run("InvalidField", func(t *testing.T) {
-			query := "nonexistent_field = 123"
-			encodedQL := url.QueryEscape(query)
-			resp := MakeAuthRequest(t, server, http.MethodGet, fmt.Sprintf("/items?ql=%s", encodedQL), nil)
-			defer resp.Body.Close()
-
-			// Should return an error or empty result
-			if resp.StatusCode == http.StatusOK {
-				var results []map[string]interface{}
-				DecodeJSON(t, resp, &results)
-				// It's acceptable to return empty results for invalid fields
-				t.Logf("Invalid field query returned %d results (expected 0 or error)", len(results))
-			}
-		})
-
-		t.Run("InvalidSyntax", func(t *testing.T) {
-			query := "status_id = "
-			encodedQL := url.QueryEscape(query)
-			resp := MakeAuthRequest(t, server, http.MethodGet, fmt.Sprintf("/items?ql=%s", encodedQL), nil)
-			defer resp.Body.Close()
-
-			// Should return error for invalid syntax
-			if resp.StatusCode == http.StatusOK {
-				t.Log("Note: Invalid syntax query did not return error (may be handled gracefully)")
-			}
-		})
-
 		t.Run("NonexistentID", func(t *testing.T) {
 			query := "status_id = 999999"
 			results := executeQL(t, query)

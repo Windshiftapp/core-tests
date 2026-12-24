@@ -18,19 +18,25 @@ test.describe("List view column sorting", () => {
 			description: "WI-1348 list view sorting",
 		});
 
-		// Distinct sort_order per priority so server ordering is unambiguous.
+		// A lower sort_order is the more urgent priority, matching the seeded
+		// catalog (Critical = 1 … Low = 4). Distinct values keep the server
+		// ordering unambiguous.
+		const critical = await createPriorityViaAPI(request, {
+			name: `Critical ${stamp}`, sort_order: 10,
+		});
+		const medium = await createPriorityViaAPI(request, {
+			name: `Medium ${stamp}`, sort_order: 20,
+		});
 		const low = await createPriorityViaAPI(request, {
-			name: `Low ${stamp}`, sort_order: 10,
-		});
-		const mid = await createPriorityViaAPI(request, {
-			name: `Mid ${stamp}`, sort_order: 20,
-		});
-		const high = await createPriorityViaAPI(request, {
-			name: `High ${stamp}`, sort_order: 30,
+			name: `Low ${stamp}`, sort_order: 30,
 		});
 
-		const titles = { [low.id]: "LowPrio", [mid.id]: "MidPrio", [high.id]: "HighPrio" };
-		for (const priority of [low, mid, high]) {
+		const titles = {
+			[critical.id]: "CriticalPrio",
+			[medium.id]: "MediumPrio",
+			[low.id]: "LowPrio",
+		};
+		for (const priority of [critical, medium, low]) {
 			await createItemViaAPI(request, workspace.id, {
 				title: `${titles[priority.id]} ${stamp}`,
 				priority_id: priority.id,
@@ -55,14 +61,15 @@ test.describe("List view column sorting", () => {
 			);
 		};
 
-		// Ascending: lowest sort_order first.
+		// Priority sorts by urgency, not by the priority's numeric id: ascending
+		// reads least urgent first.
 		await page.getByTestId("list-sort-priority").click();
-		await expect.poll(() => isOrdered("LowPrio", "MidPrio")).toBe(true);
-		await expect.poll(() => isOrdered("MidPrio", "HighPrio")).toBe(true);
+		await expect.poll(() => isOrdered("LowPrio", "MediumPrio")).toBe(true);
+		await expect.poll(() => isOrdered("MediumPrio", "CriticalPrio")).toBe(true);
 
-		// Second click flips to descending.
+		// Second click flips to descending: most urgent first.
 		await page.getByTestId("list-sort-priority").click();
-		await expect.poll(() => isOrdered("HighPrio", "MidPrio")).toBe(true);
-		await expect.poll(() => isOrdered("MidPrio", "LowPrio")).toBe(true);
+		await expect.poll(() => isOrdered("CriticalPrio", "MediumPrio")).toBe(true);
+		await expect.poll(() => isOrdered("MediumPrio", "LowPrio")).toBe(true);
 	});
 });

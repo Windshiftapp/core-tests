@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 // Mock notificationsApi before importing the store.
 vi.mock('../api/notifications.js', () => ({
   notifications: {
-        getAll: vi.fn(() => Promise.resolve([])),
+        getPage: vi.fn(() => Promise.resolve({ notifications: [], has_more: false })),
         clearAll: vi.fn(() => Promise.resolve()),
         dismiss: vi.fn(() => Promise.resolve()),
         markAsRead: vi.fn(() => Promise.resolve()),
-        markAllAsRead: vi.fn(() => Promise.resolve()),
+         markAllAsRead: vi.fn(() => Promise.resolve()),
+         markAsSeen: vi.fn(() => Promise.resolve()),
         markItemAsRead: vi.fn(() => Promise.resolve()),
         create: vi.fn(),
       },
@@ -27,10 +28,18 @@ vi.mock('./toasts.svelte.js', () => ({ surfaceError: vi.fn(), addToast: vi.fn() 
 import { notifications as notificationsApi } from '../api/notifications.js';
 import { notificationActions, notifications, startNotificationPoller, stopNotificationPoller } from './notifications.js';
 import { addToast } from './toasts.svelte.js';
+import { installBackgroundSyncEnvironment } from '../utils/backgroundSyncTestEnvironment.js';
+
+const page = (items, extras = {}) => ({
+  notifications: items,
+  next_cursor: '',
+  has_more: false,
+  ...extras,
+});
 
 beforeEach(async () => {
   stopNotificationPoller();
-  notificationsApi.getAll.mockResolvedValueOnce([]);
+  notificationsApi.getPage.mockResolvedValueOnce(page([]));
   await notificationActions.refresh();
   vi.clearAllMocks();
 });
@@ -43,7 +52,7 @@ afterEach(() => {
 describe('notification poller account lifecycle', () => {
   test('clears the old inbox and ignores a request that settles after logout', async () => {
     let resolveOldInbox;
-    notificationsApi.getAll.mockReturnValueOnce(
+    notificationsApi.getPage.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveOldInbox = resolve;
       })
@@ -51,15 +60,15 @@ describe('notification poller account lifecycle', () => {
 
     startNotificationPoller();
     stopNotificationPoller();
-    resolveOldInbox([{ id: 91, title: 'Previous account', timestamp: '2026-05-12T11:00:00Z' }]);
+    resolveOldInbox(page([{ id: 91, title: 'Previous account', timestamp: '2026-05-12T11:00:00Z' }]));
     await Promise.resolve();
     await Promise.resolve();
 
     expect(get(notifications)).toEqual([]);
 
-    notificationsApi.getAll.mockResolvedValueOnce([
+    notificationsApi.getPage.mockResolvedValueOnce(page([
       { id: 92, title: 'Current account', timestamp: '2026-05-12T11:30:00Z' },
-    ]);
+    ]));
     startNotificationPoller();
     await vi.waitFor(() => expect(get(notifications).map((item) => item.id)).toEqual([92]));
   });
@@ -68,22 +77,22 @@ describe('notification poller account lifecycle', () => {
     let visibilityState = 'hidden';
     vi.spyOn(document, 'hidden', 'get').mockImplementation(() => visibilityState === 'hidden');
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibilityState);
-    notificationsApi.getAll.mockResolvedValueOnce([
+    notificationsApi.getPage.mockResolvedValueOnce(page([
       {
         id: 93,
         read: false,
         type: 'mention',
         timestamp: '2026-05-12T11:45:00Z',
       },
-    ]);
+    ]));
 
     startNotificationPoller();
-    expect(notificationsApi.getAll).not.toHaveBeenCalled();
+    expect(notificationsApi.getPage).not.toHaveBeenCalled();
 
     visibilityState = 'visible';
     document.dispatchEvent(new Event('visibilitychange'));
 
-    await vi.waitFor(() => expect(notificationsApi.getAll).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(notificationsApi.getPage).toHaveBeenCalledTimes(1));
     expect(addToast).not.toHaveBeenCalled();
   });
 });
@@ -226,7 +235,7 @@ describe('notificationActions.clearAll', () => {
 
   test('stays empty when an older inbox request settles after deletion', async () => {
     let resolveOldInbox;
-    notificationsApi.getAll.mockReturnValueOnce(
+    notificationsApi.getPage.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveOldInbox = resolve;
       })
@@ -234,7 +243,7 @@ describe('notificationActions.clearAll', () => {
     const refresh = notificationActions.refresh();
 
     const clear = notificationActions.clearAll();
-    resolveOldInbox([{ id: 1, read: false, timestamp: '2026-05-12T11:00:00Z' }]);
+    resolveOldInbox(page([{ id: 1, read: false, timestamp: '2026-05-12T11:00:00Z' }]));
 
     await Promise.all([refresh, clear]);
 
@@ -317,14 +326,14 @@ describe('notificationActions.add', () => {
 
 describe('notificationActions.refresh', () => {
   test('reloads notifications from the server, processes timestamps + action_url', async () => {
-    notificationsApi.getAll.mockResolvedValueOnce([
+    notificationsApi.getPage.mockResolvedValueOnce(page([
       {
         id: 1,
         title: 'n1',
         timestamp: '2026-05-12T11:00:00Z',
         action_url: '/x',
       },
-    ]);
+    ]));
 
     await notificationActions.refresh();
     const state = get(notifications);
@@ -335,14 +344,14 @@ describe('notificationActions.refresh', () => {
 
   test('falls back to empty array when API returns null', async () => {
     notifications.set([{ id: 99 }]);
-    notificationsApi.getAll.mockResolvedValueOnce(null);
+    notificationsApi.getPage.mockResolvedValueOnce(null);
     await notificationActions.refresh();
     expect(get(notifications)).toEqual([]);
   });
 
   test('falls back to empty array when API returns non-array', async () => {
     notifications.set([{ id: 99 }]);
-    notificationsApi.getAll.mockResolvedValueOnce({ unexpected: 'shape' });
+    notificationsApi.getPage.mockResolvedValueOnce({ unexpected: 'shape' });
     await notificationActions.refresh();
     expect(get(notifications)).toEqual([]);
   });
@@ -350,7 +359,7 @@ describe('notificationActions.refresh', () => {
   test('on unexpected rejection logs and preserves the last loaded list', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     notifications.set([{ id: 99 }]);
-    notificationsApi.getAll.mockRejectedValueOnce(new Error('net'));
+    notificationsApi.getPage.mockRejectedValueOnce(new Error('net'));
     await notificationActions.refresh();
     expect(get(notifications)).toEqual([{ id: 99 }]);
     expect(errSpy).toHaveBeenCalled();
@@ -359,7 +368,7 @@ describe('notificationActions.refresh', () => {
   test('quietly preserves the last loaded list on expected connectivity failures', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     notifications.set([{ id: 99 }]);
-    notificationsApi.getAll.mockRejectedValueOnce(
+    notificationsApi.getPage.mockRejectedValueOnce(
       Object.assign(new Error('offline'), { code: 'NETWORK_ERROR' })
     );
 
@@ -376,19 +385,21 @@ describe('notificationActions.refresh', () => {
       timestamp: '2026-05-12T11:00:00Z',
       action_url: `/workspaces/2/items/${200 - index}`,
     }));
-    notificationsApi.getAll.mockResolvedValueOnce(firstPage).mockResolvedValueOnce([
-      {
-        id: 42,
-        read: false,
-        timestamp: '2026-05-01T11:00:00Z',
-        action_url: '/workspaces/2/items/7',
-      },
-    ]);
+    notificationsApi.getPage
+      .mockResolvedValueOnce(page(firstPage, { has_more: true, next_cursor: 'cursor-2' }))
+      .mockResolvedValueOnce(page([
+        {
+          id: 42,
+          read: false,
+          timestamp: '2026-05-01T11:00:00Z',
+          action_url: '/workspaces/2/items/7',
+        },
+      ]));
 
     await notificationActions.refresh();
 
-    expect(notificationsApi.getAll).toHaveBeenNthCalledWith(1, { limit: 100, offset: 0 });
-    expect(notificationsApi.getAll).toHaveBeenNthCalledWith(2, { limit: 100, offset: 100 });
+    expect(notificationsApi.getPage).toHaveBeenNthCalledWith(1, { page_size: 100 });
+    expect(notificationsApi.getPage).toHaveBeenNthCalledWith(2, { page_size: 100, cursor: 'cursor-2' });
     expect(get(notifications)).toHaveLength(101);
     expect(get(notifications).at(-1)).toMatchObject({
       id: 42,
@@ -404,14 +415,16 @@ describe('notificationActions.refresh', () => {
       timestamp: '2026-05-12T11:00:00Z',
       action_url: `/workspaces/2/items/${200 - index}`,
     }));
-    notificationsApi.getAll.mockResolvedValueOnce(firstPage).mockResolvedValueOnce([
-      {
-        id: 42,
-        read: false,
-        timestamp: '2026-05-01T11:00:00Z',
-        action_url: '/workspaces/2/items/7',
-      },
-    ]);
+    notificationsApi.getPage
+      .mockResolvedValueOnce(page(firstPage, { has_more: true, next_cursor: 'cursor-2' }))
+      .mockResolvedValueOnce(page([
+        {
+          id: 42,
+          read: false,
+          timestamp: '2026-05-01T11:00:00Z',
+          action_url: '/workspaces/2/items/7',
+        },
+      ]));
 
     await notificationActions.refresh();
     await notificationActions.markItemAsRead(7);
@@ -423,13 +436,16 @@ describe('notificationActions.refresh', () => {
   test('preserves the last complete inbox when a later page fails', async () => {
     const previousInbox = [{ id: 9, read: false, title: 'previous complete inbox' }];
     notifications.set(previousInbox);
-    notificationsApi.getAll
+    notificationsApi.getPage
       .mockResolvedValueOnce(
-        Array.from({ length: 100 }, (_, index) => ({
-          id: 200 - index,
-          read: true,
-          timestamp: '2026-05-12T11:00:00Z',
-        }))
+        page(
+          Array.from({ length: 100 }, (_, index) => ({
+            id: 200 - index,
+            read: true,
+            timestamp: '2026-05-12T11:00:00Z',
+          })),
+          { has_more: true, next_cursor: 'cursor-2' }
+        )
       )
       .mockRejectedValueOnce(new Error('second page failed'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -437,6 +453,47 @@ describe('notificationActions.refresh', () => {
     await notificationActions.refresh();
 
     expect(get(notifications)).toEqual(previousInbox);
+  });
+});
+
+describe('notificationActions.markAsSeen', () => {
+  test('clears the new badge without acknowledging the unread notification', async () => {
+    notifications.set([{ id: 1, read: false }]);
+    expect(notificationActions.getNewCount(get(notifications))).toBe(1);
+    await notificationActions.markAsSeen([1]);
+    expect(notificationsApi.markAsSeen).toHaveBeenCalledExactlyOnceWith([1]);
+    expect(notificationsApi.markAllAsRead).not.toHaveBeenCalled();
+    expect(get(notifications)[0]).toMatchObject({ read: false, seen_at: expect.any(String) });
+    expect(notificationActions.getNewCount(get(notifications))).toBe(0);
+    expect(notificationActions.getUnreadCount(get(notifications))).toBe(1);
+  });
+
+  test('leaves notifications loaded while the seen request is in flight new', async () => {
+    let finishSeen;
+    notificationsApi.markAsSeen.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSeen = resolve;
+        })
+    );
+    const displayed = { id: 1, read: false };
+    const later = { id: 2, read: false };
+    notifications.set([displayed]);
+
+    const acknowledgement = notificationActions.markAsSeen([displayed.id]);
+    expect(notificationsApi.markAsSeen).toHaveBeenCalledExactlyOnceWith([displayed.id]);
+    notificationsApi.getPage.mockResolvedValueOnce(page([later, displayed]));
+    await notificationActions.refresh();
+    finishSeen();
+    await acknowledgement;
+
+    expect(get(notifications)).toMatchObject([
+      later,
+      { ...displayed, seen_at: expect.any(String) },
+    ]);
+    expect(get(notifications)[0].seen_at).toBeUndefined();
+    expect(notificationActions.getNewCount(get(notifications))).toBe(1);
+    expect(notificationActions.getUnreadCount(get(notifications))).toBe(2);
   });
 });
 
@@ -476,6 +533,30 @@ describe('notificationActions.formatTimestamp', () => {
 });
 
 describe('notification invalidation stream (WI-1625)', () => {
+  test('continues delivering notifications while the tab is hidden', async () => {
+    vi.useFakeTimers();
+    const environment = installBackgroundSyncEnvironment();
+    const fake = installFakeEventSource();
+    try {
+      startNotificationPoller();
+      await vi.advanceTimersByTimeAsync(0);
+      notificationsApi.getPage.mockClear();
+      environment.visibility(true);
+      notificationsApi.getPage.mockResolvedValueOnce(page([
+        { id: 401, read: false, type: 'mention', title: 'Background mention', timestamp: '2026-05-12T12:00:00Z' },
+      ]));
+      fake.instances[0].emit('changed');
+      await vi.advanceTimersByTimeAsync(250);
+      expect(notificationsApi.getPage).toHaveBeenCalledTimes(1);
+      expect(get(notifications).map((item) => item.id)).toEqual([401]);
+      expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Background mention' }));
+      expect(fake.instances[0].closed).toBe(false);
+    } finally {
+      stopNotificationPoller();
+      fake.restore();
+      vi.useRealTimers();
+    }
+  });
   function installFakeEventSource() {
     const instances = [];
     class FakeEventSource {
@@ -512,13 +593,13 @@ describe('notification invalidation stream (WI-1625)', () => {
       await vi.waitFor(() => expect(fake.instances.length).toBe(1));
       expect(fake.instances[0].url).toContain('/api/notifications/events');
 
-      notificationsApi.getAll.mockClear();
-      notificationsApi.getAll.mockResolvedValue([
+      notificationsApi.getPage.mockClear();
+      notificationsApi.getPage.mockResolvedValue(page([
         { id: 7, title: 'Live update', timestamp: '2026-05-12T12:00:00Z' },
-      ]);
+      ]));
       fake.instances[0].emit('changed');
 
-      await vi.waitFor(() => expect(notificationsApi.getAll).toHaveBeenCalled());
+      await vi.waitFor(() => expect(notificationsApi.getPage).toHaveBeenCalled());
       await vi.waitFor(() => expect(get(notifications).map((n) => n.id)).toEqual([7]));
     } finally {
       fake.restore();
@@ -531,12 +612,12 @@ describe('notification invalidation stream (WI-1625)', () => {
       startNotificationPoller();
       await vi.waitFor(() => expect(fake.instances.length).toBe(1));
 
-      notificationsApi.getAll.mockClear();
-      notificationsApi.getAll.mockResolvedValue([
+      notificationsApi.getPage.mockClear();
+      notificationsApi.getPage.mockResolvedValue(page([
         { id: 103, read: false, type: 'mention', title: 'newest', timestamp: '2026-05-12T12:00:02Z' },
         { id: 102, read: false, type: 'mention', title: 'middle', timestamp: '2026-05-12T12:00:01Z' },
         { id: 101, read: false, type: 'mention', title: 'oldest', timestamp: '2026-05-12T12:00:00Z' },
-      ]);
+      ]));
       fake.instances[0].emit('changed');
 
       await vi.waitFor(() => expect(addToast).toHaveBeenCalledTimes(3));
@@ -556,7 +637,7 @@ describe('notification invalidation stream (WI-1625)', () => {
     const fake = installFakeEventSource();
     try {
       let resolveInitial;
-      notificationsApi.getAll.mockReturnValueOnce(
+      notificationsApi.getPage.mockReturnValueOnce(
         new Promise((resolve) => {
           resolveInitial = resolve;
         })
@@ -569,7 +650,7 @@ describe('notification invalidation stream (WI-1625)', () => {
       // A change lands before the initial snapshot resolves. The reconcile
       // debounce fires while that snapshot is still pending; it must not reuse
       // the stale snapshot, but fetch again once seeding completes.
-      notificationsApi.getAll.mockResolvedValueOnce([
+      notificationsApi.getPage.mockResolvedValueOnce(page([
         {
           id: 8,
           read: false,
@@ -577,14 +658,14 @@ describe('notification invalidation stream (WI-1625)', () => {
           title: 'Live assignment',
           timestamp: '2026-05-12T12:00:00Z',
         },
-      ]);
+      ]));
       fake.instances[0].emit('changed');
       await vi.advanceTimersByTimeAsync(300);
 
-      resolveInitial([]);
+      resolveInitial(page([]));
       await vi.advanceTimersByTimeAsync(0);
 
-      expect(notificationsApi.getAll).toHaveBeenCalledTimes(2);
+      expect(notificationsApi.getPage).toHaveBeenCalledTimes(2);
       expect(get(notifications).map((n) => n.id)).toEqual([8]);
       expect(addToast).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'Live assignment' })
@@ -603,11 +684,11 @@ describe('notification invalidation stream (WI-1625)', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(fake.instances.length).toBe(1);
 
-      notificationsApi.getAll.mockClear();
+      notificationsApi.getPage.mockClear();
       fake.instances[0].emit('connected');
       await vi.advanceTimersByTimeAsync(300);
 
-      expect(notificationsApi.getAll).not.toHaveBeenCalled();
+      expect(notificationsApi.getPage).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
       fake.restore();

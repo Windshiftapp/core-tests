@@ -61,6 +61,28 @@ test("imports selected Jira Cloud projects and their supported configuration thr
 	await expect(page.getByTestId("jira-import-step-projects")).toBeVisible({
 		timeout: 2 * 60 * 1000,
 	});
+	// Issue counts load asynchronously after the project list renders. Wait for
+	// the projects under test before reading data-issue-count; when the config
+	// does not name them, wait for every discovered card.
+	if (config.projectKeys.length > 0) {
+		for (const projectKey of config.projectKeys) {
+			await expect(
+				page.getByTestId(`jira-import-project-${projectKey}`),
+			).toHaveAttribute("data-issue-count", /^\d+$/, { timeout: 60_000 });
+		}
+	} else {
+		await expect
+			.poll(
+				async () =>
+					page.getByTestId(/^jira-import-project-/).evaluateAll((buttons) =>
+						buttons.every((button) =>
+							/^\d+$/.test(button.getAttribute("data-issue-count") ?? ""),
+						),
+					),
+				{ timeout: 60_000 },
+			)
+			.toBe(true);
+	}
 	const discoveredProjects = await page
 		.getByTestId(/^jira-import-project-/)
 		.evaluateAll((buttons) =>
@@ -312,7 +334,7 @@ test("imports selected Jira Cloud projects and their supported configuration thr
 	const historyRow = page.getByTestId("jira-import-history-row").first();
 	await expect(historyRow).toBeVisible();
 	await expect(historyRow.getByTestId("jira-import-history-status")).toHaveText(
-		"completed",
+		/^completed$/i,
 	);
 	const historyCounts = await historyRow
 		.getByTestId("jira-import-history-counts")

@@ -43,6 +43,7 @@ import ApprovalsTimeline from './ApprovalsTimeline.svelte';
 const pendingRequest = {
   id: 7,
   status: 'pending',
+  from_status_id: 1,
   triggered_by_user_id: 99,
   created_at: '2026-07-17T17:07:00Z',
   step_instances: [],
@@ -55,6 +56,13 @@ beforeEach(() => {
 });
 
 describe('ApprovalsTimeline cancellation', () => {
+  test('does not offer cancellation when creation opened the gate without a return status', async () => {
+    approvals.forItem.mockResolvedValue([{ ...pendingRequest, from_status_id: null }]);
+    render(ApprovalsTimeline, { itemId: 12, canCancel: true });
+    await screen.findByText('Approval #7');
+    expect(screen.queryByText('Cancel request')).toBeNull();
+  });
+
   test('renders an existing approval list without fetching it again', async () => {
     render(ApprovalsTimeline, {
       itemId: 12,
@@ -178,6 +186,22 @@ describe('ApprovalsTimeline decision visibility', () => {
 
     expect(await screen.findByTestId('approval-decision-approve')).toBeTruthy();
     expect(screen.getByTestId('approval-decision-reject')).toBeTruthy();
+  });
+
+  test('hides voting after the last eligible step even when other voters are pending', async () => {
+    render(ApprovalsTimeline, {
+      itemId: 12,
+      initialRequests: [{
+        ...pendingRequest,
+        step_instances: [{
+          id: 3, status: 'pending', started_at: pendingRequest.created_at,
+          approvers: [{ user_id: 42, is_active: true }],
+        }],
+        decisions: [{ id: 1, approval_step_instance_id: 3, actor_user_id: 42, decision: 'approve', created_at: pendingRequest.created_at }],
+      }],
+    });
+    await screen.findByTestId('approval-step-3');
+    expect(screen.queryByTestId('approval-decision-approve')).toBeNull();
   });
 
   test('hides decision controls when the current user has no active started step', async () => {

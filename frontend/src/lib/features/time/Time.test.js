@@ -24,6 +24,10 @@ vi.mock('../../stores/permissions.svelte.js', async () => {
 });
 
 vi.mock("../../stores/i18n.svelte.js", () => ({ t: (key) => key }));
+vi.mock("../../stores/savedTimeReports.svelte.js", () => ({
+	savedTimeReports: { reports: [], ensureLoaded: vi.fn() },
+	SAVED_REPORT_NAV_LIMIT: 10,
+}));
 vi.mock("../../layout/NavigationSidebar.svelte", async () => ({
 	default: (await import("./TimeNavStub.svelte")).default,
 }));

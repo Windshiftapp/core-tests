@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -91,5 +92,49 @@ func TestConnectionProbeCarriesConfiguredReasoning(t *testing.T) {
 	}
 	if _, ok := body["tools"]; !ok {
 		t.Fatalf("probe omitted tools: %s", mustMarshalJSON(t, body))
+	}
+}
+
+func TestCustomAnthropicEndpointUsesOnlyConnectionCredentials(t *testing.T) {
+	for _, tc := range []struct {
+		name, envKey, envToken, connectionKey string
+	}{
+		{name: "keyless"},
+		{name: "ignores host key", envKey: "host-key"},
+		{name: "ignores host token", envToken: "host-token"},
+		{name: "explicit connection key", envToken: "host-token", connectionKey: "connection-key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ANTHROPIC_API_KEY", tc.envKey)
+			t.Setenv("ANTHROPIC_AUTH_TOKEN", tc.envToken)
+			var wantKeys []string
+			if tc.connectionKey != "" {
+				wantKeys = []string{tc.connectionKey}
+			}
+			var body map[string]json.RawMessage
+			client := newFantasyClientWithHTTPClient(fantasyClientOptions{
+				baseURL:  "https://gateway.example.test",
+				model:    "test-model",
+				protocol: APIContractAnthropic,
+				apiKey:   tc.connectionKey,
+			}, &http.Client{Transport: anthropicTestTransport(func(req *http.Request) (*http.Response, error) {
+				if len(req.Header.Values("Authorization")) != 0 {
+					t.Error("unexpected Authorization header")
+				}
+				if !slices.Equal(req.Header.Values("X-Api-Key"), wantKeys) {
+					t.Error("expected only the configured API key")
+				}
+				rec := httptest.NewRecorder()
+				reasoningAnthropicHandler(t, &body)(rec, req)
+				return rec.Result(), nil
+			})})
+			resp, err := client.Complete(t.Context(), anthropicRequestWithTemperature())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Choices) != 1 || resp.Choices[0].Message.Content != "ok" {
+				t.Fatalf("unexpected completion: %+v", resp)
+			}
+		})
 	}
 }

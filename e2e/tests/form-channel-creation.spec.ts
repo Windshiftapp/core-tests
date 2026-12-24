@@ -43,16 +43,22 @@ test("creates a usable form channel without a separate setup or activation step"
 	await page.getByTestId("form-create-open").click();
 	await expect(page.locator("#form-description")).toHaveCount(0);
 	await page.locator("#form-name").fill(`Feedback form ${stamp}`);
-	await page.locator("#form-workspace").click();
+	const workspacePicker = page.locator("#form-workspace");
+	await workspacePicker.click();
+	await workspacePicker.fill(workspace.name);
+	const option = page.getByTestId(`form-workspace-${workspace.id}`);
+	await expect(option).toBeVisible();
 	const itemTypesLoaded = page.waitForResponse(
 		(response) =>
 			response.url().includes("/api/v2/item-types?configuration_set_id=") &&
 			response.request().method() === "GET",
 	);
-	await page.getByTestId(`form-workspace-${workspace.id}`).click();
+	await option.click();
 	const itemTypesResponse = await itemTypesLoaded;
 	expect(itemTypesResponse.ok()).toBeTruthy();
-	const itemTypes = (await itemTypesResponse.json()).data as Array<{ id: number }>;
+	const itemTypes = (await itemTypesResponse.json()).data as Array<{
+		id: number;
+	}>;
 	expect(itemTypes[0]?.id).toBeGreaterThan(0);
 	await page.locator("#form-item-type").click();
 	await page.getByTestId(`form-item-type-${itemTypes[0].id}`).click();

@@ -30,6 +30,11 @@ func TestRespondJiraUpstreamError(t *testing.T) {
 			wantCode: "JIRA_AUTH_FAILED",
 		},
 		{
+			name:     "insufficient scope maps to JIRA_INSUFFICIENT_SCOPE",
+			err:      fmt.Errorf("wrap: %w", jira.ErrInsufficientScope),
+			wantCode: "JIRA_INSUFFICIENT_SCOPE",
+		},
+		{
 			name:     "forbidden maps to JIRA_FORBIDDEN",
 			err:      jira.ErrForbidden,
 			wantCode: "JIRA_FORBIDDEN",

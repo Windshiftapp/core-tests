@@ -95,8 +95,6 @@ func TestEmailPortalLoopEndToEnd(t *testing.T) {
 	// The reply is enqueued by the durable comment consumer (500ms poll), so
 	// wait for the row instead of racing the pump.
 	deadline := time.Now().Add(10 * time.Second)
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
 	var outboxCommentID int
 	var outboxChannelID int
 	var outboxTo, outboxInReplyTo, outboxMessageID string
@@ -111,7 +109,7 @@ func TestEmailPortalLoopEndToEnd(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("agent comment did not enqueue a customer reply within 10s: %v", err)
 		}
-		<-tick.C
+		<-time.After(100 * time.Millisecond)
 	}
 	if outboxChannelID != portalChannelID {
 		t.Fatalf("outbox channel = %d, want origin portal channel %d", outboxChannelID, portalChannelID)

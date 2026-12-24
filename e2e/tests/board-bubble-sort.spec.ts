@@ -116,8 +116,9 @@ test.describe('Board Bubble Mode sort', () => {
 
     const sortTrigger = page.locator('[data-testid="board-sort-by-menu"]');
 
-    // Rank mode (default): backend frac_index order — first created is first.
-    await expect(sortTrigger).toContainText('Sort by');
+    // Default mode: with no imported collection order the board keeps the
+    // editable rank order, so the first created card stays first.
+    await expect(sortTrigger).toContainText('Collection default');
     await expect(await firstCardId()).toBe(String(oldest));
 
     // Switch to Bubble Mode: newest-active rises to the top. With no activity

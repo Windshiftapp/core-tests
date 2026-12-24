@@ -13,6 +13,7 @@ import { TeamOnCallPage } from '../pages/team-oncall.page';
  */
 
 test.describe('Team On-Call Schedules', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
   let teamsPage: TeamsPage;
   let oncall: TeamOnCallPage;
   let team: ReturnType<typeof generateTeam>;
@@ -33,6 +34,7 @@ test.describe('Team On-Call Schedules', () => {
     const schedule = generateSchedule();
     await oncall.createSchedule(schedule);
     await oncall.expectScheduleVisible(schedule.name);
+    await expect(oncall.scheduleRow(schedule.name)).toContainText('UTC');
   });
 
   test('adds a weekly rotation layer with two members and reorders them', async ({ request }) => {
@@ -114,16 +116,13 @@ test.describe('Team On-Call Schedules', () => {
 
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
     const dayAfter = new Date(Date.now() + 48 * 60 * 60 * 1000);
-    const fmt = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-
     await oncall.createOverride(schedule.name, {
       replacedUserId: createdReplaced.id,
       replacedSearchTerm: replaced.username,
       replacementUserId: createdReplacement.id,
       replacementSearchTerm: replacement.username,
-      startTime: fmt(tomorrow),
-      endTime: fmt(dayAfter),
+      startTime: `${tomorrow.toISOString().slice(0, 10)}T09:15`,
+      endTime: `${dayAfter.toISOString().slice(0, 10)}T11:45`,
     });
 
     // The override (current + upcoming) must render in the schedule's Overrides
@@ -133,7 +132,7 @@ test.describe('Team On-Call Schedules', () => {
     await expect(row).toBeVisible({ timeout: 10000 });
     await expect(row.locator('[data-testid="override-replaced"]')).toContainText(replaced.last_name);
     await expect(row.locator('[data-testid="override-replacement"]')).toContainText(replacement.last_name);
-    await expect(row.locator('[data-testid="override-window"]')).not.toBeEmpty();
+    await expect(row.getByTestId('override-window')).toHaveText(/09:15.*11:45/);
   });
 
   test('deep-link to /teams/:id/on-call works', async ({ page }) => {

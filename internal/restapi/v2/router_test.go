@@ -167,6 +167,7 @@ func (f fakeConcurrency) Acquire(int) (func(), bool) {
 
 type fakeLabels struct{}
 
+func (fakeLabels) ListWithUsage() ([]models.LabelUsage, error) { return nil, nil }
 func (fakeLabels) Create(services.AuditActor, string, string) (*models.Label, error) {
 	return &models.Label{}, nil
 }

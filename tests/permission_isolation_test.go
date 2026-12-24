@@ -158,7 +158,7 @@ func TestCrossWorkspaceIsolation_DifferentRolesPerWorkspace(t *testing.T) {
 
 // TestWorkspaceListFiltering tests that workspace list only returns accessible workspaces.
 func TestWorkspaceListFiltering(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	adminToken := CreateBearerToken(t, server)
 	server.BearerToken = adminToken
 

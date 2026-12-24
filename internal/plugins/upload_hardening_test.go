@@ -78,6 +78,36 @@ func TestUploadRejectsNameMismatch(t *testing.T) {
 	assertNoPluginDirs(t, root)
 }
 
+func TestEnsureEntryPointConfinesPathToStagingRoot(t *testing.T) {
+	root := t.TempDir()
+	staging := filepath.Join(root, "staging")
+	if err := os.MkdirAll(staging, 0o750); err != nil {
+		t.Fatalf("create staging dir: %v", err)
+	}
+	outside := filepath.Join(root, "outside.wasm")
+	if err := os.WriteFile(outside, []byte("wasm"), 0o600); err != nil {
+		t.Fatalf("write file outside staging: %v", err)
+	}
+
+	err := ensureEntryPoint(staging, PluginManifest{EntryPoint: "../outside.wasm"})
+	if err == nil {
+		t.Fatal("expected an entry point outside the staging root to be rejected")
+	}
+	if !strings.Contains(err.Error(), "invalid entry point") {
+		t.Fatalf("error = %v, want an invalid-entry-point diagnostic", err)
+	}
+}
+
+func TestEnsureEntryPointDefaultsToPluginWASM(t *testing.T) {
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "plugin.wasm"), []byte("wasm"), 0o600); err != nil {
+		t.Fatalf("write default entry point: %v", err)
+	}
+	if err := ensureEntryPoint(staging, PluginManifest{}); err != nil {
+		t.Fatalf("ensureEntryPoint() = %v, want the default plugin.wasm to be accepted", err)
+	}
+}
+
 func TestUploadRejectsEntryOutsideRoot(t *testing.T) {
 	root := t.TempDir()
 	m := NewManager(root)

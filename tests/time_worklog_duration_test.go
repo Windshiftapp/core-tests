@@ -43,7 +43,7 @@ func createDurationTimeProject(t *testing.T, ts *TestServer, name string) int {
 }
 
 func TestTimeWorklog_DurationOnlyAnchorsAtSubmittedDateStart(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, ts)
 	projectID := createDurationTimeProject(t, ts, "DurationAnchor")
 

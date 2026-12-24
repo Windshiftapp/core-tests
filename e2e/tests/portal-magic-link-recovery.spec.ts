@@ -144,7 +144,7 @@ test.describe('Portal magic-link verify recovery', () => {
     const since = new Date();
     const requestResponse = page.waitForResponse(
       (response) =>
-        response.url().endsWith(`/api/portal/${slug}/auth/request`) &&
+        response.url().endsWith('/auth/request') &&
         response.request().method() === 'POST' &&
         response.ok()
     );

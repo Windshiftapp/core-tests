@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const permissionState = vi.hoisted(() => ({ admin: false }));
+
+vi.mock('../../api/workspaces.js', () => ({
+  workspaces: { get: vi.fn(), update: vi.fn() },
+}));
 
 vi.mock('../../api/agentBindings.js', () => ({
   agentBindings: {
@@ -52,6 +56,8 @@ import { actionCapabilities, llmProviders } from '../../api/ai.js';
 import { agentBindings } from '../../api/agentBindings.js';
 import { agentRuns } from '../../api/agentRuns.js';
 import { agentSkills } from '../../api/agentSkills.js';
+import { workspaces } from '../../api/workspaces.js';
+import { i18n } from '../../stores/i18n.svelte.js';
 import AgentProfile from './AgentProfile.svelte';
 import { runnerPools } from '../../api/ai.js';
 
@@ -71,8 +77,11 @@ const catalogAgent = {
   model_summary: 'gpt-example',
 };
 
+beforeAll(() => i18n.setLocale('en'));
+
 beforeEach(() => {
   permissionState.admin = false;
+  workspaces.get.mockResolvedValue({ id: 7, agent_pr_trigger_token: '/ws-fix' });
   agentBindings.listCatalog.mockResolvedValue([catalogAgent]);
   agentBindings.listForWorkspace.mockResolvedValue([{ ...catalogAgent, llm_connection_id: 9 }]);
   agentBindings.validateProfile.mockResolvedValue({ ready: true, errors: [] });
@@ -155,12 +164,39 @@ afterEach(() => {
 });
 
 describe('AgentProfile', () => {
+  it('shows the active PR command to coding agent users without edit access', async () => {
+    agentBindings.listCatalog.mockResolvedValue([{ ...catalogAgent, profile_type: 'coding' }]);
+    render(AgentProfile, { props: { workspaceId: 7, agentId: 42 } });
+
+    expect(await screen.findByTestId('agent-pr-command-example')).toHaveTextContent('/ws-fix');
+    expect(screen.queryByTestId('agent-pr-command-edit')).not.toBeInTheDocument();
+  });
+
+  it('edits the workspace command without creating a draft of the coding profile', async () => {
+    permissionState.admin = true;
+    agentBindings.listCatalog.mockResolvedValue([{ ...catalogAgent, profile_type: 'coding' }]);
+    workspaces.update.mockResolvedValue({ id: 7, agent_pr_trigger_token: '/follow-up' });
+    render(AgentProfile, { props: { workspaceId: 7, agentId: 42 } });
+
+    await fireEvent.click(await screen.findByTestId('agent-pr-command-edit'));
+    const input = screen.getByTestId('agent-pr-command-input');
+    expect(input).toHaveValue('/ws-fix');
+    await fireEvent.input(input, { target: { value: '/follow-up' } });
+    await fireEvent.click(screen.getByTestId('agent-pr-command-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-pr-command-example')).toHaveTextContent('/follow-up')
+    );
+    expect(workspaces.update).toHaveBeenCalledWith(7, { agent_pr_trigger_token: '/follow-up' });
+    expect(agentBindings.updateProfile).not.toHaveBeenCalled();
+  });
+
   it('keeps sensitive readiness administration out of the member profile', async () => {
     render(AgentProfile, { props: { workspaceId: 7, agentId: 42 } });
 
     expect(await screen.findByText('Workspace Guide')).toBeInTheDocument();
     expect(agentBindings.listCatalog).toHaveBeenCalledWith(7);
     expect(agentBindings.listForWorkspace).not.toHaveBeenCalled();
+    expect(workspaces.get).not.toHaveBeenCalled();
     expect(screen.queryByTestId('agent-readiness')).not.toBeInTheDocument();
 
     await fireEvent.click(screen.getByTestId('agent-tab-runs'));

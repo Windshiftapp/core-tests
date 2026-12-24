@@ -3,6 +3,18 @@ import { applyQlSuggestion, buildQlSuggestions, getQlCompletionContext } from '.
 import { buildAssetQlCatalog } from './assetQlCompletion.js';
 
 describe('asset QL completion', () => {
+  test.each(['created_by', 'cfid_4'])('completes %s with a username for contains', (field) => {
+    const catalog = buildAssetQlCatalog({
+      customFields: [{ custom_field_id: 4, field_name: 'Reviewer', field_type: 'user' }],
+    });
+    const query = `${field} ~ "jo`;
+    const context = getQlCompletionContext(query, query.length, catalog);
+    const suggestions = buildQlSuggestions(context, catalog, [
+      { value: 7, label: 'Sam Doe', description: 'jo_50' },
+    ]);
+    expect(applyQlSuggestion(query, context, suggestions[0]).query).toBe(`${field} ~ "jo_50"`);
+  });
+
   test('offers asset fields and nested categories without item fields', () => {
     const catalog = buildAssetQlCatalog({
       categories: [{ name: 'Hardware', children: [{ name: 'Laptops' }] }],

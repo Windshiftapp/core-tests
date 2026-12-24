@@ -28,7 +28,9 @@ export class BoardPage {
    */
   async verifyBoardVisible() {
     const board = this.page.locator(this.boardView);
-    await expect(board).toBeVisible({ timeout: 10000 });
+    // The board mounts after the routed workspace hydration; allow headroom for
+    // a loaded 4-worker run instead of failing the spec.
+    await expect(board).toBeVisible({ timeout: 20000 });
   }
 
   /**

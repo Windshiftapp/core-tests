@@ -1,5 +1,6 @@
 import { createItemViaAPI, createUserViaAPI, createWorkspaceViaAPI } from '../fixtures/api-helpers';
 import { expect, test } from '../fixtures/context-path';
+import { assignWorkspaceRole } from '../fixtures/role-sessions';
 import { generateItem, generateUser, generateWorkspace } from '../fixtures/test-data';
 
 /**
@@ -25,7 +26,7 @@ test.describe('Notifications: toast + live item comments', () => {
   // pushed out of view. A fresh user per test keeps the stack deterministic.
   async function openToastPage(browser, request) {
     const data = generateUser(`notif-toast-${uniqueSuffix()}`);
-    await createUserViaAPI(request, data);
+    const user = await createUserViaAPI(request, data);
     const context = await browser.newContext({
       baseURL: process.env.BASE_URL || 'http://localhost:8080',
       storageState: { cookies: [], origins: [] },
@@ -39,7 +40,7 @@ test.describe('Notifications: toast + live item comments', () => {
       },
     });
     expect(login.ok(), `notification user login: ${login.status()}`).toBeTruthy();
-    return { context, page: await context.newPage() };
+    return { context, page: await context.newPage(), user };
   }
 
   // The SSE endpoint shares the /api/notifications prefix, so the initial
@@ -47,13 +48,61 @@ test.describe('Notifications: toast + live item comments', () => {
   // connection and let the test create notifications while the first list
   // snapshot is still in flight, so the snapshot can swallow the toast.
   const waitForInboxSnapshot = (page) =>
-    page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        response.url().includes('/api/notifications') &&
-        !response.url().includes('/api/notifications/events') &&
-        response.status() === 200
-    );
+    page.waitForResponse((response) => {
+      if (response.request().method() !== 'GET' || response.status() !== 200) return false;
+      const path = new URL(response.url()).pathname;
+      return path.endsWith('/api/notifications') || path.endsWith('/api/v2/notifications');
+    });
+
+  test('Tab and Enter dismiss one notification without opening its item', async ({ browser, request }) => {
+    const { context, page, user } = await openToastPage(browser, request);
+    try {
+      const workspace = await createWorkspaceViaAPI(request, generateWorkspace(`dismiss-${uniqueSuffix()}`));
+      await assignWorkspaceRole(request, user.id, workspace.id, 'Editor');
+      await createItemViaAPI(request, workspace.id, {
+        title: 'Dismiss this assignment',
+        assignee_id: user.id,
+      });
+      await page.goto('/notifications');
+      const card = page.getByTestId(/^notification-card-\d+$/);
+      await expect(card).toBeVisible();
+      await card.getByTestId('notification-open').focus();
+      await page.keyboard.press('Tab');
+      await expect(card.getByTestId('notification-dismiss')).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(card).toHaveCount(0);
+      await expect(page).toHaveURL(/\/notifications$/);
+      const snapshot = waitForInboxSnapshot(page);
+      await page.reload();
+      const snapshotBody = await (await snapshot).json();
+      expect(snapshotBody.data.notifications).toEqual([]);
+      await expect(card).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('viewing a real assignment clears the new badge without marking it read', async ({ browser, request }) => {
+    const { context, page, user } = await openToastPage(browser, request);
+    try {
+      const workspace = await createWorkspaceViaAPI(request, generateWorkspace(`seen-${uniqueSuffix()}`));
+      await assignWorkspaceRole(request, user.id, workspace.id, 'Editor');
+      await createItemViaAPI(request, workspace.id, {
+        title: 'Assignment for the new notification badge',
+        assignee_id: user.id,
+      });
+      await page.goto('/');
+      const badge = page.getByTestId('notifications-new-badge');
+      await expect(badge).toHaveText('1', { timeout: POLL_WAIT_MS });
+      await page.getByTestId('notifications-trigger').click();
+      const tray = page.getByTestId('notifications-menu');
+      await expect(tray).toBeVisible();
+      await expect(badge).toHaveCount(0, { timeout: POLL_WAIT_MS });
+      await expect(tray.getByTestId('notifications-mark-all-read')).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
 
   test('opening an item marks an older notification beyond the default page as read', async ({
     page,

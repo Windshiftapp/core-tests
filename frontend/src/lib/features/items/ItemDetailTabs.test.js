@@ -4,34 +4,37 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 vi.mock('../../api/agentRuns.js', () => ({
   agentRuns: {
     listForItem: vi.fn(),
+    usage: vi.fn().mockResolvedValue(null),
+    get: vi.fn().mockResolvedValue({ id: 42, status: 'succeeded' }),
+    listEventsAfter: vi.fn().mockResolvedValue({ events: [], cursor: '' }),
   },
 }));
 
 vi.mock('../../api/items.js', () => ({
   items: {
-        getStatusDurations: vi.fn(),
-      },
+    getStatusDurations: vi.fn(),
+  },
 }));
 
 vi.mock('../../stores/workItemStalenessSettings.svelte.js', () => ({
   workItemStalenessSettings: {
-      staleAfterDays: 30,
-    },
-}))
+    staleAfterDays: 30,
+  },
+}));
 
 vi.mock('../../stores/itemDetailStore.svelte.js', () => ({
   itemDetailStore: {
-      includeChildItems: false,
-      timeRollup: null,
-      timeRollupLoading: false,
-      loadTimeRollup: vi.fn(),
-    },
-}))
+    includeChildItems: false,
+    timeRollup: null,
+    timeRollupLoading: false,
+    loadTimeRollup: vi.fn(),
+  },
+}));
 
 vi.mock('../../stores/workspaceDataStore.svelte.js', () => ({
   workspaceDataStore: {
-      statuses: [],
-    },
+    statuses: [],
+  },
 }));
 
 vi.mock('../../utils/serverClock.js', () => ({
@@ -101,7 +104,7 @@ function translate(key, params = {}) {
 }
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
-  i18n: { locale: 'en-US' },
+  i18n: { locale: 'en-US', getLocale: () => 'en-US' },
   t: translate,
 }));
 
@@ -112,6 +115,14 @@ vi.mock('../../utils/authenticatedDateFormatter.js', () => ({
     return `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`;
   },
 }));
+
+// The comments thread is not under test here; keep the tab panel light while
+// still rendering the header slot ItemDetailTabs injects.
+vi.mock('./Comments.svelte', async () => {
+  const stub = await import('./CommentsHeaderStub.svelte');
+  return { default: stub.default };
+});
+vi.mock('../../layout/DropdownMenu.svelte', () => ({ default: function DropdownMenu() {} }));
 
 import { agentRuns } from '../../api/agentRuns.js';
 import { items } from '../../api/items.js';
@@ -175,6 +186,63 @@ beforeEach(() => {
   itemDetailStore.timeRollupLoading = false;
 });
 
+test('a live first run keeps its log open through a same-item refresh only', async () => {
+  const onswitchtab = vi.fn();
+  agentRuns.listForItem.mockResolvedValue([{ id: 42, status: 'running' }]);
+  const { rerender } = render(ItemDetailTabs, {
+    props: {
+      item: baseItem,
+      workspace: { id: 3 },
+      tab: 'comments',
+      hasAgentRuns: false,
+      onswitchtab,
+    },
+  });
+
+  const indicator = await screen.findByTestId('item-agent-run-indicator');
+  expect(screen.getByTestId('item-detail-agent-log-tab')).toBeVisible();
+  await fireEvent.click(indicator);
+  expect(onswitchtab).toHaveBeenCalledWith({ tab: 'agent-log' });
+  onswitchtab.mockClear();
+  await rerender({
+    item: { ...baseItem, title: 'Refreshed' },
+    tab: 'agent-log',
+    hasAgentRuns: false,
+  });
+  expect(onswitchtab).not.toHaveBeenCalled();
+  expect(screen.getByTestId('item-detail-agent-log-tab')).toHaveAttribute('aria-selected', 'true');
+  expect(await screen.findByTestId('item-agent-log')).toBeVisible();
+
+  agentRuns.listForItem.mockResolvedValue([]);
+  await rerender({ item: { ...baseItem, id: 988 }, hasAgentRuns: false });
+  expect(screen.queryByTestId('item-detail-agent-log-tab')).not.toBeInTheDocument();
+  expect(onswitchtab).toHaveBeenCalledWith({ tab: 'comments', replace: true });
+});
+
+test('the agent log stays selected across a same-item refresh and Comments remains reachable', async () => {
+  const onswitchtab = vi.fn();
+  agentRuns.listForItem.mockImplementation(async (_, { limit }) =>
+    limit === 1 ? [{ id: 42 }] : []
+  );
+  const { rerender } = render(ItemDetailTabs, {
+    props: { item: baseItem, workspace: { id: 3 }, tab: 'agent-log', onswitchtab },
+  });
+  expect(await screen.findByTestId('item-detail-agent-log-tab')).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+
+  agentRuns.listForItem.mockResolvedValue([]);
+  await rerender({ item: { ...baseItem, title: 'Refreshed' } });
+
+  expect(screen.getByTestId('item-detail-agent-log-tab')).toHaveAttribute('aria-selected', 'true');
+  expect(onswitchtab).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole('tab', { name: /items\.comments/ }));
+  expect(onswitchtab).toHaveBeenCalledWith({ tab: 'comments' });
+  await rerender({ tab: 'comments' });
+  expect(screen.getByTestId('comments-section')).toBeInTheDocument();
+});
+
 describe('ItemDetailTabs complete worklog totals', () => {
   test.each([
     [50, '6d 2h'],
@@ -191,6 +259,7 @@ describe('ItemDetailTabs complete worklog totals', () => {
 
     expect(screen.getByText(`items.timeEntries (${count})`)).toBeInTheDocument();
     expect(screen.getByText(`${expectedTotal} items.logged`)).toBeInTheDocument();
+    expect(screen.getAllByText('1h 0m')).toHaveLength(count);
   });
 
   test('continues to use the server rollup when child items are included', () => {
@@ -384,4 +453,69 @@ describe('ItemDetailTabs details health', () => {
     expect(within(current).getByText('1h')).toBeInTheDocument();
     expect(items.getStatusDurations).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('ItemDetailTabs agent run indicator', () => {
+  test('shows the live run indicator in the comments header row', async () => {
+    agentRuns.listForItem.mockResolvedValue([{ id: 1, status: 'running' }]);
+
+    render(ItemDetailTabs, {
+      props: {
+        item: baseItem,
+        workspace: { id: 3, key: 'WIND' },
+        tab: 'comments',
+        moduleSettings: { time_tracking_enabled: true },
+      },
+    });
+
+    const commentsSection = await screen.findByTestId('comments-section');
+    const indicator = await screen.findByTestId('item-agent-run-indicator');
+    expect(within(commentsSection).getByTestId('item-agent-run-indicator')).toBe(indicator);
+    expect(indicator).toHaveTextContent('items.agentRunning');
+  });
+});
+
+test('uses the summary agent-run flag without a limit-one probe', async () => {
+  agentRuns.listForItem.mockClear();
+  render(ItemDetailTabs, {
+    props: {
+      item: baseItem,
+      workspace: { id: 3, key: 'WIND' },
+      tab: 'comments',
+      hasAgentRuns: false,
+    },
+  });
+  expect(screen.queryByTestId('item-detail-agent-log-tab')).not.toBeInTheDocument();
+  expect(agentRuns.listForItem).not.toHaveBeenCalledWith(987, { limit: 1 });
+});
+
+test('shows the agent log from the summary flag without a limit-one probe', async () => {
+  agentRuns.listForItem.mockClear();
+  render(ItemDetailTabs, {
+    props: {
+      item: baseItem,
+      workspace: { id: 3, key: 'WIND' },
+      tab: 'comments',
+      hasAgentRuns: true,
+    },
+  });
+  expect(await screen.findByTestId('item-detail-agent-log-tab')).toBeInTheDocument();
+  expect(agentRuns.listForItem).not.toHaveBeenCalledWith(987, { limit: 1 });
+});
+
+test('probes agent runs when the summary presence is unknown', async () => {
+  agentRuns.listForItem.mockReset();
+  agentRuns.listForItem.mockImplementation(async (_, { limit }) =>
+    limit === 1 ? [{ id: 42 }] : []
+  );
+  render(ItemDetailTabs, {
+    props: {
+      item: baseItem,
+      workspace: { id: 3, key: 'WIND' },
+      tab: 'comments',
+      hasAgentRuns: null,
+    },
+  });
+  expect(await screen.findByTestId('item-detail-agent-log-tab')).toBeInTheDocument();
+  expect(agentRuns.listForItem).toHaveBeenCalledWith(987, { limit: 1 });
 });

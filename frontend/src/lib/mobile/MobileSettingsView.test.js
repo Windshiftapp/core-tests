@@ -10,13 +10,13 @@ const authState = vi.hoisted(() => ({
 
 vi.mock('../stores/auth.svelte.js', () => ({
   authStore: {
-      get currentUser() {
-        return authState.user;
-      },
-      patchCurrentUser(updates) {
-        authState.user = { ...authState.user, ...updates };
-      },
+    get currentUser() {
+      return authState.user;
     },
+    patchCurrentUser(updates) {
+      authState.user = { ...authState.user, ...updates };
+    },
+  },
 }));
 
 vi.mock('../stores/toasts.svelte.js', () => ({
@@ -41,8 +41,8 @@ vi.mock('../api/users.js', () => ({
 }));
 
 import { updateUserRegionalSettings } from '../api/users.js';
-import { errorToast } from '../stores/toasts.svelte.js';
 import { i18n, SUPPORTED_LOCALES, t } from '../stores/i18n.svelte.js';
+import { errorToast } from '../stores/toasts.svelte.js';
 import MobileSettingsView from './MobileSettingsView.svelte';
 
 async function switchLocale(locale) {
@@ -52,7 +52,9 @@ async function switchLocale(locale) {
 
 beforeEach(async () => {
   authState.user = { id: 42, timezone: 'Europe/Berlin', language: 'ko' };
-  updateUserRegionalSettings.mockReset().mockResolvedValue({ language: 'ru', timezone: 'Europe/Berlin' });
+  updateUserRegionalSettings
+    .mockReset()
+    .mockResolvedValue({ language: 'ru', timezone: 'Europe/Berlin' });
   await switchLocale('ko');
 });
 
@@ -81,11 +83,9 @@ describe('MobileSettingsView language switching', () => {
 
     await fireEvent.click(screen.getByRole('option', { name: 'Русский' }));
 
-    // Wait on the re-rendered chrome: the runtime import is async, so the
-    // header text is the observable signal that the switch completed.
-    await waitFor(() =>
-      expect(screen.getByTestId('mobile-header-title')).toHaveTextContent('Настройки'),
-    );
+    await vi.dynamicImportSettled();
+    await tick();
+    expect(screen.getByTestId('mobile-header-title')).toHaveTextContent('Настройки');
 
     expect(updateUserRegionalSettings).toHaveBeenCalledWith(42, {
       timezone: 'Europe/Berlin',

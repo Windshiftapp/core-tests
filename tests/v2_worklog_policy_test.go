@@ -65,7 +65,7 @@ func TestV2TimeProjectCreatorIsManager(t *testing.T) {
 }
 
 func TestV2WorklogPolicy(t *testing.T) {
-	s, cleanup := StartTestServer(t, GetDBType())
+	s, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, s)
 	viewerID, username, password := CreateTestUserWithCredentials(t, s, "policy-viewer", "policy-viewer@example.com")

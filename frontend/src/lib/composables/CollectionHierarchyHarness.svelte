@@ -7,12 +7,14 @@
     view = null,
     workspaceId = null,
     collectionId = null,
+    subFilterQL = '',
   } = $props();
   const hierarchy = useCollectionHierarchy({
     getMaxDepth: () => maxDepth,
     getView: () => view,
     getWorkspaceId: () => workspaceId,
     getCollectionId: () => collectionId,
+    getSubFilterQL: () => subFilterQL,
   });
 
   $effect(() => {

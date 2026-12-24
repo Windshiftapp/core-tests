@@ -65,6 +65,12 @@ func TestPortalRequestParticipantsVisibilityAndReplies(t *testing.T) {
 	AssertStatusCode(t, resp, http.StatusCreated)
 	resp.Body.Close()
 
+	// Participants actively engage with the request, so they may also upload
+	// attachments (WI-2332).
+	upload := makePortalMultipartRequest(t, server, participantCookie, detailPath+"/attachments", "participant-evidence.png", validTestPNG(t))
+	defer upload.Body.Close()
+	AssertStatusCode(t, upload, http.StatusCreated)
+
 	// An internal note is never exposed on the portal thread.
 	resp = MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/v2/items/%d/comments", itemID), map[string]interface{}{
 		"content":    "internal-only note",

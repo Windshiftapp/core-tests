@@ -46,6 +46,20 @@ describe('query spec', () => {
     expect(fieldValue(row, 'story_points')).toBe(5);
   });
 
+  it('resolves a field by either naming convention', () => {
+    // Models copy CQL field names into component props, but rows are snake_case.
+    const row = { created_at: '2026-11-02T09:00:00Z', due_date: '2026-11-10', story_points: 3 };
+    expect(fieldValue(row, 'createdAt')).toBe('2026-11-02T09:00:00Z');
+    expect(fieldValue(row, 'dueDate')).toBe('2026-11-10');
+    expect(fieldValue(row, 'storyPoints')).toBe(3);
+    expect(fieldValue(row, 'created_at')).toBe('2026-11-02T09:00:00Z');
+  });
+
+  it('resolves camelCase segments on nested rows', () => {
+    const row = { linked_items: [{ createdAt: '2026-11-02T09:00:00Z' }] };
+    expect(fieldValue(row, 'linked_items.0.created_at')).toBe('2026-11-02T09:00:00Z');
+  });
+
   it('formats values for display', () => {
     expect(formatValue(null)).toBe('—');
     expect(formatValue(true)).toBe('Yes');

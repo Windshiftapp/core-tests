@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api/users.js', () => ({
   getAssignableUsers: vi.fn(),
@@ -28,6 +28,54 @@ beforeEach(() => {
   vi.clearAllMocks();
   getAssignableUsers.mockResolvedValue([]);
   getUsers.mockResolvedValue([]);
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('user selection', () => {
+  const users = Array.from({ length: 20 }, (_, index) => ({
+    id: index + 1,
+    first_name: `Person ${index + 1}`,
+  }));
+
+  it('selects the matching person on Enter without clearing on an unmatched query', async () => {
+    const onSelect = vi.fn();
+    render(UserPicker, { props: { users, value: 1, showUnassigned: true, onSelect } });
+    await fireEvent.click(screen.getByTestId('user-picker-trigger'));
+    const input = screen.getByTestId('user-picker-search');
+    expect(screen.getByTestId('user-picker-option-null')).toBeInTheDocument();
+    await fireEvent.input(input, { target: { value: 'Nobody' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).not.toHaveBeenCalled();
+    await fireEvent.input(input, { target: { value: 'Person 12' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(users[11]);
+  });
+
+  it('clears the selected value as well as notifying the caller', async () => {
+    const onSelect = vi.fn();
+    render(UserPicker, { props: { users, value: 1, onSelect } });
+    const trigger = screen.getByTestId('user-picker-trigger');
+    const clear = screen.getByTestId('user-picker-clear');
+    await fireEvent.keyDown(clear, { key: 'Enter' });
+    await fireEvent.click(clear);
+    expect(screen.queryByTestId('user-picker-search')).toBeNull();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(null);
+    expect(trigger).toHaveTextContent('pickers.selectUser');
+  });
+
+  it('scrolls the keyboard highlight into view but does not scroll on hover', async () => {
+    render(UserPicker, { props: { users } });
+    await fireEvent.click(screen.getByTestId('user-picker-trigger'));
+    const input = screen.getByTestId('user-picker-search');
+    const target = screen.getByTestId('user-picker-option-20');
+    const scroll = vi.spyOn(target, 'scrollIntoView');
+    await fireEvent.mouseEnter(target);
+    expect(scroll).not.toHaveBeenCalled();
+    await fireEvent.keyDown(input, { key: 'ArrowUp' });
+    await fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+  });
 });
 
 describe('UserPicker provided options', () => {

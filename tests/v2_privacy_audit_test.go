@@ -8,7 +8,7 @@ import (
 )
 
 func TestV2PrivacyAuditUserDirectoryRequiresPermission(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	_, name, password := CreateTestUserWithCredentials(t, ts, "directory_outsider", "directory_outsider@example.test")
 	token := createTokenWithScopesAsUser(t, ts, name, password, []string{"users:read"})
@@ -46,7 +46,7 @@ func TestV2PrivacyAuditUserDirectoryRequiresPermission(t *testing.T) {
 }
 
 func TestV2PrivacyAuditCustomFieldsHidePrivateAssetUsage(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	create := func(path string, body any) int {
 		t.Helper()

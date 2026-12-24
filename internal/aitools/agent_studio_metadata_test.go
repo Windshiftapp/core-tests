@@ -28,7 +28,7 @@ func TestDefaultRegistryEveryToolDeclaresAgentStudioMetadata(t *testing.T) {
 	}
 }
 
-func TestStandardCapabilityGroupsExposeMandatoryPresetAndExcludeUnsafeTools(t *testing.T) {
+func TestStandardCapabilityGroupsExcludeUnsafeTools(t *testing.T) {
 	groups := StandardCapabilityGroups(Default)
 	if len(groups) != 9 {
 		t.Fatalf("expected 9 Standard capability groups, got %d", len(groups))
@@ -37,7 +37,6 @@ func TestStandardCapabilityGroupsExposeMandatoryPresetAndExcludeUnsafeTools(t *t
 		t.Fatalf("first group must be required Read and comment, got %#v", groups[0])
 	}
 
-	gotMandatory := make([]string, 0, len(groups[0].Tools))
 	allTools := make([]string, 0)
 	for _, group := range groups {
 		for _, tool := range group.Tools {
@@ -45,9 +44,6 @@ func TestStandardCapabilityGroupsExposeMandatoryPresetAndExcludeUnsafeTools(t *t
 				t.Fatalf("unsafe tool %q exposed with access %q", tool.Name, tool.Access)
 			}
 			allTools = append(allTools, tool.Name)
-			if group.Required {
-				gotMandatory = append(gotMandatory, tool.Name)
-			}
 		}
 	}
 

@@ -33,7 +33,12 @@ func reasoningJSONServer(t *testing.T, body *map[string]json.RawMessage) *httpte
 // reasoningAnthropicServer answers the Messages API with a minimal SSE stream.
 func reasoningAnthropicServer(t *testing.T, body *map[string]json.RawMessage) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(reasoningAnthropicHandler(t, body))
+}
+
+func reasoningAnthropicHandler(t *testing.T, body *map[string]json.RawMessage) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(body); err != nil {
 			t.Fatalf("decode request: %v", err)
 		}
@@ -44,7 +49,7 @@ func reasoningAnthropicServer(t *testing.T, body *map[string]json.RawMessage) *h
 		_, _ = w.Write([]byte("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"))
 		_, _ = w.Write([]byte("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"))
 		_, _ = w.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
-	}))
+	}
 }
 
 func completeWithReasoningConfig(t *testing.T, ptype ProviderType, model, providerConfig string) map[string]json.RawMessage {

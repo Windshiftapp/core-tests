@@ -2,36 +2,32 @@
 
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import { test as it } from '../../../test-support/http.js';
 import MilestonePages from './MilestonePages.svelte';
 
 const mocks = vi.hoisted(() => ({
-  getPageLinks: vi.fn(),
-  linkPage: vi.fn(),
-  unlinkPage: vi.fn(),
-  searchPages: vi.fn(),
   errorToast: vi.fn(),
 }));
 
-vi.mock('../../api/milestones.js', () => ({
-  milestones: {
-    getPageLinks: mocks.getPageLinks,
-    linkPage: mocks.linkPage,
-    unlinkPage: mocks.unlinkPage,
-  },
+vi.mock('../../stores/i18n.svelte.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  t: (key) => key,
 }));
-vi.mock('../../api/pages.js', () => ({
-  pages: { searchPages: mocks.searchPages },
+vi.mock('../../stores/toasts.svelte.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  errorToast: mocks.errorToast,
 }));
-
-vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key }));
-vi.mock('../../stores/toasts.svelte.js', () => ({ errorToast: mocks.errorToast }));
 
 const page = { id: 42, title: 'Spec page' };
+const pageLinksURL = '/api/v2/milestones/1/page-links';
+let linkPage;
+let searchPages;
 
 async function openDialog(props = {}) {
   render(MilestonePages, { milestoneId: 1, workspaceId: 7, canEdit: true, ...props });
   const add = await screen.findByTestId('milestone-page-add');
+  add.focus();
   await fireEvent.click(add);
   const dialog = await screen.findByTestId('milestone-page-link-modal');
   const input = within(dialog).getByTestId('milestone-page-picker');
@@ -52,19 +48,31 @@ function expectDialogClosed() {
 }
 
 describe('MilestonePages link dialog', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.getPageLinks.mockResolvedValue([]);
-    mocks.searchPages.mockResolvedValue({ results: [page] });
-    mocks.linkPage.mockResolvedValue({
-      id: 9,
-      page_id: 42,
-      page_title: 'Spec page',
-      workspace_id: 7,
+  beforeEach(({ http }) => {
+    mocks.errorToast.mockReset();
+    http.json('GET', pageLinksURL, { data: [] });
+    searchPages = http.json('GET', '/api/v2/workspaces/7/pages/search?q=Spec&limit=20', {
+      data: { results: [page] },
     });
+    linkPage = http.json(
+      'POST',
+      pageLinksURL,
+      {
+        data: {
+          id: 9,
+          page_id: 42,
+          page_title: 'Spec page',
+          workspace_id: 7,
+        },
+      },
+      { status: 201 }
+    );
   });
 
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('opens a modal dialog from "+ Add" instead of an inline picker', async () => {
     const { add, dialog } = await openDialog();
@@ -90,11 +98,13 @@ describe('MilestonePages link dialog', () => {
     await fireEvent.click(input);
     await fireEvent.input(input, { target: { value: 'Spec' } });
 
-    await waitFor(() => expect(mocks.searchPages).toHaveBeenCalled());
-    expect(mocks.searchPages.mock.calls.every(([workspaceId]) => workspaceId === 7)).toBe(true);
+    await waitFor(() => expect(searchPages).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByTestId('picker-dropdown')).toHaveTextContent('Spec page')
+    );
   });
 
-  it('links the chosen page, closes and lists it', async () => {
+  it('links the chosen page, closes and lists it', async ({ http }) => {
     const { add, dialog, input } = await openDialog();
     await choosePage(input);
 
@@ -102,7 +112,9 @@ describe('MilestonePages link dialog', () => {
     await waitFor(() => expect(confirm).toBeEnabled());
     await fireEvent.click(confirm);
 
-    await waitFor(() => expect(mocks.linkPage).toHaveBeenCalledWith(1, 42));
+    await waitFor(() => expect(linkPage).toHaveBeenCalledOnce());
+    const request = http.requests.find((request) => request.method === 'POST');
+    await expect(request.json()).resolves.toEqual({ page_id: 42 });
     await expectDialogClosed();
     const rows = screen.getAllByTestId('milestone-page-row');
     expect(rows).toHaveLength(1);
@@ -110,8 +122,12 @@ describe('MilestonePages link dialog', () => {
     expect(add).toHaveFocus();
   });
 
-  it('keeps the dialog open when linking fails', async () => {
-    mocks.linkPage.mockRejectedValue(new Error('Page is already linked to this milestone'));
+  it.for([
+    [409, 'conflict', 'Page is already linked to this milestone'],
+    [403, 'forbidden', 'Workspace access denied'],
+  ])('keeps the dialog open when linking returns %i', async ([status, code, message], { http }) => {
+    http.json('POST', pageLinksURL, { error: { code, message } }, { status });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { dialog, input } = await openDialog();
     await choosePage(input);
 
@@ -120,19 +136,20 @@ describe('MilestonePages link dialog', () => {
     await fireEvent.click(confirm);
 
     await waitFor(() =>
-      expect(mocks.errorToast).toHaveBeenCalledWith(
-        'Page is already linked to this milestone',
-        'errors.failedToUpdate'
-      )
+      expect(mocks.errorToast).toHaveBeenCalledWith(message, 'errors.failedToUpdate')
+    );
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      'Failed to link page to milestone:',
+      expect.objectContaining({ status, code, message })
     );
     expect(screen.getByTestId('milestone-page-link-modal')).toBeInTheDocument();
     expect(screen.queryAllByTestId('milestone-page-row')).toHaveLength(0);
   });
 
-  it('rejects a page that is already linked', async () => {
-    mocks.getPageLinks.mockResolvedValue([
-      { id: 9, page_id: 42, page_title: 'Spec page', workspace_id: 7 },
-    ]);
+  it('rejects a page that is already linked', async ({ http }) => {
+    http.json('GET', pageLinksURL, {
+      data: [{ id: 9, page_id: 42, page_title: 'Spec page', workspace_id: 7 }],
+    });
     const { dialog, input } = await openDialog();
     await choosePage(input);
 
@@ -142,7 +159,7 @@ describe('MilestonePages link dialog', () => {
     const confirm = within(dialog).getByTestId('milestone-page-link-confirm');
     expect(confirm).toBeDisabled();
     await fireEvent.click(confirm);
-    expect(mocks.linkPage).not.toHaveBeenCalled();
+    expect(linkPage).not.toHaveBeenCalled();
   });
 
   it('closes on Cancel without linking and refocuses "+ Add"', async () => {
@@ -152,7 +169,7 @@ describe('MilestonePages link dialog', () => {
     await fireEvent.click(within(dialog).getByTestId('milestone-page-link-cancel'));
 
     await expectDialogClosed();
-    expect(mocks.linkPage).not.toHaveBeenCalled();
+    expect(linkPage).not.toHaveBeenCalled();
     expect(add).toHaveFocus();
   });
 
@@ -162,7 +179,7 @@ describe('MilestonePages link dialog', () => {
     await fireEvent.keyDown(input, { key: 'Escape' });
 
     await expectDialogClosed();
-    expect(mocks.linkPage).not.toHaveBeenCalled();
+    expect(linkPage).not.toHaveBeenCalled();
     expect(add).toHaveFocus();
   });
 
@@ -187,7 +204,7 @@ describe('MilestonePages link dialog', () => {
     await fireEvent.click(dialog);
 
     await expectDialogClosed();
-    expect(mocks.linkPage).not.toHaveBeenCalled();
+    expect(linkPage).not.toHaveBeenCalled();
     expect(add).toHaveFocus();
   });
 
@@ -202,10 +219,10 @@ describe('MilestonePages link dialog', () => {
     expect(within(reopened).getByTestId('milestone-page-link-confirm')).toBeDisabled();
   });
 
-  it('gives viewers no "+ Add" and no remove buttons', async () => {
-    mocks.getPageLinks.mockResolvedValue([
-      { id: 9, page_id: 42, page_title: 'Spec page', workspace_id: 7 },
-    ]);
+  it('gives viewers no "+ Add" and no remove buttons', async ({ http }) => {
+    http.json('GET', pageLinksURL, {
+      data: [{ id: 9, page_id: 42, page_title: 'Spec page', workspace_id: 7 }],
+    });
     render(MilestonePages, { milestoneId: 1, workspaceId: 7, canEdit: false });
 
     expect(await screen.findByTestId('milestone-page-row')).toBeInTheDocument();

@@ -57,12 +57,12 @@ test.describe('Workspace navigation configuration', () => {
 		// The sidebar reacts in place: no reload required.
 		await expect(page.getByTestId('workspace-nav-agents')).toHaveCount(0);
 
-		// Test entries are orientation only: no toggles, always visible.
-		await expect(page.getByTestId('nav-config-row-test-cases')).toBeVisible();
-		await expect(page.getByTestId('nav-config-toggle-test-cases')).toHaveCount(0);
-		await expect(page.getByTestId('nav-config-row-test-cases')).toContainText(
-			"Always visible"
-		);
+		const tests = page.getByTestId('nav-config-toggle-tests');
+		await expect(tests).toHaveAttribute('aria-checked', 'true');
+		await expect(page.getByTestId('workspace-tests-toggle')).toBeVisible();
+		await tests.click();
+		await expect(page.getByTestId('workspace-tests-toggle')).toHaveCount(0);
+		await expect(page.getByTestId('workspace-tests-navigation')).toHaveCount(0);
 
 		// The sidebar drops the entry, but the route still serves: tools toggles
 		// are visibility-only and must not break deep links.
@@ -75,6 +75,10 @@ test.describe('Workspace navigation configuration', () => {
 		// The dimmed state survived the reload; re-enabling restores the entry.
 		await page.goto(`/workspaces/${workspace.id}/nav-config`);
 		await expect(page.getByTestId('nav-config-row-agents')).toHaveClass(/opacity-40/);
+		await expect(tests).toHaveAttribute('aria-checked', 'false');
+		await expect(page.getByTestId('workspace-tests-toggle')).toHaveCount(0);
+		await tests.click();
+		await expect(page.getByTestId('workspace-nav-test-cases')).toBeVisible();
 		await page.getByTestId('nav-config-toggle-agents').click();
 		await expect(page.getByTestId('nav-config-row-agents')).not.toHaveClass(/opacity-40/);
 		await expect(page.getByTestId('workspace-nav-agents')).toBeVisible();
@@ -162,7 +166,7 @@ test.describe('Workspace navigation configuration', () => {
 		await expect(page.getByTestId('nav-config-row-queue')).toHaveCount(0);
 		await expect(page.getByTestId('nav-config-row-milestones')).toHaveCount(0);
 		await expect(page.getByTestId('nav-config-row-iterations')).toHaveCount(0);
-		await expect(page.getByTestId('nav-config-row-test-cases')).toHaveCount(0);
+		await expect(page.getByTestId('nav-config-toggle-tests')).toHaveCount(0);
 		await expect(page.getByTestId('nav-config-section-tests')).toHaveCount(0);
 
 		// Switching collections from the config page keeps a working URL.
@@ -235,6 +239,7 @@ test.describe('Workspace navigation configuration', () => {
 		await expect(page.getByTestId('collection-nav-board')).toBeVisible();
 		await expect(page.getByTestId('nav-config-row-board')).toBeVisible();
 		await expect(page.getByTestId('nav-config-row-overview')).toHaveCount(0);
+		await expect(page.getByTestId('nav-config-toggle-tests')).toHaveCount(0);
 		await expect(page.getByTestId('nav-config-section-tools')).toHaveCount(0);
 
 		// Toggling a view off hides it from the switcher and the sidebar; reset

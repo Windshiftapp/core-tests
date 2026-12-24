@@ -18,6 +18,8 @@ func (deniedSystemAdmin) IsSystemAdmin(int) (bool, error) { return false, nil }
 
 func TestAdminBearerEndpointDenials(t *testing.T) {
 	endpoints := []struct{ method, path, scope, body string }{
+		{"GET", "/operator-controls", "admin:operator-controls:read", ""},
+		{"GET", "/admin/diagnostics/proxy-trust", "admin:operator-controls:read", ""},
 		{"GET", "/admin/audit-logs", "admin:audit-logs:read", ""},
 		{"GET", "/admin/audit-logs/since", "admin:audit-logs:read", ""},
 		{"GET", "/admin/api-tokens", "admin:api-tokens:read", ""},

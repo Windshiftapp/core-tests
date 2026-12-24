@@ -3,11 +3,55 @@ package repository
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"windshift/internal/database"
+	"windshift/internal/models"
 	"windshift/internal/testutils"
 )
+
+func TestTimeWorklogPagesAvoidProjectWideReads(t *testing.T) {
+	t.Parallel()
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	db := tdb.GetDatabase()
+	customer := testutils.InsertID(t, db, `INSERT INTO customer_organisations (name) VALUES ('Budget customer')`)
+	project := testutils.InsertID(t, db, `INSERT INTO time_projects (customer_id, name, status, settings)
+		VALUES (?, 'Budget project', 'Active', '{"max_hours": 20}')`, customer)
+	if _, err := db.ExecWrite(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 2000)
+		INSERT INTO time_worklogs (project_id, user_id, description, date, start_time, end_time, duration_minutes, created_at, updated_at)
+		SELECT ?, 1, 'Entry', n*3600, n*3600, n*3600+1800, 30, n*3600, n*3600 FROM seq`, project); err != nil {
+		t.Fatal(err)
+	}
+	reads := &testutils.TestManagementReads{Database: db}
+	repo := NewTimeWorklogRepository(reads)
+	for _, mode := range []string{"personal", "detailed"} {
+		reads.Reads = nil
+		var page []models.Worklog
+		var total int
+		var err error
+		if mode == "personal" {
+			page, total, err = repo.ListForUser(WorklogListFilter{UserID: 1, Limit: 25, Offset: 10})
+		} else {
+			page, total, err = repo.ListDetailsPage(WorklogDetailFilter{ProjectID: &project, Limit: 25, Offset: 10})
+		}
+		if err != nil || len(page) != 25 || total != 2000 || len(reads.Reads) != 2 {
+			t.Fatalf("%s: rows=%d total=%d reads=%d err=%v", mode, len(page), total, len(reads.Reads), err)
+		}
+		for i, row := range page {
+			if row.StartTime != int64(1990-i)*3600 || row.DurationMins != 30 || row.ProjectName != "Budget project" {
+				t.Fatalf("%s row %d = %+v", mode, i, row)
+			}
+		}
+		for _, read := range reads.Reads {
+			plan := reads.Explain(t, read)
+			if strings.Contains(plan, "CORRELATED SCALAR SUBQUERY") || strings.Contains(plan, "SubPlan") {
+				t.Errorf("%s: worklog page performs a nested lookup per row", mode)
+			}
+		}
+	}
+}
 
 func TestTimeWorklogRepositoryCookieAuthDetailsLifecycle(t *testing.T) {
 	db, err := database.NewSQLiteDB(filepath.Join(t.TempDir(), "time-worklogs.db"))

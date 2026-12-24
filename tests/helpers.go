@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	mathrand "math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +16,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,20 @@ type TestServer struct {
 	BearerToken   string
 	SessionCookie string
 	server        *server.Server // in-process server reference
+
+	// base points at the package-wide shared server when this handle is a
+	// per-test copy of it (nil for isolated servers). Tests may freely mutate
+	// BearerToken/SessionCookie on their copy without poisoning other tests.
+	base  *TestServer
+	creds *sharedCreds
+}
+
+// sharedCreds holds the canonical admin credentials for the shared server. It
+// lives behind a pointer so per-test TestServer copies don't copy a sync.Once.
+type sharedCreds struct {
+	once          sync.Once
+	sessionCookie string
+	bearerToken   string
 }
 
 // GetDBType returns the database type to use for integration tests.
@@ -128,20 +143,91 @@ func extractPgDBName(dsn string) string {
 	return ""
 }
 
-// StartTestServer starts a windshift server with an isolated database
-// and returns a TestServer instance with cleanup function.
-// This uses an in-process server for faster, more reliable tests.
+// StartTestServer returns the package-wide shared server. Tests that need a
+// pristine database or that mutate process-global state (config, singleton
+// settings, the admin identity) must call StartIsolatedTestServer instead.
+// The returned cleanup is a no-op; TestMain tears the shared server down.
+// Set WINDSHIFT_ISOLATED_TEST_SERVER=1 to force every test onto a private
+// server (useful when bisecting a suspected shared-state leak).
 func StartTestServer(t *testing.T, dbType string) (ts *TestServer, cleanup func()) {
+	t.Helper()
+	if os.Getenv("WINDSHIFT_ISOLATED_TEST_SERVER") == "1" {
+		return StartIsolatedTestServer(t, dbType)
+	}
+	base := sharedTestServer(t, dbType)
+	if base.DBType != dbType {
+		// A shared server can only serve the engine it was booted with; fall
+		// back to a private server rather than silently using the wrong one.
+		return StartIsolatedTestServer(t, dbType)
+	}
+	local := *base
+	local.base = base
+	local.BearerToken = base.BearerToken
+	local.SessionCookie = base.SessionCookie
+	ts = &local
+	if os.Getenv("WINDSHIFT_SHARED_TOKEN_DIAGNOSTIC") == "1" {
+		t.Cleanup(func() {
+			if base.BearerToken == "" {
+				return
+			}
+			if !sharedBearerTokenValid(base) {
+				sharedTokenDiagOnce.Do(func() {
+					fmt.Fprintf(os.Stderr, "SHARED_TOKEN_DEAD after %s\n", t.Name())
+				})
+			}
+		})
+	}
+	return ts, func() {}
+}
+
+var (
+	sharedTokenDiagOnce sync.Once
+)
+
+// sharedBearerTokenValid reports whether the shared server still accepts its
+// cached bearer token. Diagnostic-only.
+func sharedBearerTokenValid(ts *TestServer) bool {
+	req, err := http.NewRequest(http.MethodGet, ts.BaseURL+"/rest/api/v2/users/me", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+ts.BearerToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode == http.StatusOK
+}
+
+// StartIsolatedTestServer boots a private server + database and tears it down
+// at test end. Use it for tests that need a fresh database or that mutate
+// process-global state (config, singleton settings, the admin identity).
+func StartIsolatedTestServer(t *testing.T, dbType string) (ts *TestServer, cleanup func()) {
 	t.Helper()
 	return StartTestServerWithConfig(t, dbType, nil)
 }
 
-// StartTestServerWithConfig starts an in-process server like StartTestServer,
-// but runs mutate on the resolved config before the server is created. It lets
-// a test exercise config-driven server behavior without touching env vars.
+// StartTestServerWithConfig starts an in-process server like
+// StartIsolatedTestServer, but runs mutate on the resolved config before the
+// server is created. It always boots a private server because config is
+// process-global. It lets a test exercise config-driven server behavior
+// without touching env vars.
 func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.Config)) (ts *TestServer, cleanup func()) {
 	t.Helper()
+	ts, cleanup, err := newTestServer(dbType, mutate)
+	if err != nil {
+		t.Fatalf("start test server: %v", err)
+	}
+	t.Cleanup(cleanup)
+	return ts, cleanup
+}
 
+// newTestServer boots an in-process server + database without depending on a
+// *testing.T, so the shared fixture can create it from a sync.Once. The caller
+// owns the returned cleanup.
+func newTestServer(dbType string, mutate func(*server.Config)) (ts *TestServer, cleanup func(), err error) {
 	// Generate unique database name
 	timestamp := time.Now().UnixNano()
 	pid := os.Getpid()
@@ -154,7 +240,7 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 		// Use temp directory to avoid polluting project root
 		tempDir := filepath.Join(os.TempDir(), "windshift-tests")
 		if err := os.MkdirAll(tempDir, 0o750); err != nil {
-			t.Fatalf("Failed to create test temp dir: %v", err)
+			return nil, nil, fmt.Errorf("create test temp dir: %w", err)
 		}
 		dbPath = filepath.Join(tempDir, fmt.Sprintf("test_%d_%d.db", timestamp, pid))
 	case "postgres":
@@ -169,13 +255,13 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 		// Connect to default "postgres" DB to create the test database
 		adminDB, err := sql.Open("postgres", pgBaseDSN)
 		if err != nil {
-			t.Fatalf("Failed to connect to PostgreSQL: %v", err)
+			return nil, nil, fmt.Errorf("connect to postgres: %w", err)
 		}
 		defer adminDB.Close()
 
 		_, err = adminDB.Exec("CREATE DATABASE " + dbName)
 		if err != nil {
-			t.Fatalf("Failed to create test database %s: %v", dbName, err)
+			return nil, nil, fmt.Errorf("create test database %s: %w", dbName, err)
 		}
 
 		// Build connection string pointing to the new test database. Handles
@@ -183,7 +269,7 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 		// DSN forms; CI uses the key=value form.
 		dbPath = replacePgDBName(pgBaseDSN, dbName)
 	default:
-		t.Fatalf("Unknown database type: %s", dbType)
+		return nil, nil, fmt.Errorf("unknown database type: %s", dbType)
 	}
 
 	// Set required environment variables for testing (kept for any code path
@@ -200,12 +286,16 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 	}
 
 	// Create server configuration for testing
+	attachmentDir, err := os.MkdirTemp("", "windshift-test-attachments-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create attachment dir: %w", err)
+	}
 	cfg := server.Config{
 		Port:           "0",                             // Use port 0 for OS-assigned free port
 		DisableCSRF:    true,                            // Disable CSRF for testing
 		SilentMode:     os.Getenv("TEST_VERBOSE") == "", // Suppress logs unless TEST_VERBOSE is set
 		MCPEnabled:     true,                            // Mount /mcp so MCP-tool tests can hit it
-		AttachmentPath: t.TempDir(),                     // Keep the cookie-auth attachment routes enabled for HTTP tests
+		AttachmentPath: attachmentDir,                   // Keep the cookie-auth attachment routes enabled for HTTP tests
 		DB: config.DBConfig{
 			MaxReadConns:  10,
 			MaxWriteConns: 1,
@@ -229,13 +319,15 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 	// Create the in-process server
 	srv, err := server.New(cfg)
 	if err != nil {
-		t.Fatalf("Failed to create test server: %v", err)
+		_ = os.RemoveAll(attachmentDir)
+		return nil, nil, fmt.Errorf("create test server: %w", err)
 	}
 
 	// Start the server
 	if err := srv.Start(); err != nil {
 		_ = srv.Shutdown(context.Background())
-		t.Fatalf("Failed to start test server: %v", err)
+		_ = os.RemoveAll(attachmentDir)
+		return nil, nil, fmt.Errorf("start test server: %w", err)
 	}
 
 	port := srv.Port()
@@ -255,12 +347,13 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 	cleanup = func() {
 		// Ensure we always clean up database, even if server cleanup fails
 		defer func() {
+			_ = os.RemoveAll(attachmentDir)
 			switch dbType {
 			case "sqlite":
 				if dbPath != "" {
 					// Remove all SQLite database files
 					if err := os.Remove(dbPath); err != nil && !os.IsNotExist(err) {
-						t.Logf("Warning: Failed to remove database file %s: %v", dbPath, err)
+						fmt.Fprintf(os.Stderr, "Warning: Failed to remove database file %s: %v\n", dbPath, err)
 					}
 					// Also remove WAL files (ignore errors if they don't exist)
 					_ = os.Remove(dbPath + "-shm")
@@ -272,14 +365,14 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 					dbName := extractPgDBName(dbPath)
 					adminDB, err := sql.Open("postgres", pgBaseDSN)
 					if err != nil {
-						t.Logf("Warning: Failed to connect for cleanup: %v", err)
+						fmt.Fprintf(os.Stderr, "Warning: Failed to connect for cleanup: %v\n", err)
 						return
 					}
 					defer adminDB.Close()
 					// Terminate existing connections before dropping
 					_, _ = adminDB.Exec(fmt.Sprintf("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid()", dbName))
 					if _, err := adminDB.Exec("DROP DATABASE IF EXISTS " + dbName); err != nil {
-						t.Logf("Warning: Failed to drop test database %s: %v", dbName, err)
+						fmt.Fprintf(os.Stderr, "Warning: Failed to drop test database %s: %v\n", dbName, err)
 					}
 				}
 			}
@@ -290,14 +383,11 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 		defer cancel()
 
 		if err := srv.Shutdown(ctx); err != nil {
-			t.Logf("Warning: Server shutdown error: %v", err)
+			fmt.Fprintf(os.Stderr, "Warning: Server shutdown error: %v\n", err)
 		}
 	}
 
-	// Register cleanup with testing framework
-	t.Cleanup(cleanup)
-
-	return ts, cleanup
+	return ts, cleanup, nil
 }
 
 // CreateBearerToken completes the full authentication flow and populates both
@@ -312,6 +402,35 @@ func StartTestServerWithConfig(t *testing.T, dbType string, mutate func(*server.
 //
 // Tests run with DisableCSRF: true, so no CSRF headers are needed.
 func CreateBearerToken(t *testing.T, testServer *TestServer) string {
+	t.Helper()
+
+	// Shared server: bootstrap the canonical admin credentials once, then copy
+	// them onto this test's handle. Tests may mutate their copy's BearerToken /
+	// SessionCookie without poisoning every later test.
+	if testServer.creds != nil {
+		base := testServer.base
+		if base == nil {
+			base = testServer
+		}
+		testServer.creds.once.Do(func() {
+			testServer.creds.sessionCookie, testServer.creds.bearerToken = bootstrapAdminCredentials(t, base)
+		})
+		testServer.SessionCookie = testServer.creds.sessionCookie
+		testServer.BearerToken = testServer.creds.bearerToken
+		return testServer.SessionCookie
+	}
+
+	// Isolated server: reuse if already bootstrapped.
+	if testServer.BearerToken != "" {
+		return testServer.SessionCookie
+	}
+	testServer.SessionCookie, testServer.BearerToken = bootstrapAdminCredentials(t, testServer)
+	return testServer.SessionCookie
+}
+
+// bootstrapAdminCredentials runs the full first-run setup + login + token mint
+// flow and returns (sessionCookie, bearerToken).
+func bootstrapAdminCredentials(t *testing.T, testServer *TestServer) (string, string) {
 	t.Helper()
 
 	// Step 1: Complete initial setup
@@ -395,9 +514,7 @@ func CreateBearerToken(t *testing.T, testServer *TestServer) string {
 		t.Fatal("Empty bearer token received")
 	}
 
-	testServer.BearerToken = tokenResult.Token
-	testServer.SessionCookie = sessionCookie
-	return testServer.SessionCookie
+	return sessionCookie, tokenResult.Token
 }
 
 // makeRequest is a low-level helper for making HTTP requests with optional
@@ -1049,14 +1166,23 @@ func RequireItemTypeID(t *testing.T, itemTypes map[string]int, name string) int 
 // Key Generation Helpers
 // ============================================================================
 
-// shortKey generates a short workspace key (max 10 chars) with a prefix and random suffix.
+// shortKeySeq makes generated workspace keys unique for the lifetime of the
+// test binary. A shared server accumulates every test's workspaces, so the old
+// random 0-9999 suffix collided long before the suite finished.
+var shortKeySeq atomic.Uint64
+
+// shortKey generates a short workspace key (max 10 chars) with a prefix and a
+// process-unique base36 suffix.
 func shortKey(prefix string) string {
-	// Ensure we have room for at least 4 random digits
-	maxPrefixLen := 6
-	if len(prefix) > maxPrefixLen {
-		prefix = prefix[:maxPrefixLen]
+	// Leave 5 chars for the suffix so the total stays within the 10-char cap.
+	if len(prefix) > 5 {
+		prefix = prefix[:5]
 	}
-	return fmt.Sprintf("%s%d", prefix, mathrand.Intn(10000)) //nolint:gosec // G404: test helper, crypto random not needed
+	suffix := strings.ToUpper(strconv.FormatUint(shortKeySeq.Add(1), 36))
+	if len(suffix) > 5 {
+		suffix = suffix[len(suffix)-5:]
+	}
+	return strings.ToUpper(prefix) + suffix
 }
 
 // ============================================================================

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
-  i18n: { locale: 'en' },
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key, params = {}) => {
     const translations = {
       'items.storyPoints': 'Story Points',
@@ -51,6 +51,33 @@ describe('WorkItemRow SLA', () => {
 });
 
 describe('WorkItemRow item type icon', () => {
+  test('uses localized catalogs instead of canonical joined names', () => {
+    render(WorkItemRow, {
+      props: {
+        item: {
+          id: 42,
+          workspace_id: 7,
+          title: 'Localized item',
+          status_id: 8,
+          status_name: 'Review',
+          priority_id: 9,
+          priority_name: 'Urgent',
+          item_type_id: 10,
+          item_type_name: 'Request',
+        },
+        statuses: [{ id: 8, name: 'Review', display_name: 'Prüfung' }],
+        priorities: [{ id: 9, name: 'Urgent', display_name: 'Dringend' }],
+        itemTypes: [{ id: 10, name: 'Request', display_name: 'Anfrage' }],
+        showStatus: true,
+        showPriority: true,
+      },
+    });
+
+    expect(screen.getByText('Prüfung')).toBeInTheDocument();
+    expect(screen.getByTestId('work-item-priority-42')).toHaveTextContent('Dringend');
+    expect(screen.getByTestId('work-item-type-icon-42')).toHaveAttribute('title', 'Anfrage');
+  });
+
   test('renders the server-provided type icon when the workspace catalog omits the type', () => {
     render(WorkItemRow, {
       props: {

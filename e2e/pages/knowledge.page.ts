@@ -312,12 +312,11 @@ export class KnowledgePage {
   }
 
   /**
-   * Confirm a move by pressing Enter instead of clicking the button
-   * (WI-203). After a destination is picked, focus sits in the picker
-   * input with its dropdown closed, so Enter bubbles up to the Modal's
-   * onSubmit hook rather than being consumed by the picker.
+   * Submit from the picker using the modal shortcut. Bare Enter belongs
+   * to the combobox, even when its dropdown is closed.
    */
-  async confirmMoveWithEnter(workspaceId: string, pageId: number) {
+  async confirmMoveWithShortcut(workspaceId: string, pageId: number) {
+    await expect(this.page.locator('#page-move-picker')).toHaveAttribute('aria-expanded', 'false');
     const moveResponse = this.page.waitForResponse(
       (res) =>
         res.request().method() === 'POST' &&
@@ -327,7 +326,9 @@ export class KnowledgePage {
         res.ok(),
       { timeout: 10000 },
     );
-    await this.page.locator('#page-move-picker').press('Enter');
+    await this.page.locator('#page-move-picker').press(
+      process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter'
+    );
     await moveResponse;
   }
 

@@ -114,3 +114,95 @@ func TestEvaluateConditionsValidatorsOnlyBinding(t *testing.T) {
 		t.Fatalf("allowed = false, want true (message %q)", msg)
 	}
 }
+
+func TestConditionMissingFieldCannotMatchRegex(t *testing.T) {
+	t.Parallel()
+	service := NewConditionService(nil, nil, nil)
+	item := BuildItemContextFromItem(&models.Item{CustomFieldValues: map[string]any{"21": nil, "22": ""}}, nil)
+	for _, tc := range []struct {
+		field string
+		want  bool
+	}{
+		{"priority", false}, {"priority_id", false}, {"unknown", false}, {"21", false}, {"22", true},
+	} {
+		got, err := service.evaluateCondition(t.Context(), conditionRow{
+			ConditionType: models.ConditionTypeFieldValue,
+			Config:        `{"field_identifier":"` + tc.field + `","pattern":".*"}`,
+		}, 1, item)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %t, %v; want %t", tc.field, got, err, tc.want)
+		}
+	}
+}
+
+// TestEvaluateConditionUserIs pins the user_is condition: the current user must
+// be the user referenced by the configured field (assignee, creator, ...).
+func TestEvaluateConditionUserIs(t *testing.T) {
+	service := NewConditionService(nil, nil, NewScriptEngine())
+
+	tests := []struct {
+		name    string
+		config  string
+		userID  int
+		item    map[string]any
+		want    bool
+		wantErr bool
+	}{
+		{
+			name:   "current user is assignee",
+			config: `{"source":"assignee"}`,
+			userID: 9,
+			item:   map[string]any{"creator_id": 7, "assignee_id": 9},
+			want:   true,
+		},
+		{
+			name:   "current user is not assignee",
+			config: `{"source":"assignee"}`,
+			userID: 7,
+			item:   map[string]any{"creator_id": 7, "assignee_id": 9},
+			want:   false,
+		},
+		{
+			name:   "current user is creator",
+			config: `{"source":"creator"}`,
+			userID: 7,
+			item:   map[string]any{"creator_id": 7, "assignee_id": 9},
+			want:   true,
+		},
+		{
+			name:   "missing referenced user fails closed",
+			config: `{"source":"assignee"}`,
+			userID: 9,
+			item:   map[string]any{"creator_id": 7},
+			want:   false,
+		},
+		{
+			name:    "invalid config errors",
+			config:  `{`,
+			userID:  9,
+			item:    map[string]any{"assignee_id": 9},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := service.evaluateCondition(context.Background(), conditionRow{
+				ConditionType: models.ConditionTypeUserIs,
+				Config:        tc.config,
+			}, tc.userID, tc.item)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("evaluateCondition: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("allowed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

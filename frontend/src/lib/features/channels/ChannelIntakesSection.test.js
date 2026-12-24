@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key) => key,
 }));
 

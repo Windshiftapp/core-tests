@@ -69,7 +69,7 @@ const EMAIL_CHANNEL = {
   },
 };
 
-describe('ChannelConfigModal email enable failure', () => {
+describe('ChannelConfigModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.update.mockResolvedValue({});
@@ -77,6 +77,39 @@ describe('ChannelConfigModal email enable failure', () => {
     mocks.getAll.mockResolvedValue([]);
     mocks.intakesList.mockResolvedValue([]);
     mocks.workspacesLoad.mockResolvedValue([]);
+  });
+
+  it.each([
+    ['collections', [7], 'workspaces', []],
+    ['workspaces', [7], 'workspaces', [7]],
+    ['all', [], 'all', undefined],
+  ])('saves %s webhook scope without expanding delivery', async (scope, ids, expected, selected) => {
+    const channel = {
+      id: 6,
+      name: 'Outbound events',
+      type: 'webhook',
+      direction: 'outbound',
+      status: 'disabled',
+      config: {
+        webhook_url: 'https://example.org/events',
+        webhook_scope_type: scope,
+        webhook_workspace_ids: ids,
+      },
+    };
+    render(ChannelConfigModal, {
+      props: { isOpen: true, channel, onClose: vi.fn(), onSave: vi.fn() },
+    });
+
+    const options = await screen.findAllByRole('radio');
+    expect(options.filter((option) => option.checked).map((option) => option.value)).toEqual([
+      expected,
+    ]);
+    await fireEvent.click(screen.getByTestId('dialog-confirm'));
+    await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledTimes(1));
+    const [, config] = mocks.updateConfig.mock.calls[0];
+    expect(config.webhook_scope_type).toBe(expected);
+    expect(config.webhook_workspace_ids).toEqual(selected);
+    expect(config).not.toHaveProperty('webhook_collection_ids');
   });
 
   it('surfaces the server error when enabling an email channel without an intake', async () => {

@@ -25,12 +25,12 @@ test.describe("Board quick-add workspace scope", () => {
 		const firstColumn = page.getByTestId("board-column").first();
 		await firstColumn.getByTestId(/^board-column-add-/).click();
 
-		await page.getByTestId("quick-add-workspace").click();
+		await page.getByTestId("create-workspace-chip").click();
 		await expect(
-			page.getByTestId(`quick-add-workspace-option-${currentWorkspace.id}`),
+			page.getByTestId(`create-workspace-name-${currentWorkspace.id}`),
 		).toBeVisible();
 		await expect(
-			page.getByTestId(`quick-add-workspace-option-${otherWorkspace.id}`),
+			page.getByTestId(`create-workspace-name-${otherWorkspace.id}`),
 		).toHaveCount(0);
 	});
 });

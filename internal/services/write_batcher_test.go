@@ -510,6 +510,16 @@ func TestActivityTrackerFlushesOneUpdatePerStableKey(t *testing.T) {
 	if err := tracker.FlushPendingActivities(); err != nil {
 		t.Fatalf("flush activity updates: %v", err)
 	}
+	flushed, err := tracker.GetUserActivity(1)
+	if err != nil {
+		t.Fatalf("get flushed activity: %v", err)
+	}
+	if visits := flushed.WorkspaceVisits; len(visits) != 1 || visits[0].WorkspaceID != 2 || visits[0].VisitCount != 100 {
+		t.Errorf("flushed workspace visits = %+v, want workspace 2 with 100 visits", visits)
+	}
+	if views := flushed.ItemActivities[ActivityView]; len(views) != 1 || views[0].ItemID != 3 || views[0].ActivityCount != 100 {
+		t.Errorf("flushed item views = %+v, want item 3 with 100 views", views)
+	}
 	var visitCount, activityCount int
 	if err := db.QueryRow(`SELECT visit_count FROM user_workspace_visits WHERE user_id = 1 AND workspace_id = 2`).Scan(&visitCount); err != nil {
 		t.Fatalf("query workspace visit count: %v", err)

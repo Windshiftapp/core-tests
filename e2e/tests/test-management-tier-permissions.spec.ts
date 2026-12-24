@@ -78,6 +78,12 @@ test.describe('test management tiers vs permissions', () => {
 			]);
 			const { workspaceId, sessionsByLabel } = fixture;
 			const editor = sessionsByLabel.editor;
+			const created = await request.post(`/api/v2/workspaces/${workspaceId}/test-cases`, {
+				headers: SEC_FETCH,
+				data: { title: `Read-only steps ${suffix}` },
+			});
+			expect(created.status()).toBe(201);
+			const { id } = (await created.json()).data;
 
 			await editor.page.goto(`/workspaces/${workspaceId}/tests`);
 			await expect(editor.page.getByTestId('test-folder-all')).toBeVisible({
@@ -86,6 +92,14 @@ test.describe('test management tiers vs permissions', () => {
 			await expect(
 				editor.page.getByTestId('test-case-create-button'),
 			).toHaveCount(0);
+			await expect(editor.page.getByTestId('test-folder-create')).toHaveCount(0);
+			await expect(editor.page.getByTestId('workspace-tests-sidebar')).toBeVisible();
+			await expect(editor.page.getByTestId(`test-case-row-${id}`)).toBeVisible();
+			await expect(editor.page.getByTestId(`test-case-row-${id}`)).not.toHaveAttribute('draggable', 'true');
+			await expect(editor.page.getByTestId(`test-case-actions-${id}`)).toHaveCount(0);
+			await editor.page.getByTestId(`test-case-steps-${id}`).click();
+			await expect(editor.page.getByTestId('test-steps-back')).toBeVisible();
+			await expect(editor.page.getByTestId('test-step-create-button')).toHaveCount(0);
 		} finally {
 			if (fixture) await disposeGatedWorkspace(request, fixture);
 		}

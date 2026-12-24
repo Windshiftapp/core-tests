@@ -10,7 +10,7 @@ import (
 )
 
 func TestMCP_CreateItemPersistsCustomFieldValues(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	w := SeedWorld(t, server)
 	session := dialMCP(t, server)
@@ -35,7 +35,7 @@ func TestMCP_CreateItemPersistsCustomFieldValues(t *testing.T) {
 }
 
 func TestMCP_CreateItemRejectsInvalidCustomFieldValue(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	w := SeedWorld(t, server)
 	session := dialMCP(t, server)

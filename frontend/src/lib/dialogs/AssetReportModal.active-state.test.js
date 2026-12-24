@@ -10,19 +10,22 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../api/channels.js', () => ({
   assetReports: { update: mocks.update, create: vi.fn() },
-  requestTypes: { getForChannel: vi.fn().mockResolvedValue([]), getFields: vi.fn().mockResolvedValue([]) },
-}))
+  requestTypes: {
+    getForChannel: vi.fn().mockResolvedValue([]),
+    getFields: vi.fn().mockResolvedValue([]),
+  },
+}));
 
 vi.mock('../api/assets.js', () => ({
   assetSets: { getAll: mocks.getAssetSets },
-}))
+}));
 
 vi.mock('../api/configuration.js', () => ({
   itemTypes: { getAll: mocks.getItemTypes },
-}))
+}));
 
 vi.mock('../api/workspaces.js', () => ({
-  workspaces: { getAll: mocks.getWorkspaces },
+  workspaces: { getPage: mocks.getWorkspaces },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
@@ -30,19 +33,12 @@ vi.mock('../stores/i18n.svelte.js', () => ({
 }));
 
 import AssetReportModal from './AssetReportModal.svelte';
-import { assetReports, requestTypes } from '../api/channels.js';
-import { assetSets } from '../api/assets.js';
-import { itemTypes } from '../api/configuration.js';
-import { workspaces } from '../api/workspaces.js';
-
-
-
 
 beforeEach(() => {
   mocks.update.mockReset().mockResolvedValue({});
   mocks.getAssetSets.mockReset().mockResolvedValue([{ id: 2, name: 'Inventory' }]);
   mocks.getItemTypes.mockReset().mockResolvedValue([]);
-  mocks.getWorkspaces.mockReset().mockResolvedValue([]);
+  mocks.getWorkspaces.mockReset().mockResolvedValue({ data: [] });
 });
 
 afterEach(() => {

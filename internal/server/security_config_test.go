@@ -67,6 +67,20 @@ func TestResolveSecurityConfig(t *testing.T) {
 			noDiagCodes:   []string{"PROXY_AUTO_DETECTED", "NO_HTTPS"},
 		},
 		{
+			name: "explicit USE_PROXY=false with https BASE_URL - suppresses auto-detect",
+			cfg: Config{
+				BaseURL:          "https://example.com",
+				UseProxy:         false,
+				UseProxyExplicit: true,
+			},
+			wantProxy:     false,
+			wantAutoProxy: false,
+			wantHosts:     "example.com",
+			wantPort:      "443",
+			wantDiagCodes: []string{"PROXY_EXPLICIT", "NO_HTTPS"},
+			noDiagCodes:   []string{"PROXY_AUTO_DETECTED"},
+		},
+		{
 			name:          "no BASE_URL, no AllowedHosts - warning",
 			cfg:           Config{},
 			wantDiagCodes: []string{"NO_BASE_URL", "NO_HTTPS"},

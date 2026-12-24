@@ -42,6 +42,15 @@ const PUBLIC_PORTAL_BUDGET: RouteBudget = {
   warmBytes: 128 * 1024,
 };
 
+const AUTHENTICATED_PORTAL_BUDGET: RouteBudget = {
+  ...PUBLIC_PORTAL_BUDGET,
+  // The portal experience read is the authorized addition; customer-access
+  // status belongs to the sign-in modal, which an authenticated visit keeps
+  // closed.
+  coldRequests: 9,
+  warmRequests: 9,
+};
+
 const PUBLIC_FORM_BUDGET: RouteBudget = {
   // branding, setup/status, auth/me, and the form bootstrap. Branding is the
   // public theme lookup added with the theme-header work.
@@ -73,7 +82,7 @@ function normalizeAPIPath(rawUrl: string): string | null {
 // - the collection hierarchy re-reads its base page when the store refreshes
 // - the test-case link cache re-batches after an invalidation
 function isReconciledDuplicate(path: string): boolean {
-  if (path === '/api/notifications?limit=100&offset=0') return true;
+  if (path === '/api/v2/notifications?page_size=100') return true;
   if (path.startsWith('/api/v2/links/batch?')) return true;
   return (
     path.startsWith('/api/v2/items?') &&
@@ -538,12 +547,25 @@ test.describe('Frontend API request budgets (WI-689)', () => {
         authenticated ? 'portal-authenticated' : 'portal-anonymous',
         `/portal/${slug}`,
         { testId: 'portal-page', readyAttribute: true },
-        PUBLIC_PORTAL_BUDGET
+        authenticated ? AUTHENTICATED_PORTAL_BUDGET : PUBLIC_PORTAL_BUDGET
       );
 
       const bootstrapPath = `/api/portal/${slug}/bootstrap`;
       expect(result.cold.requests.filter((path) => path === bootstrapPath)).toHaveLength(1);
       expect(result.warm.requests.filter((path) => path === bootstrapPath)).toHaveLength(1);
+      if (authenticated) {
+        const experiencePath = `/api/v2/portal/${slug}/experience`;
+        for (const measurement of [result.cold, result.warm]) {
+          expect(
+            measurement.requests.filter((requestPath) => requestPath === experiencePath)
+          ).toHaveLength(1);
+          expect(
+            measurement.requests.filter((requestPath) =>
+              requestPath.startsWith('/api/v2/customer-access/')
+            )
+          ).toHaveLength(0);
+        }
+      }
     });
   }
 

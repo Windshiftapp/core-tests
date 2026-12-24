@@ -90,7 +90,7 @@ func TestTimeWorklogPatchClearsItemLinkWithExplicitNull(t *testing.T) {
 }
 
 func TestTimeWorklogPatchPreservesOmittedTimestamps(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	regional := MakeAuthRequest(t, server, http.MethodPut, "/users/1/regional-settings", map[string]any{
 		"timezone": "Europe/Zurich",

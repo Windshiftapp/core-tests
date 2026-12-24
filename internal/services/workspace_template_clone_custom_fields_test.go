@@ -8,6 +8,24 @@ import (
 	"windshift/internal/repository"
 )
 
+func TestCascadingTemplateCloneRequiresValidLeaf(t *testing.T) {
+	t.Parallel()
+	def := repository.TemplateCustomFieldDef{
+		FieldType: "cascading_select",
+		Options:   `{"next_id":4,"require_child":true,"items":[{"id":1,"label":"Sales"},{"id":2,"label":"EU","parent_id":1},{"id":3,"label":"Support"}]}`,
+	}
+	for _, value := range []any{1, 2.5, "4"} {
+		if got, keep := acceptTemplateCustomFieldValue(def, value); keep || got != nil {
+			t.Fatalf("invalid selection %v copied as %v", value, got)
+		}
+	}
+	for value, want := range map[string]int{"2": 2, "3": 3} {
+		if got, keep := acceptTemplateCustomFieldValue(def, value); !keep || got != want {
+			t.Fatalf("selection %s copied as %v, want %d", value, got, want)
+		}
+	}
+}
+
 // Custom fields that reference workspace-scoped entities, or cross-workspace
 // items, cannot survive a workspace clone. The strict copy policy drops them
 // rather than writing an id that is invalid or belongs to the source workspace.

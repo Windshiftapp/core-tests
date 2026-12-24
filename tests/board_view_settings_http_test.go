@@ -3,6 +3,7 @@ package tests
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -175,11 +176,12 @@ func TestBoardViewSettingsHTTPContract(t *testing.T) {
 	})
 
 	t.Run("workspace scope toggles workspace nav ids", func(t *testing.T) {
-		put := MakeAuthRequest(t, server, http.MethodPut, base, map[string]any{
-			"view_settings": map[string]any{"enabled_views": []string{"board", "agents", "pages"}},
+		views := []string{"board", "agents", "pages", "tests"}
+		patch := MakeAuthRequest(t, server, http.MethodPatch, base, map[string]any{
+			"view_settings": map[string]any{"enabled_views": views},
 		})
-		defer put.Body.Close()
-		AssertStatusCode(t, put, http.StatusOK)
+		defer patch.Body.Close()
+		AssertStatusCode(t, patch, http.StatusOK)
 
 		get := MakeAuthRequest(t, server, http.MethodGet, base, nil)
 		defer get.Body.Close()
@@ -192,11 +194,11 @@ func TestBoardViewSettingsHTTPContract(t *testing.T) {
 			} `json:"data"`
 		}
 		DecodeJSON(t, get, &config)
-		if config.Data.ViewSettings.EnabledViews == nil || len(*config.Data.ViewSettings.EnabledViews) != 3 {
-			t.Fatalf("workspace nav settings = %+v, want [board agents pages]", config.Data.ViewSettings)
+		if got := config.Data.ViewSettings.EnabledViews; got == nil || !slices.Equal(*got, views) {
+			t.Fatalf("workspace nav settings = %+v, want %v", config.Data.ViewSettings, views)
 		}
 
-		// Test-management entries are not toggleable anywhere.
+		// Individual links are not valid navigation overrides.
 		testEntry := MakeAuthRequest(t, server, http.MethodPut, base, map[string]any{
 			"view_settings": map[string]any{"enabled_views": []string{"board", "test-cases"}},
 		})

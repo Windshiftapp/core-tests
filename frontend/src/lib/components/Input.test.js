@@ -69,4 +69,23 @@ describe("standard form controls", () => {
 		await fireEvent.change(select, { target: { value: "parallel" } });
 		expect(onchange).toHaveBeenCalledWith("parallel", expect.any(Event));
 	});
+
+	// The deprecated ring-opacity utility is a no-op in Tailwind v4 and
+	// tailwind-merge dropped the ring color when both classes were present,
+	// leaving inputs with the default currentColor focus ring.
+	test("standard form controls keep the design-system focus ring color", () => {
+		render(Input, { props: { dataTestid: "ring-input" } });
+		render(Textarea, { props: {} });
+		render(NativeSelect, { props: { options: [] } });
+
+		const controls = [
+			document.querySelector('[data-testid="ring-input"]'),
+			document.querySelector("textarea"),
+			document.querySelector("select"),
+		];
+		for (const control of controls) {
+			expect(control.className).toContain("focus:ring-[var(--ds-border-focused)]");
+			expect(control.className).not.toContain("ring-opacity-50");
+		}
+	});
 });

@@ -26,6 +26,22 @@ describe('OpenUI widget library', () => {
     expect(result.meta?.errors ?? []).toEqual([]);
   });
 
+  it('parses a LineChart with a second-series object argument', () => {
+    const parser = createParser(widgetLibrary.toJSONSchema());
+    const result = parser.parse(
+      `root = Card([LineChart("a = 1", "created_at", "week", "", 1000, "count", "item", "Opened", { query: "a = 2", field: "completed_at", label: "Closed" })])`
+    );
+    expect(result.meta?.errors ?? []).toEqual([]);
+  });
+
+  it('parses a chart with per-group drill-down links', () => {
+    const parser = createParser(widgetLibrary.toJSONSchema());
+    const result = parser.parse(
+      `root = Card([PieChart("a = 1", "priority", "", 1000, "count", "", 8, false, "item", "fanout", [{ label: "High", query: "priority = \\"High\\"" }])])`
+    );
+    expect(result.meta?.errors ?? []).toEqual([]);
+  });
+
   it('reports an unknown component without throwing', () => {
     const parser = createParser(widgetLibrary.toJSONSchema());
     const result = parser.parse('root = Wibble("x")');

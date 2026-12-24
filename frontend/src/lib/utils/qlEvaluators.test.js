@@ -33,7 +33,7 @@ const assets = [
     status_name: 'Active',
     asset_type_name: 'Server',
     created_at: '2025-01-01T00:00:00.000Z',
-    custom_field_values: { owner: 'Ada' },
+    custom_field_values: { owner: 'Ada', '123': 'Ada' },
   },
   {
     id: 12,
@@ -71,6 +71,7 @@ describe.each([
       ['comparisons and boolean operations', 'status = "Active" AND title ~ "server"', [11]],
       ['lists', 'type IN ("Server", "Desktop")', [11]],
       ['null checks', 'cf_owner IS NOT NULL', [11]],
+      ['numeric custom field id', 'cfid_123 = "Ada"', [11]],
       ['functions', 'created < endOfDay()', [11, 12]],
     ],
     errorLabel: 'Asset QL Error:',

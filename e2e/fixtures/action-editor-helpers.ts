@@ -1,4 +1,4 @@
-import { type APIRequestContext, type Page, expect } from './context-path';
+import { type APIRequestContext, expect, type Page } from './context-path';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:8080';
 const defaultHeaders = { 'Sec-Fetch-Site': 'same-origin' };
@@ -77,7 +77,27 @@ export async function openActionEditor(page: Page, workspaceId: number, actionId
 export async function selectNodeByType(page: Page, nodeType: string) {
   const node = page.getByTestId(`action-node-${nodeType}`).first();
   await expect(node).toBeVisible();
-  await node.click();
+  await node.getByTestId('action-node-header').click();
+}
+
+export async function executeActionFromUI(
+  page: Page,
+  actionID: number,
+  itemID: number,
+  itemTitle: string
+) {
+  const actionCard = page.getByTestId(`action-card-${actionID}`);
+  await expect(actionCard).toBeVisible();
+  await actionCard.getByTestId('action-test').click();
+  await page.getByTestId('item-picker-trigger').click();
+  const searchInput = page.getByTestId('action-test-item-search');
+  await expect(searchInput).toBeVisible();
+  await searchInput.fill(itemTitle);
+  const itemOption = page.getByTestId(`action-test-item-${itemID}`);
+  await expect(itemOption).toBeVisible();
+  await itemOption.click();
+  await page.getByTestId('action-test-execute').click();
+  await expect(page.getByTestId('action-test-execute')).toHaveCount(0);
 }
 
 /**

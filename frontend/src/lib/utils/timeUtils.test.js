@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { addMinutesToTime, createDurationSync, durationToString, listIanaTimezones, minutesBetweenTimes, parseDuration } from './timeUtils.js';
+import {
+  addMinutesToTime,
+  durationToString,
+  listIanaTimezones,
+  minutesBetweenTimes,
+  parseDuration,
+  parseWholeMinutes,
+} from './timeUtils.js';
 
 describe('listIanaTimezones', () => {
   afterEach(() => {
@@ -71,6 +78,46 @@ describe('parseDuration', () => {
   });
 });
 
+describe('parseWholeMinutes', () => {
+  test('accepts every documented form as whole minutes', () => {
+    expect(parseWholeMinutes('2h')).toBe(120);
+    expect(parseWholeMinutes('30m')).toBe(30);
+    expect(parseWholeMinutes('1h30m')).toBe(90);
+    expect(parseWholeMinutes('2h 15m')).toBe(135);
+    expect(parseWholeMinutes('1d')).toBe(480);
+    expect(parseWholeMinutes('3d 4h')).toBe(1680);
+    expect(parseWholeMinutes('0.5h')).toBe(30);
+    expect(parseWholeMinutes(' 2H ')).toBe(120);
+  });
+
+  test('rejects sub-minute and partial matches', () => {
+    expect(parseWholeMinutes('0.5m')).toBeNull();
+    expect(parseWholeMinutes('90ms')).toBeNull();
+    expect(parseWholeMinutes('2h!30m')).toBeNull();
+    expect(parseWholeMinutes('1h30')).toBeNull();
+    expect(parseWholeMinutes('2')).toBeNull();
+    // Whitespace may separate tokens but never split a number.
+    expect(parseWholeMinutes('1 30m')).toBeNull();
+  });
+
+  test('accepts fractional units that land on a whole minute', () => {
+    expect(parseWholeMinutes('4.1h')).toBe(246);
+    expect(parseWholeMinutes('1.5h')).toBe(90);
+    expect(parseWholeMinutes('0.1h')).toBe(6);
+    // 0.01h is 0.6 minutes, not a whole minute.
+    expect(parseWholeMinutes('0.01h')).toBeNull();
+  });
+
+  test('returns 0m as zero rather than null so callers can reject it', () => {
+    expect(parseWholeMinutes('0m')).toBe(0);
+  });
+
+  test('returns null for empty input', () => {
+    expect(parseWholeMinutes('')).toBeNull();
+    expect(parseWholeMinutes(null)).toBeNull();
+  });
+});
+
 describe('durationToString', () => {
   test('formats minutes-only', () => {
     expect(durationToString(30)).toBe('30m');
@@ -138,46 +185,5 @@ describe('minutesBetweenTimes', () => {
     expect(minutesBetweenTimes('23:00', '01:00')).toBe(120);
     expect(minutesBetweenTimes('23:59', '00:00')).toBe(1);
     expect(minutesBetweenTimes('09:00', '09:00')).toBe(24 * 60);
-  });
-});
-
-describe('createDurationSync', () => {
-  test('guard runs the callback once and reports idle afterwards', () => {
-    const sync = createDurationSync();
-    expect(sync.isUpdating()).toBe(false);
-
-    let ran = 0;
-    sync.guard(() => {
-      ran++;
-      // While the guard is active, isUpdating must report true so a
-      // nested guard call is a no-op.
-      expect(sync.isUpdating()).toBe(true);
-    });
-    expect(ran).toBe(1);
-    expect(sync.isUpdating()).toBe(false);
-  });
-
-  test('nested guard calls are suppressed', () => {
-    const sync = createDurationSync();
-    let outer = 0;
-    let inner = 0;
-    sync.guard(() => {
-      outer++;
-      sync.guard(() => {
-        inner++;
-      });
-    });
-    expect(outer).toBe(1);
-    expect(inner).toBe(0);
-  });
-
-  test('guard resets isUpdating even when callback throws', () => {
-    const sync = createDurationSync();
-    expect(() => {
-      sync.guard(() => {
-        throw new Error('boom');
-      });
-    }).toThrow('boom');
-    expect(sync.isUpdating()).toBe(false);
   });
 });

@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getHierarchy, getLevelCounts, preferencesState } = vi.hoisted(() => ({
+const { getHierarchy, getManyAncestors, getLevelCounts, preferencesState } = vi.hoisted(() => ({
+  getManyAncestors: vi.fn(),
   getHierarchy: vi.fn(),
   getLevelCounts: vi.fn(),
   preferencesState: { viewState: {} },
@@ -51,7 +51,7 @@ vi.mock('../../stores/workspaceDataStore.svelte.js', () => ({
   },
 }));
 vi.mock('../../api/items.js', () => ({
-  items: { getHierarchy, getLevelCounts },
+  items: { getHierarchy, getLevelCounts, getManyAncestors },
 }));
 vi.mock('../../stores/collectionPreferences.svelte.js', () => {
   const scopeId = (ws, col) => (col ? `collection-${col}` : `workspace-${ws ?? 'global'}`);
@@ -80,12 +80,14 @@ vi.mock('../../stores/workspaceGradient.svelte.js', () => ({
     backgroundStyle: '',
     contextVars: '',
     glassStyle: () => '',
+    tableStyle: () => '',
     glassTextStyle: '',
     glassSubtleTextStyle: '',
   }),
   loadWorkspaceGradient: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key, params = {}) => {
     const strings = {
       'collectionHierarchy.selectLevel': 'Select hierarchy level',
@@ -112,6 +114,8 @@ vi.mock('../../stores/i18n.svelte.js', () => ({
 vi.mock('./SubFilterBar.svelte', () => import('./EmptyBacklogChild.svelte'));
 vi.mock('../../dialogs/TestCaseViewModal.svelte', () => import('./EmptyBacklogChild.svelte'));
 
+import { clearVirtualAnchors } from '../../virtualization/scrollRestoration';
+import { virtualEnvironment } from '../../virtualization/virtualEnvironment.js';
 import CollectionTree from './CollectionTree.svelte';
 import { collectionTreeStore } from './collectionTreeStoreMock.svelte.js';
 
@@ -139,12 +143,15 @@ function rowIndent(testId) {
 }
 
 beforeEach(() => {
+  clearVirtualAnchors();
+  collectionTreeStore.getBoardConfiguration = vi.fn().mockResolvedValue(null);
   getHierarchy.mockResolvedValue([]);
   getLevelCounts.mockResolvedValue([]);
 });
 
 afterEach(() => {
   cleanup();
+  clearVirtualAnchors();
   localStorage.clear();
   collectionTreeStore.items = [];
   collectionTreeStore.itemsPagination = null;
@@ -159,12 +166,123 @@ afterEach(() => {
   collectionTreeStore.levelCountsLoading = false;
   collectionTreeStore.hierarchyLevel = null;
   collectionTreeStore.effectiveSubFilterQL = '';
+  collectionTreeStore.filteredTree = false;
+  collectionTreeStore.subFilterQL = '';
+  getManyAncestors.mockReset();
   preferencesState.viewState = {};
   getHierarchy.mockReset();
   getLevelCounts.mockReset().mockResolvedValue([]);
 });
 
 describe('CollectionTree hierarchy loading', () => {
+  it('shows shared ancestors once as context and removes the path with the final match', async () => {
+    collectionTreeStore.filteredTree = true;
+    collectionTreeStore.subFilterQL = 'label = "ready"';
+    collectionTreeStore.hierarchyLevel = 1;
+    collectionTreeStore.items = [item(3, 2), item(4, 2)];
+    getManyAncestors.mockResolvedValue([{ item_id: 3, ancestors: [item(1, null), item(2, 1)] }]);
+    render(CollectionTree, { props: { workspaceId: 1 } });
+    expect(await screen.findByTestId('tree-row-1')).toHaveAttribute('data-context', 'true');
+    expect(screen.getByTestId('tree-row-2')).toHaveAttribute('data-context', 'true');
+    expect(rowIndent('tree-row-3')).toBe('3rem');
+    expect(rowIndent('tree-row-4')).toBe('3rem');
+    expect(getManyAncestors).toHaveBeenCalledExactlyOnceWith([3], expect.anything());
+    expect(getHierarchy).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByTestId('tree-expand-2'));
+    expect(screen.queryByTestId('tree-row-3')).not.toBeInTheDocument();
+    collectionTreeStore.items = [];
+    await waitFor(() => expect(screen.queryByTestId('tree-row-1')).not.toBeInTheDocument());
+  });
+
+  it('does not bridge a hidden parent or reuse a previous filter response', async () => {
+    collectionTreeStore.filteredTree = true;
+    collectionTreeStore.subFilterQL = 'label = "ready"';
+    collectionTreeStore.hierarchyLevel = 1;
+    collectionTreeStore.items = [item(3, 2)];
+    let resolveOld;
+    getManyAncestors
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce([{ item_id: 6, ancestors: [item(4, null)] }]);
+    render(CollectionTree, { props: { workspaceId: 1 } });
+    await waitFor(() => expect(getManyAncestors).toHaveBeenCalledTimes(1));
+    collectionTreeStore.items = [item(6, 5)];
+    await waitFor(() => expect(getManyAncestors).toHaveBeenCalledTimes(2));
+    resolveOld([{ item_id: 3, ancestors: [item(2, null)] }]);
+    await waitFor(() => expect(screen.getByTestId('tree-row-6')).toBeVisible());
+    expect(screen.queryByTestId('tree-row-4')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tree-row-2')).not.toBeInTheDocument();
+  });
+
+  function renderVirtualTree(height) {
+    const environment = virtualEnvironment({ height });
+    collectionTreeStore.getBoardConfiguration.mockResolvedValue({
+      list_columns: [{ field_identifier: 'title', field_type: 'system', display_order: 1 }],
+    });
+    collectionTreeStore.items = Array.from({ length: 1000 }, (_, index) => item(index + 1, null));
+    const view = render(CollectionTree, {
+      props: { workspaceId: 1 },
+      context: environment.context,
+    });
+    return { environment, view };
+  }
+
+  it.each([undefined, false])(
+    'keeps virtualization automatic without a toggle when the saved preference is %s',
+    async (savedPreference) => {
+      preferencesState.viewState = {
+        'workspace-1': { tree: { virtualize_rows: savedPreference } },
+      };
+      const { environment, view } = renderVirtualTree(480);
+      try {
+        await screen.findByTestId('tree-row-1');
+        expect(screen.queryByTestId('virtualize-rows')).not.toBeInTheDocument();
+        expect(screen.getAllByTestId(/^tree-row-/).length).toBeLessThanOrEqual(30);
+        environment.scrollTo(24000);
+        await waitFor(() => expect(screen.queryByTestId('tree-row-1')).not.toBeInTheDocument());
+        expect(screen.getAllByTestId(/^tree-row-/).length).toBeLessThanOrEqual(30);
+      } finally {
+        view.unmount();
+        environment.destroy();
+      }
+    }
+  );
+
+  it('suppresses only the first logical row border, including after scrolling away and back', async () => {
+    const { environment, view } = renderVirtualTree(96);
+    try {
+      await screen.findByTestId('tree-row-1');
+      expect(screen.getByTestId('tree-row-1').style.borderTopWidth).toBe('0px');
+      expect(screen.getByTestId('tree-row-2').style.borderTopWidth).not.toBe('0px');
+      environment.scrollTo(24000);
+      await waitFor(() => expect(screen.queryByTestId('tree-row-1')).not.toBeInTheDocument());
+      expect(screen.getAllByTestId(/^tree-row-/)[0].style.borderTopWidth).not.toBe('0px');
+      environment.scrollTo(0);
+      await screen.findByTestId('tree-row-1');
+      expect(screen.getByTestId('tree-row-1').style.borderTopWidth).toBe('0px');
+    } finally {
+      view.unmount();
+      environment.destroy();
+    }
+  });
+
+  it('releases mounted rows and their observers when the tree is unmounted', async () => {
+    const { environment, view } = renderVirtualTree(480);
+    try {
+      await screen.findByTestId('tree-row-1');
+      expect(environment.observedNodes).toBeGreaterThan(0);
+      view.unmount();
+      expect(environment.observedNodes).toBe(0);
+      expect(screen.queryAllByTestId(/^tree-row-/)).toHaveLength(0);
+    } finally {
+      environment.destroy();
+    }
+  });
+
   it('renders the level-scoped base rows and nests their eagerly loaded descendants', async () => {
     getHierarchy.mockResolvedValue([
       group(1, [item(20, 1, { has_children: true }), item(21, 1), item(30, 20)]),
@@ -257,7 +375,7 @@ describe('CollectionTree hierarchy loading', () => {
 
     const expanded = await screen.findByTestId('tree-indent-1');
     expect(expanded.getAttribute('style')).toContain(
-      'background-image: linear-gradient(var(--ds-border), var(--ds-border))',
+      'background-image: linear-gradient(var(--ds-border), var(--ds-border))'
     );
 
     await fireEvent.click(screen.getByTestId('tree-expand-1'));
@@ -293,7 +411,7 @@ describe('CollectionTree hierarchy loading', () => {
     render(CollectionTree, { workspaceId: 1 });
 
     const title = await screen.findByTestId('workspace-item-title-1');
-    expect(title.querySelector('span')?.getAttribute('style')).toContain('-webkit-line-clamp: 2');
+    expect(title.querySelector('a')?.classList.contains('line-clamp-2')).toBe(true);
   });
 
   it('offers a per-root Load more when a subtree exceeded the cap', async () => {

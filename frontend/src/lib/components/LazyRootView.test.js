@@ -1,21 +1,37 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stores/i18n.svelte.js', () => ({
   t: (key) =>
     ({
       'common.loading': 'Loading...',
+      'common.reload': 'Reload',
+      'common.retry': 'Retry',
       'errors.failedToLoad': 'Failed to load',
       'errors.NETWORK_ERROR': 'Network error. Please check your connection.',
-      'common.retry': 'Retry',
+      'errors.loadFailedReloadHint': 'A new version may have been deployed. Reload the page to continue.',
     })[key] ?? key,
+}));
+
+// Recovery itself is covered by lazyLoadRecovery.test.js. Here the loader is
+// passed straight through so the component's own states stay observable.
+vi.mock('../utils/lazyLoadRecovery.js', () => ({
+  isBrowserOffline: vi.fn(() => false),
+  loadRootChunk: (load) => load(),
+  reloadPage: vi.fn(),
 }));
 
 import LazyRootView from './LazyRootView.svelte';
 import Spinner from './Spinner.svelte';
+import { isBrowserOffline, reloadPage } from '../utils/lazyLoadRecovery.js';
 
 describe('LazyRootView', () => {
+  beforeEach(() => {
+    vi.mocked(isBrowserOffline).mockReturnValue(false);
+    vi.mocked(reloadPage).mockClear();
+  });
+
   it('delays the loading state until the chunk load is actually slow (WI-1761)', async () => {
     vi.useFakeTimers();
     try {
@@ -55,21 +71,33 @@ describe('LazyRootView', () => {
     expect(screen.queryByTestId('root-view-loading')).not.toBeInTheDocument();
   });
 
-  it('retries a failed route chunk without reloading the application', async () => {
-    const loader = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('chunk unavailable'))
-      .mockResolvedValueOnce({ default: Spinner });
+  it('recovers a failed route chunk by reloading the page', async () => {
+    const loader = vi.fn().mockRejectedValue(new Error('chunk unavailable'));
 
     render(LazyRootView, { loader, label: 'workspace' });
-    expect(await screen.findByTestId('root-view-error')).toHaveTextContent('Failed to load');
+    const errorState = await screen.findByTestId('root-view-error');
 
-    expect(screen.getByTestId('root-view-error').getAttribute('style')).toContain(
-      'color: var(--ds-text)'
+    expect(errorState).toHaveTextContent('Failed to load');
+    expect(errorState).toHaveTextContent('A new version may have been deployed.');
+    expect(errorState.getAttribute('style')).toContain('color: var(--ds-text)');
+
+    // A browser keeps the failed module fetch, so only a reload can request the
+    // chunk again; an in-place retry would silently do nothing.
+    await fireEvent.click(screen.getByTestId('root-view-reload'));
+    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('root-view-retry')).not.toBeInTheDocument();
+  });
+
+  it('names the connection as the cause when the browser is offline', async () => {
+    vi.mocked(isBrowserOffline).mockReturnValue(true);
+
+    render(LazyRootView, {
+      loader: vi.fn().mockRejectedValue(new Error('chunk unavailable')),
+      label: 'workspace',
+    });
+
+    expect(await screen.findByTestId('root-view-error')).toHaveTextContent(
+      'Network error. Please check your connection.'
     );
-    await fireEvent.click(screen.getByTestId('root-view-retry'));
-
-    await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByTestId('root-view-error')).not.toBeInTheDocument());
   });
 });

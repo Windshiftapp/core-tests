@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { APIRequestContext } from "@playwright/test";
+import { createUserViaAPI } from "../fixtures/api-helpers";
+import { request as playwrightRequest, type APIRequestContext } from "../fixtures/context-path";
+import { assignWorkspaceRole } from "../fixtures/role-sessions";
+import { resolveCoreDir } from "./core-path.mjs";
 
 /**
  * Seeds a rich, realistic demo dataset through the production HTTP API for
@@ -140,6 +143,11 @@ function rollPriority(): number {
 
 export interface ReadmeDemoState {
 	cloudWorkspaceId: number;
+	arabicWorkspaceId: number;
+	arabicItemId: number;
+	backgroundImageUrl: string;
+	storyId: number;
+	completedSubtaskId: number;
 	milestoneId: number;
 	pageId: number;
 	testRunId: number;
@@ -197,27 +205,12 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 	const apir = api(request);
 
 	// ─── users ─────────────────────────────────────────────────────────
-	// Accounts created through this endpoint land inactive; activate them so
-	// they appear as assignable users in the UI.
 	const userIds: number[] = [];
-	for (const u of USERS) {
-		try {
-			const created = (await apir.post("/api/users", u)) as { id: number };
-			userIds.push(created.id);
-		} catch {
-			// already exists (re-run against a persistent instance)
-		}
+	for (const { password, ...profile } of USERS) {
+		const user = await createUserViaAPI(request, { ...profile, password_hash: password });
+		userIds.push(user.id);
 	}
-	for (const id of userIds) {
-		await apir.post(`/api/users/${id}/activate`).catch(() => {});
-	}
-	const users = (await apir.get("/api/v2/users?page_size=100")) as Array<{ id: number; username: string }>;
-	for (const u of users) {
-		if (u.username !== "admin") userIds.push(u.id);
-	}
-	const uniqueUserIds = [...new Set(userIds)].filter((id) => id > 1);
-	if (uniqueUserIds.length === 0) throw new Error("readme-demo-seed: no assignable users");
-	const assignee = () => (rng() < 0.85 ? pick(uniqueUserIds) : undefined);
+	const assignee = () => (rng() < 0.85 ? pick(userIds) : undefined);
 
 	// ─── workspaces ────────────────────────────────────────────────────
 	const cloud = (await apir.post("/api/v2/workspaces", {
@@ -230,11 +223,48 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 		key: "ECOM",
 		description: "Online marketplace, shopping cart, payments, and order management",
 	})) as { id: number };
+	const arabic = (await apir.post("/api/v2/workspaces", {
+		name: "فريق المنصة",
+		key: "APP",
+	})) as { id: number };
+	const { getPresetById } = await import(
+		path.join(resolveCoreDir(), "frontend/src/lib/utils/backgroundImages.js")
+	);
+	const liquidColors = getPresetById("abstract-5");
+	const backgroundImageUrl = liquidColors.url;
+	for (const workspace of [cloud, arabic]) {
+		await apir.put(`/api/workspaces/${workspace.id}/homepage/layout`, {
+			sections: [],
+			widgets: [],
+			gradient: 0,
+			applyToAllViews: true,
+			backgroundImageUrl,
+		});
+	}
+	const arabicItem = (await apir.post("/api/v2/items", {
+		workspace_id: arabic.id,
+		title: "إضافة ملخص أسبوعي للإشعارات",
+		description: [
+			"## الهدف",
+			"نريد أن يتمكن كل عضو في الفريق من متابعة أهم التغييرات دون الحاجة إلى قراءة كل إشعار على حدة.",
+			"## معايير القبول",
+			"- عرض المهام الجديدة والتعليقات التي ذُكر فيها المستخدم",
+			"- تجميع التحديثات حسب مساحة العمل",
+			"- السماح للمستخدم باختيار يوم الإرسال ووقته",
+			"## ملاحظات التصميم",
+			"يتضمن كل تحديث رابطًا مباشرًا إلى المهمة، مع إظهار اسم المسؤول وحالة العمل.",
+		].join("\n"),
+		item_type_id: TYPE.story,
+		status_id: STATUS.progress,
+		priority_id: PRIORITY.high,
+		start_date: isoDaysFromNow(-2),
+		due_date: isoDaysFromNow(8),
+	})) as { id: number };
 
 	// ─── planning objects (CLOUD) ──────────────────────────────────────
 	const alpha = (await apir.post(`/api/v2/workspaces/${cloud.id}/milestones`, {
-		name: "CLOUD Alpha Release",
-		description: "Alpha release milestone for Cloud Infrastructure",
+		name: "Edge Platform 2.0",
+		description: "Roll out regional failover and traffic monitoring for the public API.",
 		target_date: dateOnly(21),
 		status: "in-progress",
 	})) as { id: number };
@@ -245,19 +275,19 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 		status: "planning",
 	});
 	const sprint14 = (await apir.post(`/api/v2/workspaces/${cloud.id}/iterations`, {
-		name: "CLOUD Sprint 14",
+		name: "Sprint 14",
 		description: "Current sprint",
 		start_date: dateOnly(-3),
 		end_date: dateOnly(11),
 		status: "active",
 	})) as { id: number };
-	await apir.post(`/api/v2/workspaces/${cloud.id}/iterations`, {
-		name: "CLOUD Sprint 15",
+	const sprint15 = (await apir.post(`/api/v2/workspaces/${cloud.id}/iterations`, {
+		name: "Sprint 15",
 		description: "Next sprint",
 		start_date: dateOnly(11),
 		end_date: dateOnly(25),
 		status: "planned",
-	});
+	})) as { id: number };
 
 	// ─── work items ────────────────────────────────────────────────────
 	async function createItem(workspaceId: number, ws: typeof CLOUD, payload: Record<string, unknown>): Promise<number> {
@@ -325,39 +355,91 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 		}
 	}
 
-	await createHierarchy(cloud.id, CLOUD, 14, true);
+	const { open, progress, done } = STATUS;
+	const { epic, story, subtask, bug } = TYPE;
+	const { high, medium, low, critical } = PRIORITY;
+	const release: [title: string, type: number, status: number, priority: number, start: number, end: number][] = [
+		["Regional failover", epic, progress, high, -7, 15],
+		["Route traffic by region", story, progress, high, -4, 7],
+		["Check replica health", subtask, done, medium, -4, -1],
+		["Test DNS propagation", subtask, progress, medium, -1, 4],
+		["Simulate a zone outage", subtask, open, high, 4, 7],
+		["Drain idle connections", story, open, medium, 2, 10],
+		["Provision standby nodes", story, done, high, -7, -5],
+		["Automate failback", story, open, medium, 7, 11],
+		["Traffic monitoring", epic, progress, medium, -6, 18],
+		["Chart latency by region", story, progress, medium, -3, 5],
+		["Track dropped requests", story, open, high, 2, 9],
+		["Add synthetic probes", story, done, medium, -6, -2],
+		["Tune alert thresholds", story, open, low, 7, 11],
+		["Publish the on-call guide", story, open, medium, 11, 18],
+		["Certificate rotation", epic, progress, high, -5, 20],
+		["Audit expiring certificates", story, done, high, -5, -3],
+		["Automate key renewal", story, progress, medium, -3, 8],
+		["Fix TLS handshake timeout", bug, open, critical, 1, 6],
+		["Verify the trust chain", story, done, medium, -5, -2],
+		["Test rollback in staging", story, open, medium, 11, 17],
+		["Retire the old keys", story, open, low, 17, 20],
+	];
+	let epicId: number | undefined;
+	let storyId: number | undefined;
+	const releaseIds = new Map<string, number>();
+	for (const [index, [title, type, status, priority, start, end]] of release.entries()) {
+		const { id } = (await apir.post("/api/v2/items", {
+			workspace_id: cloud.id,
+			title,
+			item_type_id: type,
+			parent_id: type === epic ? undefined : type === story ? epicId : storyId,
+			status_id: status,
+			priority_id: priority,
+			assignee_id: userIds[index % userIds.length],
+			milestone_ids: [alpha.id],
+			iteration_id: type === epic ? undefined : start < 11 ? sprint14.id : sprint15.id,
+			start_date: isoDaysFromNow(start),
+			due_date: isoDaysFromNow(end),
+		})) as { id: number };
+		releaseIds.set(title, id);
+		if (type === epic) epicId = id;
+		if (type === story) storyId = id;
+	}
 	await createHierarchy(ecom.id, ECOM, 6, false);
 
 	// ─── featured item with discussion ─────────────────────────────────
-	const featured = (await apir.post("/api/v2/items", {
+	async function editor(index: number) {
+		const user = USERS[index];
+		await assignWorkspaceRole(request, userIds[index], cloud.id, "Editor");
+		const session = await playwrightRequest.newContext({ baseURL: process.env.BASE_URL });
+		await api(session).post("/api/auth/login", {
+			email_or_username: user.username,
+			password: user.password,
+		});
+		return session;
+	}
+	await using oliver = await editor(0);
+	await using maya = await editor(1);
+	const featured = (await api(maya).post("/api/v2/items", {
 		workspace_id: cloud.id,
 		title: "Design regional failover for the edge load balancers",
+		parent_id: releaseIds.get("Regional failover"),
 		description: [
-			"## Problem",
-			"The edge load balancers currently fail over within a region only. A regional outage in `us-east-1` last quarter took the public API down for 23 minutes because health checks never promoted the `eu-west-1` pool.",
-			"## Proposal",
-			"- Promote two anycast frontends with shared state via GSLB\n- Drain connections on promotion with a 30s grace period\n- Add synthetic canaries in three regions that exercise promotion weekly",
-			"## Risks",
-			"Session stickiness depends on the shared state store; if replication lag exceeds 2s we will surface stale sessions rather than drop them. We prefer stale-but-alive over downtime.",
+			"The last outage in `us-east-1` took the public API offline for 23 minutes. Route traffic to `eu-west-1` when the primary region fails its health checks.",
+			"## Acceptance criteria",
+			"- Send new requests to the standby region within 30 seconds.",
+			"- Let active connections finish before draining the primary pool.",
+			"- Verify the switch from three regions during the weekly drill.",
 		].join("\n"),
 		item_type_id: TYPE.story,
 		status_id: STATUS.progress,
 		priority_id: PRIORITY.high,
-		assignee_id: uniqueUserIds[0],
+		assignee_id: userIds[0],
 		milestone_ids: [alpha.id],
 		iteration_id: sprint14.id,
+		start_date: isoDaysFromNow(-3),
 		due_date: isoDaysFromNow(9),
 	})) as { id: number };
-	const comments = [
-		"Drafted the GSLB config — the promotion path is deterministic now, but the drain grace period needs a knob per frontend.",
-		"Can we reuse the synthetic canaries from the storage team? They already run in three regions and publish to the same alerting topic.",
-		"Good call. Let's fold their canary bundle in and keep the game day on the calendar for the Thursday after next.",
-];
-	for (const content of comments) {
-		await apir.post(`/api/v2/items/${featured.id}/comments`, {
-			content,
-		});
-	}
+	const thread = `/api/v2/items/${featured.id}/comments`;
+	await api(oliver).post(thread, { content: "The first staging run switched traffic in 18 seconds. Can we reuse the storage team’s probes for the next drill?" });
+	await api(maya).post(thread, { content: "Yes, they already cover all three regions. I’ll add the results to the latency dashboard." });
 
 	// ─── knowledge pages ───────────────────────────────────────────────
 	const home = (await apir.post(`/api/v2/workspaces/${cloud.id}/pages`, {
@@ -409,7 +491,7 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 	// ─── test management ───────────────────────────────────────────────
 	const folder = (await apir.post(`/api/v2/workspaces/${cloud.id}/test-folders`, {
 		name: "Load Balancer Release",
-		description: "Regression coverage for the Q3 load balancer rollout",
+		description: "Regression coverage for the Edge Platform 2.0 rollout",
 	})) as { id: number };
 	const caseDefs = [
 		{
@@ -456,8 +538,8 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 		}
 	}
 	const plan = (await apir.post(`/api/v2/workspaces/${cloud.id}/test-plans`, {
-		name: "Q3 Edge Release Regression",
-		description: "Full regression pass for the Q3 load balancer release",
+		name: "Edge Platform Regression",
+		description: "Full regression pass for the load balancer release",
 	})) as { id: number };
 	const allCases = (await apir.get(`/api/v2/workspaces/${cloud.id}/test-cases?all=true&page_size=100`)) as Array<{ id: number }>;
 	for (const tc of allCases) {
@@ -469,29 +551,37 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 		plan_id: plan.id,
 	})) as { id: number };
 	const run = (await apir.post(`/api/v2/workspaces/${cloud.id}/test-runs`, {
-		name: "Q3 Edge Release — Regression Pass 1",
+		name: "Edge Platform 2.0 — Regression tests",
 		template_id: template.id,
 		plan_id: plan.id,
-		assignee_id: uniqueUserIds[0],
+		assignee_id: userIds[0],
 	})) as { id: number };
-	const results = (await apir.get(`/api/v2/workspaces/${cloud.id}/test-runs/${run.id}/results`)) as Array<{ id: number }>;
-	const outcomes = ["passed", "passed", "failed", "passed"];
-	for (let i = 0; i < results.length; i++) {
-		const status = outcomes[i % outcomes.length];
-		await apir.patch(`/api/v2/workspaces/${cloud.id}/test-runs/${run.id}/results/${results[i].id}`, {
-			status,
-			actual_result:
-				status === "passed"
-					? "Matches expected behavior"
-					: "p99 latency spiked to 420ms during certificate rotation",
-			notes: status === "failed" ? "Filed CLOUD follow-up for cert rotation regression" : "",
+	const runPath = `/api/v2/workspaces/${cloud.id}/test-runs/${run.id}`;
+	const results = (await apir.get(`${runPath}/results`)) as Array<{ id: number; test_case_id: number }>;
+	const { test_cases } = (await apir.get(`${runPath}/detail`)) as {
+		test_cases: Array<{ id: number; title: string; test_steps: Array<{ id: number }> }>;
+	};
+	for (const result of results) {
+		const testCase = test_cases.find((tc) => tc.id === result.test_case_id)!;
+		const failed = testCase.title === caseDefs[0].title;
+		await apir.patch(`${runPath}/results/${result.id}`, {
+			status: failed ? "failed" : "passed",
+			actual_result: failed ? "TLS handshakes timed out during certificate rotation." : "Matches expected behavior",
 		});
+		for (const [index, step] of testCase.test_steps.entries()) {
+			await apir.patch(`${runPath}/steps/${step.id}`, {
+				status: failed && index === 1 ? "failed" : "passed",
+			});
+		}
 	}
 	// The run detail view only renders recorded results once the run is ended.
 	await apir.post(`/api/v2/workspaces/${cloud.id}/test-runs/${run.id}/end`);
 
 	// ─── roadmap: render start→due-date bars instead of markers ──────
 	await apir.put(`/api/v2/workspaces/${cloud.id}/board-configuration`, {
+		card_fields: ["priority", "due_date"].map((field_identifier, display_order) => ({
+			field_identifier, field_type: "system", display_order,
+		})),
 		roadmap_config: {
 			start_field_id: "start_date",
 			end_field_id: "due_date",
@@ -501,6 +591,11 @@ export async function seedReadmeDemo(request: APIRequestContext): Promise<Readme
 
 	return {
 		cloudWorkspaceId: cloud.id,
+		arabicWorkspaceId: arabic.id,
+		arabicItemId: arabicItem.id,
+		backgroundImageUrl,
+		storyId: releaseIds.get("Route traffic by region")!,
+		completedSubtaskId: releaseIds.get("Check replica health")!,
 		milestoneId: alpha.id,
 		pageId: home.id,
 		testRunId: run.id,

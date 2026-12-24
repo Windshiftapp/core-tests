@@ -9,6 +9,7 @@ test.describe("Personal dashboard background", () => {
 		});
 		await page.goto("/");
 		const homepage = page.getByTestId("homepage");
+		const pane = page.getByTestId("main-content-background");
 		await expect(homepage).toHaveAttribute("data-ready", "true", {
 			timeout: 15_000,
 		});
@@ -32,12 +33,18 @@ test.describe("Personal dashboard background", () => {
 
 		await expect(gradient).toHaveAttribute("aria-pressed", "true");
 		await expect(none).toHaveAttribute("aria-pressed", "false");
-		await expect(homepage).toHaveCSS("background-image", /linear-gradient/);
+		// The shell paints the dashboard appearance on a stationary pane outside
+		// the scrolling surface, so the image is never repainted per scroll frame
+		// (WI-2580).
+		await expect(pane).toHaveCSS("background-image", /linear-gradient/);
+		await expect(pane).toHaveCSS("background-attachment", "scroll");
+		await expect(homepage).toHaveCSS("background-image", "none");
 
 		await page.reload();
 		await expect(homepage).toHaveAttribute("data-ready", "true", {
 			timeout: 15_000,
 		});
-		await expect(homepage).toHaveCSS("background-image", /linear-gradient/);
+		await expect(pane).toHaveCSS("background-image", /linear-gradient/);
+		await expect(homepage).toHaveCSS("background-image", "none");
 	});
 });

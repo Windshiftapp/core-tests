@@ -3,11 +3,15 @@
 package handlers
 
 import (
+	"database/sql"
+	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"windshift/internal/models"
 	"windshift/internal/repository"
+	"windshift/internal/services"
 	"windshift/internal/testutils"
 	"windshift/internal/testutils/mocks"
 )
@@ -604,6 +608,540 @@ func TestExecuteComprehensiveMigration_AttachReturnsConflictOnSourceMismatch(t *
 	}
 	if attachedID != otherID {
 		t.Errorf("Expected workspace assignment unchanged at %d, got %d", otherID, attachedID)
+	}
+}
+
+func TestAssignWorkspaceConfigurationSet_UnassignedWorkspaceRequiresMigration(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	workspaceID := createTestWorkspace(t, tdb, "Unassigned migration", "UAM")
+	sourceTypeID := createMigrationItemType(t, tdb, "Unassigned source", 2)
+	targetTypeID := createMigrationItemType(t, tdb, "Unassigned target", 2)
+	insertTypedItem(t, tdb, workspaceID, sourceTypeID, 1)
+
+	var targetConfigSetID int
+	if err := tdb.QueryRowWrite(`
+		INSERT INTO configuration_sets (name, description, is_default, created_at, updated_at)
+		VALUES ('Restricted target', '', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
+	`).Scan(&targetConfigSetID); err != nil {
+		t.Fatalf("Create target configuration set: %v", err)
+	}
+	if _, err := tdb.Exec(`
+		INSERT INTO configuration_set_item_types (configuration_set_id, item_type_id, created_at)
+		VALUES (?, ?, CURRENT_TIMESTAMP)
+	`, targetConfigSetID, targetTypeID); err != nil {
+		t.Fatalf("Configure target item type: %v", err)
+	}
+
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "PUT", "/workspaces/"+testutils.IntToString(workspaceID)+"/configuration-set", map[string]any{
+		"configuration_set_id": targetConfigSetID,
+	})
+	req.SetPathValue("workspaceId", testutils.IntToString(workspaceID))
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.AssignWorkspaceConfigurationSet, req, nil)
+	rr.AssertStatusCode(http.StatusConflict)
+
+	var assignments int
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM workspace_configuration_sets WHERE workspace_id = ?`, workspaceID).Scan(&assignments); err != nil {
+		t.Fatalf("Read workspace assignment: %v", err)
+	}
+	if assignments != 0 {
+		t.Fatalf("Incompatible unassigned workspace was attached; assignment count = %d", assignments)
+	}
+}
+
+func TestConfigurationSetHandler_Update_UnassignedWorkspaceRequiresMigration(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	workspaceID := createTestWorkspace(t, tdb, "Unassigned update migration", "UUM")
+	sourceTypeID := createMigrationItemType(t, tdb, "Update source", 2)
+	targetTypeID := createMigrationItemType(t, tdb, "Update target", 2)
+	insertTypedItem(t, tdb, workspaceID, sourceTypeID, 1)
+
+	var targetConfigSetID int
+	if err := tdb.QueryRowWrite(`
+		INSERT INTO configuration_sets (name, description, is_default, created_at, updated_at)
+		VALUES ('Update restricted target', '', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
+	`).Scan(&targetConfigSetID); err != nil {
+		t.Fatalf("Create target configuration set: %v", err)
+	}
+	if _, err := tdb.Exec(`
+		INSERT INTO configuration_set_item_types (configuration_set_id, item_type_id, created_at)
+		VALUES (?, ?, CURRENT_TIMESTAMP)
+	`, targetConfigSetID, targetTypeID); err != nil {
+		t.Fatalf("Configure target item type: %v", err)
+	}
+
+	handler := newConfigSetTestHandler(tdb)
+	updated := models.ConfigurationSet{
+		Name:         "Update restricted target",
+		WorkspaceIDs: []int{workspaceID},
+		ItemTypeConfigs: []models.ItemTypeConfig{
+			{ItemTypeID: targetTypeID},
+		},
+	}
+	req := testutils.CreateJSONRequest(t, "PUT", "/api/configuration-sets/"+testutils.IntToString(targetConfigSetID), updated)
+	req.SetPathValue("id", testutils.IntToString(targetConfigSetID))
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.Update, req, nil)
+	rr.AssertStatusCode(http.StatusConflict)
+}
+
+func TestAssignWorkspaceConfigurationSet_ItemTypeWorkflowOverrideRequiresMigration(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	workspaceID := createTestWorkspace(t, tdb, "Override migration", "OM")
+	itemTypeID := createMigrationItemType(t, tdb, "Override type", 2)
+	defaultWorkflowID := createTestWorkflow(t, tdb, "Override default workflow")
+	overrideWorkflowID := createTestWorkflow(t, tdb, "Override item workflow")
+	defaultStatusID := createTestStatus(t, tdb, "Override default status")
+	overrideStatusID := createTestStatus(t, tdb, "Override target status")
+	linkStatusToWorkflow(t, tdb, defaultWorkflowID, defaultStatusID)
+	linkStatusToWorkflow(t, tdb, overrideWorkflowID, overrideStatusID)
+
+	sourceConfigSetID := insertConfigSet(t, tdb, "Override source", defaultWorkflowID)
+	targetConfigSetID := insertConfigSet(t, tdb, "Override target", defaultWorkflowID)
+	attachWorkspaceToConfigSet(t, tdb, workspaceID, sourceConfigSetID)
+	if _, err := tdb.Exec(`
+		INSERT INTO configuration_set_item_types (configuration_set_id, item_type_id, workflow_id, created_at)
+		VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+	`, targetConfigSetID, itemTypeID, overrideWorkflowID); err != nil {
+		t.Fatalf("Configure item-type workflow override: %v", err)
+	}
+	itemID := insertTypedItem(t, tdb, workspaceID, itemTypeID, 1)
+	if _, err := tdb.Exec(`UPDATE items SET status_id = ? WHERE id = ?`, defaultStatusID, itemID); err != nil {
+		t.Fatalf("Set item status: %v", err)
+	}
+
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "PUT", "/workspaces/"+testutils.IntToString(workspaceID)+"/configuration-set", map[string]any{
+		"configuration_set_id": targetConfigSetID,
+	})
+	req.SetPathValue("workspaceId", testutils.IntToString(workspaceID))
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.AssignWorkspaceConfigurationSet, req, nil)
+	rr.AssertStatusCode(http.StatusConflict)
+
+	var body struct {
+		Analysis models.ComprehensiveMigrationAnalysis `json:"analysis"`
+	}
+	rr.AssertJSONResponse(&body)
+	if !body.Analysis.RequiresStatusMigration || len(body.Analysis.StatusMigrations) != 1 {
+		t.Fatalf("Expected item-type workflow status migration, got %+v", body.Analysis.StatusMigrations)
+	}
+	if got := body.Analysis.StatusMigrations[0].ItemTypeID; got == nil || *got != itemTypeID {
+		t.Fatalf("Expected migration for item type %d, got %+v", itemTypeID, got)
+	}
+}
+
+func TestExecuteComprehensiveMigration_AttachRejectsIncompleteMappings(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	workspaceID := createTestWorkspace(t, tdb, "Incomplete migration", "IM")
+	sourceWorkflowID := createTestWorkflow(t, tdb, "Incomplete source workflow")
+	targetWorkflowID := createTestWorkflow(t, tdb, "Incomplete target workflow")
+	sourceStatusID := createTestStatus(t, tdb, "Incomplete source status")
+	targetStatusID := createTestStatus(t, tdb, "Incomplete target status")
+	linkStatusToWorkflow(t, tdb, sourceWorkflowID, sourceStatusID)
+	linkStatusToWorkflow(t, tdb, targetWorkflowID, targetStatusID)
+	sourceConfigSetID := insertConfigSet(t, tdb, "Incomplete source", sourceWorkflowID)
+	targetConfigSetID := insertConfigSet(t, tdb, "Incomplete target", targetWorkflowID)
+	attachWorkspaceToConfigSet(t, tdb, workspaceID, sourceConfigSetID)
+	itemID := insertItem(t, tdb, workspaceID, sourceStatusID, 1)
+
+	handler := newConfigSetTestHandler(tdb)
+	migrationReq := models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: sourceConfigSetID,
+		NewConfigurationSetID: targetConfigSetID,
+		WorkspaceIDs:          []int{workspaceID},
+		AttachAfterMigration:  true,
+	}
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", migrationReq)
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.ExecuteComprehensiveMigration, req, nil)
+	rr.AssertStatusCode(http.StatusConflict)
+
+	var assignedConfigSetID int
+	if err := tdb.QueryRow(`SELECT configuration_set_id FROM workspace_configuration_sets WHERE workspace_id = ?`, workspaceID).Scan(&assignedConfigSetID); err != nil {
+		t.Fatalf("Read assignment: %v", err)
+	}
+	if assignedConfigSetID != sourceConfigSetID {
+		t.Fatalf("Assignment changed to %d, want source %d", assignedConfigSetID, sourceConfigSetID)
+	}
+	var actualStatusID int
+	if err := tdb.QueryRow(`SELECT status_id FROM items WHERE id = ?`, itemID).Scan(&actualStatusID); err != nil {
+		t.Fatalf("Read item status: %v", err)
+	}
+	if actualStatusID != sourceStatusID {
+		t.Fatalf("Item status changed to %d, want %d", actualStatusID, sourceStatusID)
+	}
+}
+
+// WI-2053: an analyzer query failure must fail closed. The compatibility check
+// runs before any write, so a database error surfaces as 500 and the existing
+// workspace assignment is left untouched.
+func TestAssignWorkspaceConfigurationSet_AnalyzerErrorFailsClosed(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	workspaceID := createTestWorkspace(t, tdb, "Analyzer failure", "ANF")
+	sourceTypeID := createMigrationItemType(t, tdb, "Analyzer source type", 2)
+	targetTypeID := createMigrationItemType(t, tdb, "Analyzer target type", 2)
+	sourceWorkflowID := createTestWorkflow(t, tdb, "Analyzer source workflow")
+	targetWorkflowID := createTestWorkflow(t, tdb, "Analyzer target workflow")
+	sourceConfigSetID := insertConfigSet(t, tdb, "Analyzer source set", sourceWorkflowID)
+	targetConfigSetID := insertConfigSet(t, tdb, "Analyzer target set", targetWorkflowID)
+	attachWorkspaceToConfigSet(t, tdb, workspaceID, sourceConfigSetID)
+	insertTypedItem(t, tdb, workspaceID, sourceTypeID, 1)
+	if _, err := tdb.Exec(`
+		INSERT INTO configuration_set_item_types (configuration_set_id, item_type_id, created_at)
+		VALUES (?, ?, CURRENT_TIMESTAMP)
+	`, targetConfigSetID, targetTypeID); err != nil {
+		t.Fatalf("Configure target item type: %v", err)
+	}
+
+	// Drop the table the item-type analyzer reads so its query fails after
+	// setup. This is fault injection for the fail-closed contract, not a
+	// production schema fixture.
+	if _, err := tdb.Exec(`DROP TABLE configuration_set_item_types`); err != nil {
+		t.Fatalf("Drop configuration_set_item_types: %v", err)
+	}
+
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "PUT", "/workspaces/"+testutils.IntToString(workspaceID)+"/configuration-set", map[string]any{
+		"configuration_set_id": targetConfigSetID,
+	})
+	req.SetPathValue("workspaceId", testutils.IntToString(workspaceID))
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.AssignWorkspaceConfigurationSet, req, nil)
+	rr.AssertStatusCode(http.StatusInternalServerError)
+
+	var assignedConfigSetID int
+	if err := tdb.QueryRow(`SELECT configuration_set_id FROM workspace_configuration_sets WHERE workspace_id = ?`, workspaceID).Scan(&assignedConfigSetID); err != nil {
+		t.Fatalf("Read assignment: %v", err)
+	}
+	if assignedConfigSetID != sourceConfigSetID {
+		t.Fatalf("Assignment changed to %d, want source %d", assignedConfigSetID, sourceConfigSetID)
+	}
+}
+
+// WI-2053: a comprehensive-migration analyzer failure must abort before the
+// transaction, leaving the assignment and item data unchanged.
+func TestExecuteComprehensiveMigration_AnalyzerErrorFailsClosed(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	workspaceID := createTestWorkspace(t, tdb, "Execute analyzer failure", "EAF")
+	sourceWorkflowID := createTestWorkflow(t, tdb, "Execute analyzer source workflow")
+	targetWorkflowID := createTestWorkflow(t, tdb, "Execute analyzer target workflow")
+	sourceConfigSetID := insertConfigSet(t, tdb, "Execute analyzer source", sourceWorkflowID)
+	targetConfigSetID := insertConfigSet(t, tdb, "Execute analyzer target", targetWorkflowID)
+	attachWorkspaceToConfigSet(t, tdb, workspaceID, sourceConfigSetID)
+
+	// Drop the table the custom-field analyzer reads so its query fails. This
+	// is fault injection for the fail-closed contract, not a production schema
+	// fixture.
+	if _, err := tdb.Exec(`DROP TABLE screen_fields`); err != nil {
+		t.Fatalf("Drop screen_fields: %v", err)
+	}
+
+	handler := newConfigSetTestHandler(tdb)
+	migrationReq := models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: sourceConfigSetID,
+		NewConfigurationSetID: targetConfigSetID,
+		WorkspaceIDs:          []int{workspaceID},
+		CustomFieldMappings:   []models.CustomFieldMigrationMapping{{FieldID: 1, Action: "keep"}},
+		AttachAfterMigration:  true,
+	}
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", migrationReq)
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.ExecuteComprehensiveMigration, req, nil)
+	rr.AssertStatusCode(http.StatusInternalServerError)
+
+	var assignedConfigSetID int
+	if err := tdb.QueryRow(`SELECT configuration_set_id FROM workspace_configuration_sets WHERE workspace_id = ?`, workspaceID).Scan(&assignedConfigSetID); err != nil {
+		t.Fatalf("Read assignment: %v", err)
+	}
+	if assignedConfigSetID != sourceConfigSetID {
+		t.Fatalf("Assignment changed to %d, want source %d", assignedConfigSetID, sourceConfigSetID)
+	}
+}
+
+// setupMigrationPayloadFixture builds a workspace with a source item type and a
+// target set that allows a different type, so a legitimate migration would need
+// an item-type mapping.
+func setupMigrationPayloadFixture(t *testing.T) (tdb *testutils.TestDB, workspaceID, sourceSetID, targetSetID, sourceTypeID, targetTypeID int) {
+	t.Helper()
+	tdb = testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+
+	workspaceID = createTestWorkspace(t, tdb, "Payload validation", "PV")
+	sourceTypeID = createMigrationItemType(t, tdb, "Payload source type", 2)
+	targetTypeID = createMigrationItemType(t, tdb, "Payload target type", 2)
+	sourceWorkflowID := createTestWorkflow(t, tdb, "Payload source workflow")
+	targetWorkflowID := createTestWorkflow(t, tdb, "Payload target workflow")
+	sourceSetID = insertConfigSet(t, tdb, "Payload source set", sourceWorkflowID)
+	targetSetID = insertConfigSet(t, tdb, "Payload target set", targetWorkflowID)
+	attachWorkspaceToConfigSet(t, tdb, workspaceID, sourceSetID)
+	if _, err := tdb.Exec(`
+		INSERT INTO configuration_set_item_types (configuration_set_id, item_type_id, created_at)
+		VALUES (?, ?, CURRENT_TIMESTAMP)
+	`, targetSetID, targetTypeID); err != nil {
+		t.Fatalf("Configure target item type: %v", err)
+	}
+	insertTypedItem(t, tdb, workspaceID, sourceTypeID, 1)
+	return tdb, workspaceID, sourceSetID, targetSetID, sourceTypeID, targetTypeID
+}
+
+// WI-2055: a mapping whose source type is not used by the workspace is forged
+// and must be rejected before any mutation.
+func TestExecuteComprehensiveMigration_RejectsForgedItemTypeMapping(t *testing.T) {
+	tdb, workspaceID, sourceSetID, targetSetID, _, targetTypeID := setupMigrationPayloadFixture(t)
+
+	forgedTypeID := createMigrationItemType(t, tdb, "Forged type", 2)
+	forged := forgedTypeID
+	migrationReq := models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: sourceSetID,
+		NewConfigurationSetID: targetSetID,
+		WorkspaceIDs:          []int{workspaceID},
+		ItemTypeMappings: []models.ItemTypeMigrationMapping{
+			{FromItemTypeID: &forged, ToItemTypeID: targetTypeID},
+		},
+	}
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", migrationReq)
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.ExecuteComprehensiveMigration, req, nil)
+	rr.AssertStatusCode(http.StatusBadRequest)
+
+	var assigned int
+	if err := tdb.QueryRow(`SELECT configuration_set_id FROM workspace_configuration_sets WHERE workspace_id = ?`, workspaceID).Scan(&assigned); err != nil {
+		t.Fatalf("Read assignment: %v", err)
+	}
+	if assigned != sourceSetID {
+		t.Fatalf("Assignment changed to %d, want source %d", assigned, sourceSetID)
+	}
+}
+
+// WI-2055: duplicate workspace IDs are rejected so a request cannot apply the
+// same remap twice or bypass per-workspace validation.
+func TestExecuteComprehensiveMigration_RejectsDuplicateWorkspaceIDs(t *testing.T) {
+	tdb, workspaceID, sourceSetID, targetSetID, _, _ := setupMigrationPayloadFixture(t)
+
+	migrationReq := models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: sourceSetID,
+		NewConfigurationSetID: targetSetID,
+		WorkspaceIDs:          []int{workspaceID, workspaceID},
+	}
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", migrationReq)
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.ExecuteComprehensiveMigration, req, nil)
+	rr.AssertStatusCode(http.StatusBadRequest)
+}
+
+// WI-2055: workspace IDs must reference real workspaces.
+func TestExecuteComprehensiveMigration_RejectsNonexistentWorkspace(t *testing.T) {
+	tdb, _, sourceSetID, targetSetID, _, _ := setupMigrationPayloadFixture(t)
+
+	migrationReq := models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: sourceSetID,
+		NewConfigurationSetID: targetSetID,
+		WorkspaceIDs:          []int{999999},
+	}
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", migrationReq)
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.ExecuteComprehensiveMigration, req, nil)
+	rr.AssertStatusCode(http.StatusBadRequest)
+}
+
+func TestExecuteComprehensiveMigration_RejectsUnknownCustomFieldAction(t *testing.T) {
+	tdb, workspaceID, sourceSetID, targetSetID, _, _ := setupMigrationPayloadFixture(t)
+
+	migrationReq := models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: sourceSetID,
+		NewConfigurationSetID: targetSetID,
+		WorkspaceIDs:          []int{workspaceID},
+		CustomFieldMappings: []models.CustomFieldMigrationMapping{
+			{FieldID: 424242, Action: "delete"},
+		},
+	}
+	handler := newConfigSetTestHandler(tdb)
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", migrationReq)
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.ExecuteComprehensiveMigration, req, nil)
+	rr.AssertStatusCode(http.StatusBadRequest)
+}
+
+func addRequiredMigrationField(t *testing.T, tdb *testutils.TestDB, targetID int) int {
+	t.Helper()
+	fieldID := createTestCustomField(t, tdb, "Required after assignment", "text")
+	for _, context := range []string{"create", "edit"} {
+		screenID := createTestScreen(t, tdb, "Target "+context)
+		addFieldToScreen(t, tdb, screenID, fieldID, 0, true, "full")
+		if _, err := tdb.Exec(`
+			INSERT INTO configuration_set_screens (configuration_set_id, screen_id, context)
+			VALUES (?, ?, ?)
+		`, targetID, screenID, context); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fieldID
+}
+
+func migrationFieldValues(t *testing.T, tdb *testutils.TestDB, itemID int) sql.NullString {
+	t.Helper()
+	var values sql.NullString
+	if err := tdb.QueryRow(`SELECT custom_field_values FROM items WHERE id = ?`, itemID).Scan(&values); err != nil {
+		t.Fatal(err)
+	}
+	return values
+}
+
+func TestAssignWorkspaceConfigurationSet_RequiredScreenField(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{0, 2} {
+		t.Run(fmt.Sprintf("%d items", count), func(t *testing.T) {
+			tdb := testutils.CreateTestDB(t, true)
+			defer tdb.Close()
+			ws := createTestWorkspace(t, tdb, "Screen change", "SC")
+			workflow := createTestWorkflow(t, tdb, "Shared workflow")
+			status := createTestStatus(t, tdb, "Shared status")
+			linkStatusToWorkflow(t, tdb, workflow, status)
+			source := insertConfigSet(t, tdb, "Source", workflow)
+			target := insertConfigSet(t, tdb, "Target", workflow)
+			attachWorkspaceToConfigSet(t, tdb, ws, source)
+			field := addRequiredMigrationField(t, tdb, target)
+			kept := createTestCustomField(t, tdb, "Shared field", "text")
+			hidden := createTestCustomField(t, tdb, "Source only", "text")
+			sourceScreen := createTestScreen(t, tdb, "Source create")
+			addFieldToScreen(t, tdb, sourceScreen, kept, 0, false, "full")
+			addFieldToScreen(t, tdb, sourceScreen, hidden, 1, false, "full")
+			if _, err := tdb.Exec(`INSERT INTO configuration_set_screens (configuration_set_id, screen_id, context) VALUES (?, ?, 'create')`, source, sourceScreen); err != nil {
+				t.Fatal(err)
+			}
+			var targetScreen int
+			if err := tdb.QueryRow(`SELECT screen_id FROM configuration_set_screens WHERE configuration_set_id = ? AND context = 'create'`, target).Scan(&targetScreen); err != nil {
+				t.Fatal(err)
+			}
+			addFieldToScreen(t, tdb, targetScreen, kept, 1, true, "full")
+			itemType := createMigrationItemType(t, tdb, "Shared type", 2)
+			before := make(map[int]sql.NullString)
+			for n := 1; n <= count; n++ {
+				id := insertTypedItem(t, tdb, ws, itemType, n)
+				values := fmt.Sprintf(`{"%d":"preserved"}`, hidden)
+				if n == 2 {
+					values = fmt.Sprintf(`{"%d":"original","%d":"shared"}`, field, kept)
+				}
+				if _, err := tdb.Exec(`UPDATE items SET status_id = ?, custom_field_values = ? WHERE id = ?`, status, values, id); err != nil {
+					t.Fatal(err)
+				}
+				before[id] = migrationFieldValues(t, tdb, id)
+			}
+
+			h := newConfigSetTestHandler(tdb)
+			analyze := testutils.CreateJSONRequest(t, "GET", fmt.Sprintf("/configuration-sets/%d/analyze-comprehensive-migration?workspace_id=%d", target, ws), nil)
+			analyze.SetPathValue("id", testutils.IntToString(target))
+			var analysis models.ComprehensiveMigrationAnalysis
+			testutils.ExecuteAuthenticatedRequest(t, h.AnalyzeComprehensiveMigration, analyze, nil).AssertStatusCode(http.StatusOK).AssertJSONResponse(&analysis)
+			if analysis.RequiresMigration || analysis.RequiresFieldMigration {
+				t.Errorf("Screen change should require no migration: %+v", analysis.CustomFieldMigrations)
+			}
+			want := []models.CustomFieldMigrationInfo{
+				{FieldID: kept, FieldName: "Shared field", FieldType: "text", ItemCount: count / 2, Action: "keep"},
+				{FieldID: hidden, FieldName: "Source only", FieldType: "text", ItemCount: count / 2, Action: "orphan"},
+			}
+			if !slices.Equal(analysis.CustomFieldMigrations, want) {
+				t.Errorf("Field visibility = %+v, want %+v", analysis.CustomFieldMigrations, want)
+			}
+
+			assign := testutils.CreateJSONRequest(t, "PUT", fmt.Sprintf("/workspaces/%d/configuration-set", ws), map[string]int{"configuration_set_id": target})
+			assign.SetPathValue("workspaceId", testutils.IntToString(ws))
+			testutils.ExecuteAuthenticatedRequest(t, h.AssignWorkspaceConfigurationSet, assign, nil).AssertStatusCode(http.StatusOK)
+			for id, want := range before {
+				if got := migrationFieldValues(t, tdb, id); got != want {
+					t.Errorf("Item %d values changed from %+v to %+v", id, want, got)
+				}
+			}
+			effective, err := h.repo.ResolveEffective(t.Context(), ws, &itemType)
+			if err != nil || effective == nil || effective.ConfigSetID == nil || *effective.ConfigSetID != target {
+				t.Fatalf("Effective config = %+v, %v; want set %d", effective, err, target)
+			}
+			screens := services.NewScreenProvisioningService(tdb.GetDatabase())
+			for context, id := range map[string]*int{"create": effective.CreateScreenID, "edit": effective.EditScreenID} {
+				if id == nil {
+					t.Fatalf("Missing %s screen", context)
+				}
+				fields, err := screens.GetScreenFields(*id)
+				if err != nil || !slices.ContainsFunc(fields, func(f models.ScreenField) bool {
+					return f.FieldType == "custom" && f.FieldIdentifier == testutils.IntToString(field) && f.IsRequired
+				}) {
+					t.Fatalf("%s screen should require field %d, got %+v, %v", context, field, fields, err)
+				}
+			}
+		})
+	}
+}
+
+func TestExecuteComprehensiveMigration_RejectsAddDefault(t *testing.T) {
+	t.Parallel()
+	tdb, ws, source, target, _, _ := setupMigrationPayloadFixture(t)
+	field := addRequiredMigrationField(t, tdb, target)
+	var id int
+	if err := tdb.QueryRow(`SELECT id FROM items WHERE workspace_id = ?`, ws).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	before := migrationFieldValues(t, tdb, id)
+	h := newConfigSetTestHandler(tdb)
+	for _, value := range []any{nil, "Fallback"} {
+		mapping := map[string]any{"field_id": field, "action": "add_default"}
+		if value != nil {
+			mapping["default_value"] = value
+		}
+		req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", map[string]any{
+			"old_configuration_set_id": source, "new_configuration_set_id": target,
+			"workspace_ids": []int{ws}, "custom_field_mappings": []any{mapping},
+		})
+		rr := testutils.ExecuteAuthenticatedRequest(t, h.ExecuteComprehensiveMigration, req, nil)
+		if got := migrationFieldValues(t, tdb, id); got != before {
+			t.Errorf("Legacy payload changed item values from %+v to %+v", before, got)
+		}
+		rr.AssertStatusCode(http.StatusBadRequest)
+	}
+}
+
+func TestExecuteComprehensiveMigration_RequiredScreenFieldWithRemaps(t *testing.T) {
+	t.Parallel()
+	tdb, ws, source, target, fromType, toType := setupMigrationPayloadFixture(t)
+	field := addRequiredMigrationField(t, tdb, target)
+	fromStatus := createTestStatus(t, tdb, "Old status")
+	toStatus := createTestStatus(t, tdb, "New status")
+	var workflow int
+	if err := tdb.QueryRow(`SELECT workflow_id FROM configuration_sets WHERE id = ?`, target).Scan(&workflow); err != nil {
+		t.Fatal(err)
+	}
+	linkStatusToWorkflow(t, tdb, workflow, toStatus)
+	second := insertTypedItem(t, tdb, ws, fromType, 2)
+	if _, err := tdb.Exec(`UPDATE items SET custom_field_values = ? WHERE id = ?`, fmt.Sprintf(`{"%d":"original"}`, field), second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdb.Exec(`UPDATE items SET status_id = ? WHERE workspace_id = ?`, fromStatus, ws); err != nil {
+		t.Fatal(err)
+	}
+	original := migrationFieldValues(t, tdb, second)
+	req := testutils.CreateJSONRequest(t, "POST", "/api/configuration-sets/execute-comprehensive-migration", models.ComprehensiveMigrationRequest{
+		OldConfigurationSetID: source, NewConfigurationSetID: target, WorkspaceIDs: []int{ws}, AttachAfterMigration: true,
+		ItemTypeMappings: []models.ItemTypeMigrationMapping{{FromItemTypeID: &fromType, ToItemTypeID: toType}},
+		StatusMappings:   []models.StatusMigrationMapping{{FromStatusID: &fromStatus, ItemTypeID: &fromType, ToStatusID: toStatus}},
+	})
+	h := newConfigSetTestHandler(tdb)
+	testutils.ExecuteAuthenticatedRequest(t, h.ExecuteComprehensiveMigration, req, nil).AssertStatusCode(http.StatusOK)
+	var migrated int
+	if err := tdb.QueryRow(`
+		SELECT COUNT(*) FROM items i JOIN workspace_configuration_sets w ON w.workspace_id = i.workspace_id
+		WHERE i.workspace_id = ? AND w.configuration_set_id = ? AND i.item_type_id = ? AND i.status_id = ?
+		  AND (i.id = ? OR i.custom_field_values IS NULL)
+	`, ws, target, toType, toStatus, second).Scan(&migrated); err != nil || migrated != 2 {
+		t.Fatalf("Expected both items remapped and missing field preserved, got %d: %v", migrated, err)
+	}
+	if got := migrationFieldValues(t, tdb, second); got != original {
+		t.Fatalf("Existing values changed from %+v to %+v", original, got)
 	}
 }
 

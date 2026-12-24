@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { buildHierarchyLevels, defaultHierarchyLevel } from './hierarchyLevels.js';
 
 describe('buildHierarchyLevels', () => {
+  it('uses item-type overrides for level labels without changing the canonical names', () => {
+    const type = { id: 1, name: 'Request', display_name: 'Anfrage', hierarchy_level: 2 };
+
+    const [level] = buildHierarchyLevels([type], []);
+
+    expect(level.label).toBe('Anfrage');
+    expect(type.name).toBe('Request');
+  });
+
   it('merges item types and counts, skipping sub-tasks', () => {
     const levels = buildHierarchyLevels(
       [

@@ -17,7 +17,7 @@ import (
 // handlers ignored `search` and `success` and silently accepted a malformed
 // `success`, while the legacy handler returned 400.
 func TestAuditLogReadSurfacesShareFilterContract(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	workspaceName := "Audit Read Workspace"
 	CreateTestWorkspace(t, server, workspaceName, shortKey("ARW"))
@@ -79,7 +79,7 @@ func TestAuditLogReadSurfacesShareFilterContract(t *testing.T) {
 // TestAuditLogStreamReadIsAudited covers WI-1901 for the cursor tail: each
 // stream call records who tailed the log, with the cursor and batch size.
 func TestAuditLogStreamReadIsAudited(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	CreateTestWorkspace(t, server, "Audit Stream Workspace", shortKey("ASW"))
 

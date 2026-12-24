@@ -11,7 +11,7 @@ import (
 )
 
 func TestMCP_Diagrams_RoundTrip(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

@@ -172,6 +172,25 @@ describe('map swimlanes — milestones', () => {
 		expect(ordered.map((milestone) => milestone.id)).toEqual([1, 2, 3]);
 	});
 
+	it('orders milestone lanes by the manual position from milestone administration', () => {
+		const ordered = sortMilestonesForLanes([
+			{ id: 50, name: 'GA', target_date: '2026-12-01', position: 1000 },
+			{ id: 51, name: 'Beta', target_date: '2026-11-01', position: 2000 },
+			{ id: 52, name: 'No date', target_date: null, position: 3000 },
+		]);
+		// Position wins over target date, so the undated lane no longer trails.
+		expect(ordered.map((milestone) => milestone.id)).toEqual([50, 51, 52]);
+	});
+
+	it('breaks equal milestone positions with the timeline order', () => {
+		const ordered = sortMilestonesForLanes([
+			{ id: 50, name: 'GA', target_date: '2026-12-01', position: 1000 },
+			{ id: 51, name: 'Beta', target_date: '2026-11-01', position: 1000 },
+			{ id: 52, name: 'No date', target_date: null, position: 1000 },
+		]);
+		expect(ordered.map((milestone) => milestone.id)).toEqual([51, 50, 52]);
+	});
+
 	it('can include empty reference lanes for board drop targets', () => {
 		const lanes = buildSwimlanes({
 			dimension: 'milestone',
@@ -185,6 +204,15 @@ describe('map swimlanes — milestones', () => {
 		});
 		expect(lanes.map((lane) => lane.key)).toEqual(['milestone-51', 'milestone-50']);
 		expect(lanes.every((lane) => lane.count === 0)).toBe(true);
+	});
+
+	it('keeps the timeline order for milestones without a position', () => {
+		const ordered = sortMilestonesForLanes([
+			{ id: 50, name: 'GA', target_date: '2026-12-01' },
+			{ id: 51, name: 'Beta', target_date: '2026-11-01' },
+			{ id: 52, name: 'No date', target_date: null },
+		]);
+		expect(ordered.map((milestone) => milestone.id)).toEqual([51, 50, 52]);
 	});
 
 	it('resolves the primary milestone by earliest target date', () => {

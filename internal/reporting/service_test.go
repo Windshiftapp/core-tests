@@ -46,6 +46,7 @@ func itemFixture(n int) []models.Item {
 	items := make([]models.Item, 0, n)
 	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 	points := 3.0
+	assigneeID := 7
 	for i := 0; i < n; i++ {
 		items = append(items, models.Item{
 			ID:            i + 1,
@@ -54,6 +55,7 @@ func itemFixture(n int) []models.Item {
 			StatusName:    "Open",
 			ItemTypeName:  "Task",
 			AssigneeName:  "Ada",
+			AssigneeID:    &assigneeID,
 			WorkspaceName: "Windshift",
 			CreatedAt:     created,
 			UpdatedAt:     created,
@@ -190,6 +192,9 @@ func TestResolveNormalizesItemRows(t *testing.T) {
 	}
 	if rows[0].Status != "Open" || rows[0].Assignee != "Ada" {
 		t.Fatalf("row = %+v, want the joined display fields", rows[0])
+	}
+	if rows[0].AssigneeID != 7 {
+		t.Fatalf("assignee_id = %d, want the drill-down identity", rows[0].AssigneeID)
 	}
 
 	if len(items.calls) != 1 {

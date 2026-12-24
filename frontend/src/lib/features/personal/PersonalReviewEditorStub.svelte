@@ -5,3 +5,4 @@
 </script>
 
 <div data-testid="stub-review-editor">{content}</div>
+<textarea data-testid="review-editor-input" bind:value={content}></textarea>

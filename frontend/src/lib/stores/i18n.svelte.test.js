@@ -70,3 +70,37 @@ describe('Polish locale registration', () => {
     expect(t('workspaces.workspaces', { count: 3 })).toBe('3 przestrzenie robocze');
   });
 });
+
+describe('Dutch locale registration', () => {
+  beforeEach(async () => {
+    await i18n.setLocale('en');
+  });
+
+  afterEach(() => {
+    document.documentElement.dir = '';
+    document.documentElement.lang = '';
+    localStorage.clear();
+  });
+
+  it('is listed as a supported left-to-right locale', () => {
+    expect(SUPPORTED_LOCALES.find((locale) => locale.code === 'nl')).toEqual({
+      code: 'nl',
+      name: 'Nederlands',
+      direction: 'ltr',
+    });
+  });
+
+  it('loads the Dutch catalog and applies left-to-right document direction', async () => {
+    await i18n.setLocale('nl');
+
+    expect(i18n.locale).toBe('nl');
+    expect(i18n.direction).toBe('ltr');
+    expect(i18n.isRTL).toBe(false);
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(document.documentElement.lang).toBe('nl');
+
+    expect(t('common.save')).toBe('Opslaan');
+    expect(t('common.loading')).toBe('Laden...');
+    expect(t('workspaces.workspaces', { count: 3 })).toBe('3 werkruimten');
+  });
+});

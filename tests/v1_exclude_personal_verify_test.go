@@ -12,7 +12,7 @@ import (
 // WI-1380: the exclude_personal opt-out must hold on every item surface, not
 // only v2 list/search/detail. Today v1 List and v1 GetBatch ignore it.
 func TestV1ExcludePersonalOptOutHonoredOnListAndBatch(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 
 	CreateBearerToken(t, server)

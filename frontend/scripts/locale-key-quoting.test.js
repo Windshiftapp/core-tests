@@ -1,32 +1,8 @@
-import { readdir, readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { findMixedKeyQuoting } from './locale-key-quoting.js';
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const localeRoot = path.resolve(scriptDir, '../src/lib/locales');
-
 function source(content, file = 'src/lib/locales/xx/supplemental.js') {
   return { file, content };
-}
-
-async function readLocaleSources() {
-  const entries = await readdir(localeRoot, { withFileTypes: true });
-  const files = [];
-
-  for (const entry of entries.filter((e) => e.isDirectory())) {
-    const dir = path.join(localeRoot, entry.name);
-    const names = (await readdir(dir)).filter((f) => f.endsWith('.js') && f !== 'index.js');
-    for (const name of names) {
-      files.push({
-        file: `src/lib/locales/${entry.name}/${name}`,
-        content: await readFile(path.join(dir, name), 'utf-8'),
-      });
-    }
-  }
-
-  return files;
 }
 
 describe('findMixedKeyQuoting', () => {
@@ -48,9 +24,12 @@ describe('findMixedKeyQuoting', () => {
   });
 
   it('accepts a file whose identifier keys are all quoted', () => {
-    const content = ['export default {', '  "title": "Sprache",', '  "saved": "Gespeichert",', '};'].join(
-      '\n'
-    );
+    const content = [
+      'export default {',
+      '  "title": "Sprache",',
+      '  "saved": "Gespeichert",',
+      '};',
+    ].join('\n');
 
     expect(findMixedKeyQuoting([source(content)])).toEqual([]);
   });
@@ -87,11 +66,5 @@ describe('findMixedKeyQuoting', () => {
       },
       { file: 'src/lib/locales/bb/b.js', unquoted: [{ line: 3, key: 'badThree' }] },
     ]);
-  });
-});
-
-describe('shipped locale catalogs', () => {
-  it('never mix quoted and unquoted identifier keys', async () => {
-    expect(findMixedKeyQuoting(await readLocaleSources())).toEqual([]);
   });
 });

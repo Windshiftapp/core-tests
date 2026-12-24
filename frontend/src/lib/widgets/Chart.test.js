@@ -132,4 +132,71 @@ describe("Chart pie", () => {
 		const svgText = [...svg.querySelectorAll("text")].map((node) => node.textContent.trim());
 		expect(svgText).toEqual(["60%", "30%", "10%"]);
 	});
+
+	it("links slices and their legend entries when the slice carries an href", () => {
+		render(
+			Chart,
+			{
+				props: {
+					type: "pie",
+					slices: [
+						{ label: "Open", value: 6, href: "/search?raw=open" },
+						{ label: "Done", value: 4 },
+					],
+				},
+			},
+		);
+
+		expect(screen.getByTestId("chart-slice-link-0")).toHaveAttribute(
+			"href",
+			"/search?raw=open",
+		);
+		expect(screen.getByTestId("chart-slice-legend-link-0")).toHaveAttribute(
+			"href",
+			"/search?raw=open",
+		);
+		// 60% is the larger slice, so it sorts first.
+		expect(screen.queryByTestId("chart-slice-link-1")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chart-slice-legend-link-1")).not.toBeInTheDocument();
+	});
+
+	it("keeps a linked slice inside one anchor so clicks reach the route", () => {
+		const { container } = render(
+			Chart,
+			{
+				props: {
+					type: "pie",
+					slices: [{ label: "Open", value: 6, href: "/search?raw=open" }],
+				},
+			},
+		);
+
+		const anchor = container.querySelector('a[href="/search?raw=open"]');
+		expect(anchor?.querySelector("path")).not.toBeNull();
+	});
+});
+
+describe("Chart bar", () => {
+	it("links a bar when its category carries an href", () => {
+		const { container } = render(
+			Chart,
+			{
+				props: {
+					type: "bar",
+					categories: ["Open", "Done"],
+					series: [
+						{ key: "value", label: "Count", color: "#6366f1", values: [3, 1] },
+					],
+					categoryHrefs: ["/search?raw=open", null],
+				},
+			},
+		);
+
+		expect(screen.getByTestId("chart-bar-link-0")).toHaveAttribute(
+			"href",
+			"/search?raw=open",
+		);
+		expect(screen.queryByTestId("chart-bar-link-1")).not.toBeInTheDocument();
+		expect(container.querySelectorAll("rect")).toHaveLength(2);
+	});
 });

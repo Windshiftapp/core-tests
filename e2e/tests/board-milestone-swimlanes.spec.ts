@@ -102,6 +102,30 @@ async function selectMilestoneGrouping(page: Page, firstLaneId: number) {
 }
 
 test.describe("board milestone swimlanes", () => {
+	test("creating from a milestone cell places the card in that lane and column", async ({
+		page,
+		request,
+	}) => {
+		const workspace = await createWorkspaceViaAPI(request, generateWorkspace());
+		try {
+			const milestone = await createMilestone(request, workspace.id, "Launch", "2027-06-01");
+			await page.goto(`/workspaces/${workspace.id}/board`);
+			await selectMilestoneGrouping(page, milestone.id);
+			const lane = page.getByTestId(`board-lane-milestone-${milestone.id}`);
+			const cell = lane.getByTestId("board-column").first();
+			await cell.getByTestId("board-empty-add").click();
+			await expect(page.getByTestId("create-board-destination")).toContainText("Launch");
+			await page.locator("#work-item-title").fill("Prepare release notes");
+			await page.locator("#create-modal-submit").click();
+			await expect(cell).toContainText("Prepare release notes");
+			await page.reload();
+			await expect(cell).toContainText("Prepare release notes");
+		} finally {
+			const deleted = await request.delete(`/api/v2/workspaces/${workspace.id}`, { headers: SEC_FETCH });
+			expect(deleted.status()).toBe(204);
+		}
+	});
+
 	test("groups, assigns, clears and confirms multi-milestone drops", async ({
 		page,
 		request,

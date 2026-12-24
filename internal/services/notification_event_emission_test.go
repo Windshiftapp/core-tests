@@ -1120,7 +1120,7 @@ func TestNotificationEmission_MentionService_IntegrationWithNotificationService(
 // ALL EVENT TYPES COVERAGE TEST
 // ============================================================================
 
-func TestNotificationEmission_AllEventTypesCoverage(t *testing.T) {
+func TestNotificationEmission_ItemAndMentionEventShapes(t *testing.T) {
 	// This test verifies that all 11 event types can be emitted with valid structure
 	db := createNotificationEmissionTestDB(t)
 	defer func() { _ = db.Close() }()

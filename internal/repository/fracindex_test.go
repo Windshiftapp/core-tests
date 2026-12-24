@@ -122,7 +122,11 @@ func previewMoveFracIndex(t *testing.T, db database.Database, movingID int, prev
 		if err != nil {
 			return "", err
 		}
-		return chooseMoveFracIndex(tx, movingID, prev, next, db.GetDriverName())
+		keys, err := chooseMoveFracIndexes(tx, movingID, prev, next, db.GetDriverName(), 1)
+		if err != nil {
+			return "", err
+		}
+		return keys[0], nil
 	})
 	if err != nil {
 		t.Fatalf("preview move frac_index: %v", err)
@@ -312,6 +316,44 @@ func TestGenerateFracIndexForNewItem_ConcurrentNoDuplicates(t *testing.T) {
 			}
 		}
 		t.Fatalf("expected %d unique keys, got %d (duplicate groups: %d)", total, len(seen), dupes)
+	}
+}
+
+func TestMoveItemBlockBetween(t *testing.T) {
+	t.Parallel()
+	db := createFracIndexTestDB(t)
+	ws := createFracIndexTestWorkspace(t, db)
+	insert := func(number int, key string) int {
+		return int(insertItemWithFracIndex(t, db, ws, number, key))
+	}
+	a, hidden, b := insert(1, "0|a0"), insert(2, "0|a1"), insert(3, "0|a2")
+	c, d, e := insert(4, "0|a3"), insert(5, "0|a4"), insert(6, "0|a5")
+	moving := []int{a, c, e}
+	move := func(prev, next *int, expected []int) {
+		t.Helper()
+		owners := map[int]int{a: ws, c: ws, e: ws}
+		for _, neighbor := range []*int{prev, next} {
+			if neighbor != nil {
+				owners[*neighbor] = ws
+			}
+		}
+		if err := MoveItemBlockBetween(t.Context(), db, moving, prev, next, owners); err != nil {
+			t.Fatal(err)
+		}
+		if got := itemIDsByFracIndex(t, db, 0); !slices.Equal(got, expected) {
+			t.Fatalf("got %v, want %v", got, expected)
+		}
+	}
+	move(&b, &d, []int{hidden, b, a, c, e, d})
+	move(nil, &b, []int{hidden, a, c, e, b, d})
+	move(&d, nil, []int{hidden, b, d, a, c, e})
+	stale := map[int]int{a: ws, c: ws + 1, e: ws, b: ws}
+	err := MoveItemBlockBetween(t.Context(), db, moving, nil, &b, stale)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale ownership: got %v, want conflict", err)
+	}
+	if got := itemIDsByFracIndex(t, db, 0); !slices.Equal(got, []int{hidden, b, d, a, c, e}) {
+		t.Fatalf("stale ownership changed order: %v", got)
 	}
 }
 

@@ -16,7 +16,10 @@ vi.mock('../../api/configuration.js', () => ({
   customFields: { getAll: vi.fn() },
 }));
 
-vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key }));
+vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
+  t: (key) => key,
+}));
 vi.mock('../../stores/toasts.svelte.js', () => ({
   surfaceError: vi.fn(),
   errorToast: vi.fn(),

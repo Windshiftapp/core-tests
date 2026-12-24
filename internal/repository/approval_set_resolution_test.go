@@ -9,11 +9,11 @@ import (
 	"windshift/internal/testutils"
 )
 
-// TestResolveForWorkspaceDelegatesToEffectiveConfig pins the approval-set
-// delegation onto the canonical configuration resolution: item-type override
-// on the effective config set, then the config-set-level approval. Personal
-// and unknown workspaces resolve to nil.
-func TestResolveForWorkspaceDelegatesToEffectiveConfig(t *testing.T) {
+// TestResolveForWorkspaceFollowsEffectiveConfig pins the approval-set lookup
+// onto the narrow configuration resolution: item-type override on the effective
+// config set, then the config-set-level approval. Personal and unknown
+// workspaces resolve to nil.
+func TestResolveForWorkspaceFollowsEffectiveConfig(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)
 	defer tdb.Close()
 	ctx := context.Background()

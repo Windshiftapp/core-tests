@@ -1,4 +1,5 @@
 import { expect, type Page } from '../fixtures/context-path';
+import { chooseCalendarDate } from '../helpers/calendar';
 
 /**
  * Page Object for Milestone Management.
@@ -48,7 +49,8 @@ export class MilestonePage {
   }) {
     await this.page.locator(this.nameInput).fill(data.name);
     if (data.target_date) {
-      await this.page.locator(this.targetDateInput).fill(data.target_date);
+      await this.page.getByTestId('milestone-target-date').click();
+      await chooseCalendarDate(this.page, 'milestone-target-date', data.target_date);
     }
     if (data.description) {
       // Milestones edit their description in a Milkdown (ProseMirror) editor.
@@ -122,7 +124,10 @@ export class MilestonePage {
   private async openRowDropdown(name: string) {
     const row = this.findRowByName(name);
     await row.locator('button').last().click();
-    await this.page.locator('button[role="menuitem"]').first().waitFor({ state: 'visible', timeout: 5000 });
+    await this.page
+      .locator('button[role="menuitem"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 5000 });
   }
 
   private async clickMenuItem(text: RegExp | string) {
@@ -155,18 +160,12 @@ export class MilestonePage {
     await this.verifyMilestoneDoesNotExist(name);
   }
 
-  private statusLabel(
-    status: 'planning' | 'in-progress' | 'completed' | 'cancelled'
-  ): string {
+  private statusLabel(status: 'planning' | 'in-progress' | 'completed' | 'cancelled'): string {
     return {
       planning: 'Planning',
       'in-progress': 'In Progress',
       completed: 'Completed',
       cancelled: 'Cancelled',
     }[status];
-  }
-
-  private escapeRegex(s: string): string {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 }

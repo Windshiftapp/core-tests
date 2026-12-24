@@ -72,6 +72,8 @@ test.describe("Board bulk labels", () => {
 			title: generateItem(ws.id, `${suffix}-b`).title,
 		});
 		const labelName = `bulk-created-${suffix}`;
+		const secondLabel = `bulk-next-${suffix}`;
+		const thirdLabel = `bulk-last-${suffix}`;
 
 		// The board must send the selection delta in one bulk request instead of
 		// one PUT per item; the counter proves no per-item fan-out remains.
@@ -113,6 +115,16 @@ test.describe("Board bulk labels", () => {
 			await pickerInput.pressSequentially(labelName);
 			await page.getByTestId("board-bulk-label-picker-create").click();
 			await expect(modal).toContainText(labelName);
+			await expect(pickerInput).toHaveValue("");
+			await expect(page.getByTestId("picker-dropdown")).toBeVisible();
+			await expect(pickerInput).toBeFocused();
+			await pickerInput.pressSequentially(`${secondLabel},${thirdLabel}`);
+			await pickerInput.press("Enter");
+			await expect(modal).toContainText(secondLabel);
+			await expect(modal).toContainText(thirdLabel);
+			await expect(pickerInput).toHaveValue("");
+			await pickerInput.press("Escape");
+			await expect(page.getByTestId("picker-dropdown")).toBeHidden();
 
 			await page.getByTestId("board-bulk-labels-apply").click();
 			await expect(page.getByTestId("toast-message-success")).toContainText(
@@ -136,9 +148,9 @@ test.describe("Board bulk labels", () => {
 			await firstCard.click();
 			await secondCard.click();
 			await page.getByTestId("board-bulk-labels").click();
-			await expect(page.getByTestId("board-bulk-labels-modal")).toContainText(
-				labelName,
-			);
+			for (const name of [labelName, secondLabel, thirdLabel]) {
+				await expect(modal).toContainText(name);
+			}
 		} finally {
 			page.off("request", onRequest);
 			expect((await request.delete(`/api/v2/workspaces/${ws.id}`)).status()).toBe(204);

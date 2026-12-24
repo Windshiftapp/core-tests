@@ -7,7 +7,7 @@ package tests
 import "testing"
 
 func TestMCP_GetItemApprovals_NoHistory(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

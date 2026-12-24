@@ -1,36 +1,38 @@
-import { expect, test } from '../fixtures/context-path';
+import { createWorkspaceViaAPI } from '../fixtures/api-helpers';
+import { test as base, expect } from '../fixtures/context-path';
 import { generateWorkspace } from '../fixtures/test-data';
-import { ItemPage } from '../pages/item.page';
-import { WorkspacePage } from '../pages/workspace.page';
+
+const test = base.extend<{ workspaceId: number }>({
+  workspaceId: async ({ request }, use) => {
+    const workspace = await createWorkspaceViaAPI(request, generateWorkspace('Picker keyboard'));
+    try {
+      await use(workspace.id);
+    } finally {
+      const response = await request.delete(`/api/v2/workspaces/${workspace.id}`, {
+        headers: { 'Sec-Fetch-Site': 'same-origin' },
+      });
+      expect(response.status()).toBe(204);
+    }
+  },
+});
 
 /**
- * WI-445 / WI-455: keyboard flow on the create-item modal's Type and Workspace
- * chips (both `ChipPicker`s whose dropdown is portalled to <body>, outside the
- * modal's focus trap).
+ * WI-445 / WI-455: keyboard flow on the create-item modal's Type, Workspace and
+ * Parent chips (all `ChipPicker`s whose dropdown is portalled to <body>, outside
+ * the modal's DOM subtree but registered with its focus scope).
  *
  *  - WI-445: a closed chip must NOT swallow Tab — Tab moves to the next field.
  *  - WI-455: after SELECTING a value the menu closes; focus must return inside
  *    the modal (to the trigger), so the next Tab continues to the next field
  *    instead of falling onto <body>/the logo behind the modal.
  *
- * Tab while the menu is open is left to native handling by design (selection is
- * via Enter/click), so it is not asserted here.
+ * Open-menu Tab boundaries are covered by modal-overlay-keyboard.spec.ts.
  */
 test.describe('Create-modal picker keyboard flow (WI-445 / WI-455)', () => {
-  let workspacePage: WorkspacePage;
-  let itemPage: ItemPage;
-
-  test.beforeEach(async ({ page }) => {
-    workspacePage = new WorkspacePage(page);
-    itemPage = new ItemPage(page);
-
-    // A second workspace guarantees the Workspace chip has real options.
-    const workspace = generateWorkspace();
-    await workspacePage.createWorkspace(workspace);
-    const workspaceId = await workspacePage.getWorkspaceId(workspace.name);
-
-    await itemPage.gotoWorkspaceBacklog(workspaceId);
-    await page.click('#global-create-button');
+  test.beforeEach(async ({ page, workspaceId }) => {
+    // API setup avoids unrelated workspace-editor navigation and owns cleanup.
+    await page.goto(`/workspaces/${workspaceId}/backlog`);
+    await page.locator('#global-create-button').click();
     const title = page.locator('#work-item-title');
     await expect(title).toBeVisible({ timeout: 5000 });
     // The modal intentionally assigns initial focus after opening. Treat that
@@ -38,13 +40,18 @@ test.describe('Create-modal picker keyboard flow (WI-445 / WI-455)', () => {
     await expect(title).toBeFocused({ timeout: 5000 });
   });
 
-  for (const chip of ['create-type-chip', 'create-workspace-chip']) {
+  // Header order for a work item: type → workspace → parent → close.
+  const nextAfterChip: Record<string, string> = {
+    'create-type-chip': 'create-workspace-chip',
+    'create-workspace-chip': 'create-parent-chip',
+    'create-parent-chip': 'create-modal-close',
+  };
+  const searchableChips = new Set(['create-workspace-chip', 'create-parent-chip']);
+
+  for (const chip of Object.keys(nextAfterChip)) {
     test(`closed ${chip}: Tab moves to the next field (WI-445)`, async ({ page }) => {
       const trigger = page.getByTestId(chip);
-      const next =
-        chip === 'create-type-chip'
-          ? page.getByTestId('create-workspace-chip')
-          : page.getByTestId('create-modal-close');
+      const next = page.getByTestId(nextAfterChip[chip]);
       await trigger.focus();
       await expect(trigger).toBeFocused();
 
@@ -60,7 +67,7 @@ test.describe('Create-modal picker keyboard flow (WI-445 / WI-455)', () => {
       const trigger = page.getByTestId(chip);
       const option = page.getByTestId(`${chip}-option`).first();
       const pickerFocusTarget = page.getByTestId(
-        chip === 'create-workspace-chip' ? `${chip}-search` : `${chip}-listbox`,
+        searchableChips.has(chip) ? `${chip}-search` : `${chip}-listbox`
       );
 
       // A user may open the picker with the pointer and continue from the
@@ -80,11 +87,7 @@ test.describe('Create-modal picker keyboard flow (WI-445 / WI-455)', () => {
 
       // ...and the next Tab keeps focus inside the modal rather than escaping.
       await page.keyboard.press('Tab');
-      const next =
-        chip === 'create-type-chip'
-          ? page.getByTestId('create-workspace-chip')
-          : page.getByTestId('create-modal-close');
-      await expect(next).toBeFocused();
+      await expect(page.getByTestId(nextAfterChip[chip])).toBeFocused();
     });
   }
 });

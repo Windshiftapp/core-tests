@@ -2,6 +2,26 @@ import { describe, expect, it, vi } from 'vitest';
 import { canRunBackgroundSync, isExpectedBackgroundSyncError, onBackgroundSyncAvailable } from './backgroundSync.js';
 
 describe('background sync availability', () => {
+  it('recovers once from offline without requiring a visibility change', () => {
+    const windowRef = new EventTarget();
+    const documentRef = new EventTarget();
+    Object.assign(documentRef, { hidden: false, visibilityState: 'visible' });
+    const navigatorRef = { onLine: true };
+    const callback = vi.fn();
+    const stop = onBackgroundSyncAvailable(callback, {
+      document: documentRef, navigator: navigatorRef, window: windowRef,
+    });
+    try {
+      navigatorRef.onLine = false;
+      windowRef.dispatchEvent(new Event('offline'));
+      navigatorRef.onLine = true;
+      windowRef.dispatchEvent(new Event('online'));
+      windowRef.dispatchEvent(new Event('online'));
+      expect(callback).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
   it('pauses while hidden or offline', () => {
     expect(canRunBackgroundSync({ document: { hidden: true }, navigator: { onLine: true } })).toBe(
       false

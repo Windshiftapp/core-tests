@@ -41,7 +41,7 @@ func requireZero(t *testing.T, code int, stderr string) {
 // the authenticated user. Admin (the bearer-token user) has no items
 // assigned in the seed, so the result is empty by design.
 func TestWSCLI_Task_Mine(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -63,7 +63,7 @@ func TestWSCLI_Task_Mine(t *testing.T) {
 // created every seeded item, so `task created` should return them all
 // (within the requested workspace).
 func TestWSCLI_Task_Created(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -80,7 +80,7 @@ func TestWSCLI_Task_Created(t *testing.T) {
 // filter dimension (status / assignee / type / priority / status-negation)
 // and verifies the resultset matches SeedWorld's expectation.
 func TestWSCLI_Task_List_FilterMatrix(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -141,7 +141,7 @@ func TestWSCLI_Task_List_FilterMatrix(t *testing.T) {
 // TestWSCLI_Task_Get returns the right item by both numeric ID and KEY-NUM
 // shorthand, and includes the transitions expansion.
 func TestWSCLI_Task_Get(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -177,7 +177,7 @@ func TestWSCLI_Task_Get(t *testing.T) {
 // TestWSCLI_Task_Children proves the parent-child relation: setting a parent
 // then listing children returns exactly the dependent rows.
 func TestWSCLI_Task_Children(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -231,7 +231,7 @@ func createItemViaCLI(t *testing.T, ts *TestServer, wsKey, title string, parentI
 // from the parent's workspace number, never the raw DB parent_id) plus the
 // item's children, and a top-level item reports no parent.
 func TestWSCLI_Task_Parent(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -321,7 +321,7 @@ func runWSAs(t *testing.T, ts *TestServer, token string, args ...string) ([]byte
 // a child in Alpha pointing at it while both are open, then Beta is locked
 // down. Bob can view Alpha but holds no role in the now-gated Beta.
 func TestWSCLI_Task_Parent_CrossWorkspaceRedaction(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -372,7 +372,7 @@ func TestWSCLI_Task_Parent_CrossWorkspaceRedaction(t *testing.T) {
 // TestWSCLI_Task_Create makes a new item via CLI and confirms it appears in
 // later listings with the requested fields.
 func TestWSCLI_Task_Create(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -410,7 +410,7 @@ func TestWSCLI_Task_Create(t *testing.T) {
 // TestWSCLI_Task_Edit updates fields on an existing item and confirms the
 // server now reflects the change.
 func TestWSCLI_Task_Edit(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -444,7 +444,7 @@ func TestWSCLI_Task_Edit(t *testing.T) {
 // TestWSCLI_Task_Move performs a workflow transition through the CLI and
 // confirms the target's status changed.
 func TestWSCLI_Task_Move(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -471,7 +471,7 @@ func TestWSCLI_Task_Move(t *testing.T) {
 // TestWSCLI_Task_SetMilestone covers both setting and clearing the milestone
 // assignment via the CLI.
 func TestWSCLI_Task_SetMilestone(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -513,7 +513,7 @@ func TestWSCLI_Task_SetMilestone(t *testing.T) {
 // equivalence checks are out of scope — we only need confidence the
 // formatters wire up to package stdout.
 func TestWSCLI_OutputFormats(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -592,7 +592,7 @@ func assertItemDates(t *testing.T, ts *TestServer, itemID int, due, start, end s
 // the REST v1 typed-DTO update path, which used to drop time.Time date
 // values silently instead of persisting them.
 func TestWSCLI_Task_Dates(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -640,7 +640,7 @@ func TestWSCLI_Task_Dates(t *testing.T) {
 // an item type name (not just a numeric ID) and routes the change through the
 // dedicated change-type endpoint.
 func TestWSCLI_Task_Edit_TypeByName(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 

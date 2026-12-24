@@ -90,8 +90,10 @@ func TestFindAllWithDetails_CompletedSince(t *testing.T) {
 	recentDone := createItem(2, "Recently done", "csn1", doneStatusID)
 	oldDone := createItem(3, "Long ago done", "csn2", doneStatusID)
 
-	recordDoneAt(recentDone, now.AddDate(0, 0, -2))
-	recordDoneAt(oldDone, now.AddDate(0, 0, -30))
+	recentDoneAt := now.AddDate(0, 0, -2)
+	oldDoneAt := now.AddDate(0, 0, -30)
+	recordDoneAt(recentDone, recentDoneAt)
+	recordDoneAt(oldDone, oldDoneAt)
 
 	listIDs := func(cutoff *string) map[int]bool {
 		t.Helper()
@@ -130,6 +132,36 @@ func TestFindAllWithDetails_CompletedSince(t *testing.T) {
 		}
 		if ids[oldDone] {
 			t.Error("long-ago-done item should be excluded by the 7-day window")
+		}
+	})
+
+	// Widget line charts bucket on completed_at, so list rows must carry the
+	// completion timestamp for items whose current status is completed.
+	t.Run("rows carry the completion timestamp", func(t *testing.T) {
+		items, _, err := repo.FindAllWithDetails(ItemListParams{
+			WorkspaceIDs: []int{wsID},
+			Pagination:   PaginationParams{Limit: 100},
+		})
+		if err != nil {
+			t.Fatalf("FindAllWithDetails: %v", err)
+		}
+		completedAt := make(map[int]*time.Time, len(items))
+		for i := range items {
+			completedAt[items[i].ID] = items[i].CompletedAt
+		}
+
+		if got := completedAt[recentDone]; got == nil {
+			t.Fatal("recently-done item CompletedAt = nil, want the recorded transition")
+		} else if diff := got.Sub(recentDoneAt).Abs(); diff > time.Second {
+			t.Fatalf("recently-done item CompletedAt = %v, want %v", got, recentDoneAt)
+		}
+		if got := completedAt[oldDone]; got == nil {
+			t.Fatal("long-ago-done item CompletedAt = nil, want the recorded transition")
+		} else if diff := got.Sub(oldDoneAt).Abs(); diff > time.Second {
+			t.Fatalf("long-ago-done item CompletedAt = %v, want %v", got, oldDoneAt)
+		}
+		if got := completedAt[openItem]; got != nil {
+			t.Fatalf("open item CompletedAt = %v, want nil", got)
 		}
 	})
 }

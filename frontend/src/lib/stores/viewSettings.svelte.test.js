@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api/collections.js', () => ({
   collections: {
-        getBoardConfiguration: vi.fn(),
-      },
+    getBoardConfiguration: vi.fn(),
+  },
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
 
@@ -45,7 +45,9 @@ describe('view settings store', () => {
 
     await viewSettingsStore.load(1, 7);
 
-    expect(collections.getBoardConfiguration).toHaveBeenCalledWith(7, 1);
+    expect(collections.getBoardConfiguration).toHaveBeenCalledWith(7, 1, {
+      signal: expect.any(AbortSignal),
+    });
     expect(viewSettingsStore.enabledViewIds(1, 7)).toEqual(['board', 'list']);
     expect(viewSettingsStore.inherited(1, 7)).toBe(false);
 
@@ -113,7 +115,7 @@ describe('view settings store', () => {
     // Other workspaces keep the everything-enabled fallback until their own
     // lookup resolves.
     expect(viewSettingsStore.enabledNavIds(2)).toEqual(viewSettingsStore.allNavIds);
-    // Test entries are not nav-configurable and never appear in the set.
+    expect(viewSettingsStore.allNavIds).toContain('tests');
     expect(viewSettingsStore.allNavIds).not.toContain('test-cases');
   });
 
@@ -168,7 +170,9 @@ describe('disabled view redirect', () => {
 
   it('ignores non-workspace and unguarded views', async () => {
     const { getDisabledViewRedirect } = await import('../pages/mainAppViewGuard.js');
-    expect(getDisabledViewRedirect({ view: 'workspace-settings-general', params: { id: 1 } }, {})).toBeNull();
+    expect(
+      getDisabledViewRedirect({ view: 'workspace-settings-general', params: { id: 1 } }, {})
+    ).toBeNull();
     expect(getDisabledViewRedirect({ view: 'workspace-agents', params: { id: 1 } }, {})).toBeNull();
     expect(getDisabledViewRedirect({ view: 'workspace-board', params: {} }, {})).toBeNull();
   });
@@ -184,7 +188,9 @@ describe('disabled view redirect', () => {
     // not make its route unreachable. This keeps linked pages from item link
     // panels, notifications, and search working.
     expect(getDisabledViewRedirect({ view: 'workspace-agents', params: { id: 1 } }, {})).toBeNull();
-    expect(getDisabledViewRedirect({ view: 'workspace-analytics', params: { id: 1 } }, {})).toBeNull();
+    expect(
+      getDisabledViewRedirect({ view: 'workspace-analytics', params: { id: 1 } }, {})
+    ).toBeNull();
     expect(getDisabledViewRedirect({ view: 'workspace-pages', params: { id: 1 } }, {})).toBeNull();
     expect(
       getDisabledViewRedirect({ view: 'workspace-pages', params: { id: 1, pageId: 9 } }, {})
@@ -192,7 +198,9 @@ describe('disabled view redirect', () => {
     // Test routes are not guarded either: test entries are not configurable.
     expect(getDisabledViewRedirect({ view: 'test-cases', params: { id: 1 } }, {})).toBeNull();
     // Detail views of a tools entry are not themselves guarded.
-    expect(getDisabledViewRedirect({ view: 'workspace-agent-profile', params: { id: 1 } }, {})).toBeNull();
+    expect(
+      getDisabledViewRedirect({ view: 'workspace-agent-profile', params: { id: 1 } }, {})
+    ).toBeNull();
   });
 
   it('keeps enabled views and redirects disabled ones to the default view', async () => {
@@ -207,7 +215,10 @@ describe('disabled view redirect', () => {
 
     // The disabled map route falls back to the enabled workspace default.
     expect(
-      getDisabledViewRedirect({ view: 'workspace-map', params: { id: 1 } }, { default_view: 'board' })
+      getDisabledViewRedirect(
+        { view: 'workspace-map', params: { id: 1 } },
+        { default_view: 'board' }
+      )
     ).toBe('/workspaces/1/board');
   });
 

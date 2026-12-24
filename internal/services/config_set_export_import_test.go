@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"windshift/internal/database"
 	"windshift/internal/repository"
@@ -32,19 +33,56 @@ type configSetTplTestEnv struct {
 }
 
 func newConfigSetTplTestEnv(t *testing.T) *configSetTplTestEnv {
+	return newConfigSetTplTestEnvWithConns(t, 0)
+}
+
+// newConfigSetTplTestEnvWithConns builds the fixture with an explicit read-pool
+// size. Pass 1 to prove export releases its cursors before the lookup queries.
+func newConfigSetTplTestEnvWithConns(t *testing.T, readConns int) *configSetTplTestEnv {
 	t.Helper()
-	dsn := fmt.Sprintf("file:cstpl-%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := database.NewSQLiteDB(dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+	var tdb *testutils.TestDB
+	if readConns > 0 {
+		tdb = testutils.CreateTestDBWithReadConns(t, true, readConns)
+	} else {
+		tdb = testutils.CreateTestDB(t, true)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Initialize(); err != nil {
-		t.Fatalf("init schema: %v", err)
-	}
+	t.Cleanup(func() { _ = tdb.Close() })
+	db := tdb.GetDatabase()
 	env := &configSetTplTestEnv{t: t, db: db}
 	env.seed()
 	return env
+}
+
+// TestConfigSetExportWithOneReadConnection proves the export's condition,
+// approval and screen hydration loops release their cursors before the
+// reference-name lookups, so a one-connection read pool cannot deadlock.
+func TestConfigSetExportWithOneReadConnection(t *testing.T) {
+	env := newConfigSetTplTestEnvWithConns(t, 1)
+	repo := repository.NewConfigurationSetRepository(env.db)
+	exp := NewConfigSetExportService(env.db, repo)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tpl, err := exp.Export(ctx, env.configSetID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := strings.ReplaceAll(t.Name(), "/", "_")
+	if len(tpl.Payload.ConditionSets) != 1 || len(tpl.Payload.ApprovalSets) != 1 || len(tpl.Payload.Screens) != 1 {
+		t.Fatalf("export payload = %+v", tpl.Payload)
+	}
+	condition := tpl.Payload.ConditionSets[0].TransitionConditions[0].Conditions[0]
+	if condition.Config["role_name"] != prefix+"-Reviewer" {
+		t.Fatalf("condition = %+v", condition)
+	}
+	step := tpl.Payload.ApprovalSets[0].SetStatuses[0].Steps[0]
+	if step.ApproverRoleName != prefix+"-Reviewer" {
+		t.Fatalf("approval step = %+v", step)
+	}
+	fields := tpl.Payload.Screens[0].Fields
+	if len(fields) != 2 || fields[0].CustomFieldName != prefix+"-Severity" || fields[1].FieldIdentifier != "description" {
+		t.Fatalf("screen fields = %+v", fields)
+	}
 }
 
 func (e *configSetTplTestEnv) seed() {

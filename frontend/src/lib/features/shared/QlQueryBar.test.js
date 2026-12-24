@@ -61,6 +61,25 @@ afterEach(() => {
 });
 
 describe('QlQueryBar completion', () => {
+  test('inserts a quoted username for contains and the exact ID for equality', async () => {
+    const field = {
+      name: 'assignee', operators: ['=', '~'], value_type: 'number',
+      value_help: { source: 'users', value_field: 'id' },
+    };
+    for (const [operator, expected] of [['~', '"jo_50"'], ['=', '7']]) {
+      getValues.mockResolvedValueOnce([{ value: 7, label: 'Jo Smith', description: 'jo_50' }]);
+      const onquerychange = vi.fn();
+      const view = render(QlQueryBar, {
+        props: { query: `assignee ${operator} `, mode: 'raw', onquerychange, completionCatalog: { fields: [field] } },
+      });
+      const editor = screen.getByTestId('ql-editor');
+      await fireEvent.focus(editor);
+      await waitFor(() => expect(screen.getByTestId('ql-suggestions')).toHaveTextContent('Jo Smith'));
+      await fireEvent.keyDown(editor, { key: 'Tab' });
+      expect(onquerychange).toHaveBeenCalledWith(`assignee ${operator} ${expected}`);
+      view.unmount();
+    }
+  });
   test('shows matching fields and applies one only when selected', async () => {
     const onquerychange = vi.fn();
     render(QlQueryBar, {

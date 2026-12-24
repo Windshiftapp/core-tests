@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { findForbiddenEntryAssets, findRootShellBudgetViolations, ROOT_SHELL_BUDGET } from '../../../scripts/check-entry-assets.js';
+import {
+  collectStaticClosure,
+  findForbiddenClosureAssets,
+  findForbiddenEntryAssets,
+  findRootShellBudgetViolations,
+  ROOT_SHELL_BUDGET,
+} from '../../../scripts/check-entry-assets.js';
 
 describe('findForbiddenEntryAssets', () => {
   it('accepts a core entry with optional features behind dynamic imports', () => {
@@ -67,5 +73,44 @@ describe('findRootShellBudgetViolations', () => {
       { metric: 'raw', actual: 101, limit: 100 },
       { metric: 'gzip', actual: 51, limit: 50 },
     ]);
+  });
+});
+
+describe('desktop shell static closure', () => {
+  it('detects a transitive sanitizer leak but excludes lazy editors', () => {
+    const files = {
+      './MainApp.js': 'import { sanitize } from "./sanitize.js"; import("./OptionalEditor.js");',
+      './sanitize.js': 'export { sanitize } from "./milkdown-abc.js";',
+      './milkdown-abc.js': 'import "./milkdown-abc.css";',
+      './milkdown-abc.css': '',
+    };
+    const closure = collectStaticClosure(['./MainApp.js'], (asset) => {
+      if (!(asset in files)) throw new Error(`Missing ${asset}`);
+      return files[asset];
+    });
+    expect(closure).toEqual(Object.keys(files));
+    expect(findForbiddenClosureAssets(closure)).toEqual([
+      { name: 'Milkdown', asset: './milkdown-abc.js' },
+      { name: 'Milkdown', asset: './milkdown-abc.css' },
+    ]);
+  });
+
+  it('counts shared dependencies once, terminates cycles, and resolves nested imports', () => {
+    const files = {
+      './MainApp.js': 'import "./nested/one.js"; import "./shared.js";',
+      './nested/one.js': 'import "../shared.js";',
+      './shared.js': 'import "./MainApp.js"; import("./milkdown-abc.js");',
+    };
+    expect(new Set(collectStaticClosure(['./MainApp.js'], (asset) => files[asset]))).toEqual(
+      new Set(Object.keys(files))
+    );
+  });
+
+  it('fails closed on a missing emitted dependency', () => {
+    expect(() =>
+      collectStaticClosure(['./missing.js'], () => {
+        throw new Error('Missing asset');
+      })
+    ).toThrow('Missing asset');
   });
 });

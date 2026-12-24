@@ -1,52 +1,42 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { workspaces } from '../api/workspaces.js';
-import { getAssignableUsers } from '../api/users.js';
-import { iterations } from '../api/milestones.js';
-import { priorities } from '../api/configuration.js';
-import { customerOrganisations, portalCustomers } from '../api/portal.js';
 import { assets } from '../api/assets.js';
-import { milestones as milestonesApi } from '../api/milestones.js';
-
-
-
-
-
-
-
+import { iterations, milestones as milestonesApi } from '../api/planning.js';
+import { getAssignableUsers } from '../api/users.js';
+import { workspaces } from '../api/workspaces.js';
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: {
-        getStatuses: vi.fn(),
-        getProjects: vi.fn(),
-        get: vi.fn(),
-      },
-}))
+    getStatuses: vi.fn(),
+    getProjects: vi.fn(),
+    get: vi.fn(),
+    getPriorities: vi.fn(),
+  },
+}));
 
 vi.mock('../api/users.js', () => ({
   getAssignableUsers: vi.fn(),
-}))
+}));
 
-vi.mock('../api/milestones.js', () => ({
+vi.mock('../api/planning.js', () => ({
   milestones: { getAll: vi.fn() },
   iterations: { getAll: vi.fn() },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../api/configuration.js', () => ({
   priorities: { getAll: vi.fn() },
-}))
+}));
 
 vi.mock('../api/portal.js', () => ({
   portalCustomers: { getAll: vi.fn() },
   customerOrganisations: { getAll: vi.fn() },
-}))
+}));
 
-vi.mock('../api/misc.js', () => ({}))
+vi.mock('../api/misc.js', () => ({}));
 
 vi.mock('../api/assets.js', () => ({
   assets: { getAll: vi.fn() },
 }));
-
 
 const { CollectionEditorOptionsStore } = await import('./collectionEditorOptions.svelte.js');
 
@@ -77,7 +67,7 @@ describe('CollectionEditorOptionsStore', () => {
     const second = store.load(11, 'users');
 
     expect(getAssignableUsers).toHaveBeenCalledTimes(1);
-    expect(getAssignableUsers).toHaveBeenCalledWith(11);
+    expect(getAssignableUsers).toHaveBeenCalledWith(11, { signal: expect.any(AbortSignal) });
 
     resolveRequest([{ id: 1, username: 'workspace-eleven' }]);
     await Promise.all([first, second]);
@@ -98,26 +88,15 @@ describe('CollectionEditorOptionsStore', () => {
     expect(workspaces.getStatuses).toHaveBeenCalledTimes(2);
   });
 
-  it('resolves priorities through each workspace configuration set', async () => {
-    workspaces.get.mockResolvedValue({ id: 11, configuration_set_id: 9 });
-    priorities.getAll.mockResolvedValue([{ id: 4, name: 'Configured' }]);
+  it('loads priorities through the workspace-priorities API', async () => {
+    workspaces.getPriorities.mockResolvedValue([{ id: 4, name: 'Configured' }]);
 
     await store.load(11, 'priorities');
 
-    expect(priorities.getAll).toHaveBeenCalledWith({ configuration_set_id: 9 });
+    expect(workspaces.getPriorities).toHaveBeenCalledWith(11, {
+      signal: expect.any(AbortSignal),
+    });
     expect(store.get(11).priorities).toEqual([{ id: 4, name: 'Configured' }]);
-  });
-
-  it('falls back to the default priorities when a configuration set has none', async () => {
-    const defaultPriorities = [{ id: 5, name: 'Default' }];
-    workspaces.get.mockResolvedValue({ id: 11, configuration_set_id: 9 });
-    priorities.getAll.mockResolvedValueOnce([]).mockResolvedValueOnce(defaultPriorities);
-
-    await store.load(11, 'priorities');
-
-    expect(priorities.getAll).toHaveBeenNthCalledWith(1, { configuration_set_id: 9 });
-    expect(priorities.getAll).toHaveBeenNthCalledWith(2);
-    expect(store.get(11).priorities).toEqual(defaultPriorities);
   });
 
   it('reuses primed workspace-store data without a request', async () => {
@@ -135,7 +114,10 @@ describe('CollectionEditorOptionsStore', () => {
 
   it('refetches a partial planning family as one complete list', async () => {
     const partial = [{ id: 7, name: 'First page' }];
-    const complete = [{ id: 7, name: 'First page' }, { id: 8, name: 'Second page' }];
+    const complete = [
+      { id: 7, name: 'First page' },
+      { id: 8, name: 'Second page' },
+    ];
     milestonesApi.getAll.mockResolvedValue(complete);
     store.prime(11, { milestones: partial }, { milestones: false });
 
@@ -216,10 +198,14 @@ describe('CollectionEditorOptionsStore', () => {
     expect(first).toEqual({ assets: [{ id: 3 }], total: 1 });
     expect(second).toEqual(first);
     expect(assets.getAll).toHaveBeenCalledTimes(1);
-    expect(assets.getAll).toHaveBeenCalledWith(4, {
-      cql: 'status = active',
-      search: 'lap',
-    });
+    expect(assets.getAll).toHaveBeenCalledWith(
+      4,
+      {
+        cql: 'status = active',
+        search: 'lap',
+      },
+      { signal: expect.any(AbortSignal) }
+    );
   });
 
   it('invalidates one option family across every workspace', async () => {
@@ -255,5 +241,18 @@ describe('CollectionEditorOptionsStore', () => {
 
     expect(store.get(11).users).toEqual([]);
     expect(store.get(11).loaded.users).not.toBe(true);
+  });
+
+  it('invalidates one workspace option family without touching another family', async () => {
+    milestonesApi.getAll.mockResolvedValue([{ id: 1, name: 'M' }]);
+    iterations.getAll.mockResolvedValue([{ id: 2, name: 'I' }]);
+
+    await Promise.all([store.load(11, 'milestones'), store.load(11, 'iterations')]);
+
+    store.invalidate(11, 'milestones');
+
+    expect(store.get(11).milestones).toEqual([]);
+    expect(store.get(11).loaded.milestones).toBe(false);
+    expect(store.get(11).iterations).toEqual([{ id: 2, name: 'I' }]);
   });
 });

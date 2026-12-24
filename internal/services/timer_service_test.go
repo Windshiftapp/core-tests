@@ -246,10 +246,7 @@ func TestTimerService_StopActiveForUser_PreservesValidItemLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartTimer: %v", err)
 	}
-	start := time.Now().UTC().Add(-2 * time.Minute).Unix()
-	if _, err := env.db.ExecWrite(`UPDATE active_timers SET start_time_utc = ? WHERE id = ?`, start, timer.ID); err != nil {
-		t.Fatalf("set elapsed time: %v", err)
-	}
+	rewindTimer(t, env, timer.ID, 2*time.Minute)
 	res, err := env.svc.StopActiveForUser(env.userID)
 	if err != nil {
 		t.Fatalf("StopActiveForUser: %v", err)

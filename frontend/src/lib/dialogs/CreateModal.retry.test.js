@@ -15,6 +15,8 @@ const formData = vi.hoisted(() => ({
   item_type_id: 2,
   description: 'before blob:temp after',
   parent_id: null,
+  milestone_ids: [],
+  estimate: '',
 }));
 const pendingDescriptionImages = vi.hoisted(() => [
   { url: 'blob:temp', file: { name: 'screenshot.png' } },
@@ -22,22 +24,22 @@ const pendingDescriptionImages = vi.hoisted(() => [
 
 vi.mock('../api/items.js', () => ({
   items: { create: createItem, update: updateItem },
-}))
+}));
 
 vi.mock('../api/misc.js', () => ({
   attachments: { uploadToItem, getContentUrl },
-}))
+}));
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: { create: vi.fn(), getTemplates: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../api/collections.js', () => ({
   collections: {},
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
-vi.mock('../api/milestones.js', () => ({
+vi.mock('../api/planning.js', () => ({
   milestones: {},
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
@@ -48,27 +50,31 @@ vi.mock('../router.js', () => ({
 }));
 
 vi.mock('../stores/workspaces.svelte.js', () => ({
-  workspacesStore: Object.assign(writable({ loaded: true, regularWorkspaces: [] }), {
+  workspacesStore: Object.assign(
+    writable({ loaded: true, regularWorkspaces: [{ id: 1, name: 'Acme' }] }),
+    {
       add: vi.fn(),
       load: vi.fn(),
-    }),
-}))
+    }
+  ),
+}));
 
 vi.mock('../stores/navigationConfig.svelte.js', () => ({
   shouldNavigateAfterCreate: vi.fn(() => false),
-}))
+}));
 
 vi.mock('../stores/workItemFormStore.svelte.js', async () => {
   // Keep the real store for rendering the form's configured fields, but
   // drive the create flow from the form data this test controls.
-  const { workItemFormStore } = await vi.importActual(
-    '../stores/workItemFormStore.svelte.js'
-  );
+  const { workItemFormStore } = await vi.importActual('../stores/workItemFormStore.svelte.js');
   workItemFormStore.formData = formData;
+  workItemFormStore.availableItemTypes = [{ id: 2, name: 'Task', display_name: 'Task' }];
+  workItemFormStore.configSetLoadedForWorkspace = 1;
+  workItemFormStore.screenFieldsLoadedForKey = '1-2';
   workItemFormStore.pendingDescriptionImages = pendingDescriptionImages;
   workItemFormStore.init = vi.fn();
   workItemFormStore.resetForm = vi.fn();
-  validate: vi.fn(() => true),
+  workItemFormStore.validate = vi.fn(() => true);
   workItemFormStore.getFormData = vi.fn(() => formData);
   return { workItemFormStore };
 });
@@ -76,14 +82,15 @@ vi.mock('../stores/workItemFormStore.svelte.js', async () => {
 vi.mock('../stores/permissions.svelte.js', () => ({
   permissionStore: writable({ userPermissionKeys: new Set() }),
   isSystemAdmin: writable(false),
-}))
+}));
 
 vi.mock('../stores/workspacePermissions.svelte.js', () => ({
   workspacePermissions: {
-      canAdminWorkspace: vi.fn(() => false),
-      hasPermission: vi.fn(() => false),
-      reload: vi.fn(),
-    },
+    canCreate: (id) => id === 1,
+    canAdminWorkspace: vi.fn(() => false),
+    hasPermission: vi.fn(() => false),
+    reload: vi.fn(),
+  },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({ t: (key) => key }));
@@ -91,15 +98,6 @@ vi.mock('../stores/toasts.svelte.js', () => ({ surfaceError: vi.fn(), errorToast
 vi.mock('../utils/createdItemToast.js', () => ({ showCreatedItemToast }));
 
 import CreateModal from './CreateModal.svelte';
-import { items } from '../api/items.js';
-import { attachments } from '../api/misc.js';
-import { workspaces } from '../api/workspaces.js';
-import { collections } from '../api/collections.js';
-import { milestones } from '../api/milestones.js';
-
-
-
-
 
 beforeEach(() => {
   formData.description = 'before blob:temp after';
@@ -127,7 +125,9 @@ async function submit() {
 
 describe('CreateModal committed-item retry', () => {
   test('a failed image upload retries against the created item without a duplicate', async () => {
-    uploadToItem.mockRejectedValueOnce(new Error('upload offline')).mockResolvedValueOnce({ id: 55 });
+    uploadToItem
+      .mockRejectedValueOnce(new Error('upload offline'))
+      .mockResolvedValueOnce({ id: 55 });
 
     render(CreateModal, { props: { isOpen: true, initialType: 'work-item', oncreated } });
 

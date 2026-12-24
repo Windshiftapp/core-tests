@@ -2,13 +2,12 @@ import type { Request } from "@playwright/test";
 import {
 	createItemViaAPI,
 	createWorkspaceViaAPI,
+	listItemTypesViaAPI,
+	listWorkspaceItemTypesViaAPI,
 } from "../fixtures/api-helpers";
-import {
-	type APIRequestContext,
-	expect,
-	test,
-} from "../fixtures/context-path";
+import { type APIRequestContext, expect, test } from "../fixtures/context-path";
 import { generateItem, generateWorkspace } from "../fixtures/test-data";
+import { selectCreateWorkspace } from "../helpers/mobile-workspace";
 
 const SEC_FETCH = { "Sec-Fetch-Site": "same-origin" };
 
@@ -17,12 +16,10 @@ async function configureOptionalCreateFields(
 	workspaceId: number,
 	suffix: string,
 ) {
-	const itemTypesResponse = await request.get("/api/v2/item-types", {
-		headers: SEC_FETCH,
-	});
-	expect(itemTypesResponse.ok()).toBeTruthy();
-	const itemTypes = (await itemTypesResponse.json()).data;
-	const itemTypeId = itemTypes[0]?.id;
+	const itemTypes = await listItemTypesViaAPI(request);
+	const itemTypeId = itemTypes.find(
+		(type: { name: string }) => type.name === "Task",
+	)?.id;
 	expect(itemTypeId).toBeGreaterThan(0);
 
 	const screenResponse = await request.post("/api/screens", {
@@ -51,6 +48,7 @@ async function configureOptionalCreateFields(
 		data: {
 			name: `Mobile optional config ${suffix}`,
 			workspace_ids: [workspaceId],
+			default_item_type_id: itemTypeId,
 			create_screen_id: screen.id,
 			edit_screen_id: screen.id,
 			view_screen_id: screen.id,
@@ -67,7 +65,11 @@ async function configureOptionalCreateFields(
 	expect(configurationResponse.ok()).toBeTruthy();
 	const configuration = await configurationResponse.json();
 
-	return { configurationId: configuration.id, screenId: screen.id };
+	return {
+		configurationId: configuration.id,
+		screenId: screen.id,
+		itemTypeId,
+	};
 }
 
 /**
@@ -85,7 +87,6 @@ test.describe("Mobile surface", () => {
 		tag: "@critical-browser",
 	}, async ({ page }) => {
 		await page.goto("/m");
-
 
 		await expect(page.getByTestId("mobile-shell")).toBeVisible();
 		await expect(page.getByTestId("mobile-nav")).toBeVisible();
@@ -119,7 +120,6 @@ test.describe("Mobile surface", () => {
 		page,
 	}) => {
 		await page.goto("/m");
-
 
 		for (const seg of ["assigned", "watched", "recent"]) {
 			await page.getByTestId(`my-work-segment-${seg}`).click();
@@ -160,7 +160,6 @@ test.describe("Mobile surface", () => {
 
 		await page.goto("/m");
 
-
 		const row = page.locator(`#mobile-item-row-${item.id}`);
 		await expect(row).toBeVisible();
 		await row.click();
@@ -191,7 +190,6 @@ test.describe("Mobile surface", () => {
 	test("search opens from My Work and queries items", async ({ page }) => {
 		await page.goto("/m");
 
-
 		await page.getByTestId("mobile-search-open").click();
 		await expect(page).toHaveURL(/\/m\/search$/);
 		const input = page.getByTestId("mobile-search-input");
@@ -217,12 +215,11 @@ test.describe("Mobile surface", () => {
 	}) => {
 		const workspace = await createWorkspaceViaAPI(
 			request,
-			generateWorkspace("mobile-create"),
+			generateWorkspace(`mobile-create-${Date.now()}`),
 		);
 		const item = generateItem(workspace.id, "mobile-create");
 
 		await page.goto("/m");
-
 
 		// The FAB navigates to the dedicated create route (WI-1327) — a full
 		// page, not a dialog.
@@ -232,17 +229,18 @@ test.describe("Mobile surface", () => {
 		await expect(page.getByTestId("editor-title")).toHaveText("New item");
 		await expect(page.getByTestId("create-title")).toBeVisible();
 
-		await page
-			.getByTestId("create-workspace")
-			.selectOption(String(workspace.id));
+		await selectCreateWorkspace(page, workspace);
 		await page.getByTestId("create-title").fill(item.title);
 		await expect(page.getByTestId("create-type")).not.toHaveValue("");
 		await page.getByTestId("editor-save").click();
 		await expect(page).toHaveURL(/\/m\/items\/\d+/);
 		await expect(page.getByTestId("detail-title")).toHaveText(item.title);
+		await expect(page.getByTestId("mobile-header-title")).toContainText(
+			`${workspace.key}-`,
+		);
 	});
 
-	test("expanded optional fields still allow creating an item", async ({
+	test("create offers only Task and uses its configured optional fields", async ({
 		page,
 		request,
 	}) => {
@@ -262,9 +260,10 @@ test.describe("Mobile surface", () => {
 			await page.goto("/m");
 
 			await page.getByTestId("mobile-create-fab").click();
-			await page
-				.getByTestId("create-workspace")
-				.selectOption(String(workspace.id));
+			await selectCreateWorkspace(page, workspace);
+			const type = page.getByTestId("create-type");
+			await expect(type).toHaveValue(String(configuration.itemTypeId));
+			await expect(type).toHaveText("Task");
 			await page.getByTestId("create-title").fill(item.title);
 
 			// Regression coverage for WI-632: every configured field must remain
@@ -273,9 +272,10 @@ test.describe("Mobile surface", () => {
 			// section — the bar shows them without any expansion step.
 			const propertiesBar = page.getByTestId("create-properties");
 			await expect(propertiesBar).toBeVisible();
-			const dueDate = page.getByTestId("configured-system-end_date");
-			await expect(dueDate).toBeVisible();
-			await dueDate.locator("input").fill("2030-03-30");
+			await page.getByTestId("mobile-end-date-today").click();
+			await expect(
+				page.getByTestId("mobile-end-date-footer-clear"),
+			).toBeVisible();
 
 			await page.getByTestId("editor-save").click();
 			await expect(page).toHaveURL(/\/m\/items\/\d+/);
@@ -292,6 +292,40 @@ test.describe("Mobile surface", () => {
 				})
 				.catch(() => {});
 		}
+	});
+
+	test("create with a picked parent shows the new child under that parent", async ({
+		page,
+		request,
+	}) => {
+		const workspace = await createWorkspaceViaAPI(
+			request,
+			generateWorkspace("mobile-parent"),
+		);
+		const types: { id: number; hierarchy_level: number }[] =
+			await listWorkspaceItemTypesViaAPI(request, workspace.id);
+		const parentType = types.find(
+			(candidate) =>
+				candidate.hierarchy_level >= 0 &&
+				types.some(
+					(child) => child.hierarchy_level === candidate.hierarchy_level + 1,
+				),
+		);
+		if (!parentType) throw new Error("Workspace needs a parent and child type");
+		const parent = await createItemViaAPI(request, workspace.id, {
+			title: `Mobile parent ${workspace.key}`,
+			item_type_id: parentType.id,
+		});
+		await page.goto("/m/new");
+		await selectCreateWorkspace(page, workspace);
+		await page.getByTestId("create-parent-chip").click();
+		await page.getByTestId(`create-parent-option-${parent.id}`).click();
+		await expect(page.getByTestId("create-parent")).toContainText(parent.title);
+		const title = `Mobile child ${workspace.key}`;
+		await page.getByTestId("create-title").fill(title);
+		await page.getByTestId("editor-save").click();
+		await expect(page).toHaveURL(new RegExp(`/m/items/${parent.id}$`));
+		await expect(page.getByTestId("mobile-item-row")).toContainText(title);
 	});
 
 	test("status sheet changes an item's status from the detail", async ({
@@ -311,7 +345,7 @@ test.describe("Mobile surface", () => {
 		await expect(page.getByTestId("mobile-item-detail")).toBeVisible();
 
 		const currentStatus = (
-			await page.getByTestId("detail-status").innerText()
+			(await page.getByTestId("detail-status").textContent()) ?? ""
 		).trim();
 		await page.getByTestId("status-picker-trigger").click();
 
@@ -324,7 +358,7 @@ test.describe("Mobile surface", () => {
 		// Pick the first transition whose status differs from the current one.
 		let target = null;
 		for (let i = 0; i < count; i++) {
-			const name = (await options.nth(i).innerText()).trim();
+			const name = (await options.nth(i).textContent())?.trim();
 			if (name && name !== currentStatus) {
 				target = name;
 				await options.nth(i).click();
@@ -385,10 +419,7 @@ test.describe("Mobile surface", () => {
 		);
 	});
 
-	test("edit page updates title and description", async ({
-		page,
-		request,
-	}) => {
+	test("edit page updates title and description", async ({ page, request }) => {
 		const workspace = await createWorkspaceViaAPI(
 			request,
 			generateWorkspace("mobile-item-edit"),
@@ -637,9 +668,7 @@ test.describe("Mobile surface", () => {
 			await expect(openRow).toBeVisible();
 			await expect(doneRow).toBeVisible();
 			await expect(
-				doneRow
-					.getByTestId("todo-personal-checkbox")
-					.locator(".checkbox-box"),
+				doneRow.getByTestId("todo-personal-checkbox").locator(".checkbox-box"),
 			).toHaveClass(/checked/);
 
 			// The completed-history filter starts collapsed on the phone; expanding
@@ -657,9 +686,7 @@ test.describe("Mobile surface", () => {
 			// Checking the open task off keeps it listed but checked…
 			await openRow.getByTestId("todo-personal-checkbox").click();
 			await expect(
-				openRow
-					.getByTestId("todo-personal-checkbox")
-					.locator(".checkbox-box"),
+				openRow.getByTestId("todo-personal-checkbox").locator(".checkbox-box"),
 			).toHaveClass(/checked/);
 
 			// …and the change persists on the server.
@@ -670,7 +697,7 @@ test.describe("Mobile surface", () => {
 						{ headers: SEC_FETCH },
 					);
 					expect(stateResponse.ok()).toBeTruthy();
-					return ((await stateResponse.json()).data)?.status_id;
+					return (await stateResponse.json()).data?.status_id;
 				})
 				.toBe(3);
 
@@ -704,9 +731,10 @@ test.describe("Mobile surface", () => {
 			generateWorkspace("mobile-title-wrap"),
 		);
 		// 255 is the server's title cap; ~2.5 phone lines at 1.35rem.
-		const longTitle = (
+		const longTitle =
 			"A remarkably long mobile issue title that exceeds a single phone line "
-		).repeat(3).slice(0, 250);
+				.repeat(3)
+				.slice(0, 250);
 		const item = await createItemViaAPI(request, workspace.id, {
 			title: longTitle,
 		});
@@ -768,9 +796,8 @@ test.describe("Mobile surface", () => {
 			await titleField.fill(newTitle);
 			await page.getByTestId("mobile-page-save").click();
 
-			await expect(page.getByTestId("mobile-page-title")).toHaveText(
-				newTitle,
-			);
+			await expect(page.getByTestId("mobile-page-title")).toHaveText(newTitle);
+			await expect(page).toHaveTitle(`${newTitle} - Windshift`);
 			// The saved content still renders the br spelling as a line break.
 			await expect(page.getByTestId("mobile-page-content")).toBeVisible();
 			await expect(
@@ -978,12 +1005,8 @@ test.describe("Mobile surface", () => {
 			expect(summariesRequests).toHaveLength(requestsBeforeFilter);
 		} finally {
 			page.off("request", onRequest);
-			await request
-				.delete(`/api/v2/workspaces/${wsA.id}`)
-				.catch(() => {});
-			await request
-				.delete(`/api/v2/workspaces/${wsB.id}`)
-				.catch(() => {});
+			await request.delete(`/api/v2/workspaces/${wsA.id}`).catch(() => {});
+			await request.delete(`/api/v2/workspaces/${wsB.id}`).catch(() => {});
 		}
 	});
 
@@ -1003,9 +1026,7 @@ test.describe("Mobile surface", () => {
 		});
 
 		await page.goto(`/workspaces/${workspace.id}/items/${item.id}`);
-		await expect(page).toHaveURL(
-			new RegExp(`/m/items/${item.id}$`),
-		);
+		await expect(page).toHaveURL(new RegExp(`/m/items/${item.id}$`));
 		await expect(page.getByTestId("mobile-item-detail")).toBeVisible();
 		await expect(page.getByTestId("detail-title")).toHaveText(itemData.title);
 	});

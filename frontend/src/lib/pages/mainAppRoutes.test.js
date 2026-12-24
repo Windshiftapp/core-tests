@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { getMainAppRouteProps, isMainAppFooterView, MAIN_APP_COMPONENT_LOADERS, MAIN_APP_FOOTER_VIEWS, MAIN_APP_TEST_VIEWS, resolveMainAppRoute } from './mainAppRoutes.js';
+import { getMainAppRouteProps, isMainAppFooterView, isPersonalTaskWorkspace, MAIN_APP_COMPONENT_LOADERS, MAIN_APP_FOOTER_VIEWS, MAIN_APP_TEST_VIEWS, resolveEffectiveMainAppView, resolveMainAppRoute } from './mainAppRoutes.js';
 
 describe('test-management page routes', () => {
   test('every recognized test view resolves to a loadable page', () => {
@@ -51,6 +51,32 @@ describe('app footer views', () => {
     expect(isMainAppFooterView('organizations')).toBe(false);
     expect(isMainAppFooterView('configuration-set-detail')).toBe(false);
     expect(isMainAppFooterView('api-docs')).toBe(false);
+  });
+});
+
+describe('personal task surface', () => {
+  test('matches a personal workspace id across number and string forms', () => {
+    expect(isPersonalTaskWorkspace(7, 7)).toBe(true);
+    expect(isPersonalTaskWorkspace('7', 7)).toBe(true);
+    expect(isPersonalTaskWorkspace(7, '7')).toBe(true);
+  });
+
+  test('rejects regular workspaces and unknown ids', () => {
+    expect(isPersonalTaskWorkspace(3, 7)).toBe(false);
+    expect(isPersonalTaskWorkspace(null, 7)).toBe(false);
+    expect(isPersonalTaskWorkspace(7, null)).toBe(false);
+  });
+
+  test('routes a personal-workspace item route to the task surface', () => {
+    const route = { view: 'item-detail', path: '/workspaces/7/items/42', params: { id: '7' } };
+
+    expect(resolveEffectiveMainAppView(route, 7)).toBe('personal-task-detail');
+  });
+
+  test('keeps a regular item route on the work-item surface', () => {
+    const route = { view: 'item-detail', path: '/workspaces/3/items/42', params: { id: '3' } };
+
+    expect(resolveEffectiveMainAppView(route, 7)).toBe('item-detail');
   });
 });
 

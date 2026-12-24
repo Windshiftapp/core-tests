@@ -1,7 +1,7 @@
 <script>
-  // Minimal ItemDetailContent stand-in that exposes the item identity the
-  // component is currently displaying.
-  let { item } = $props();
+  // Expose the displayed item and its log-time action without the full tabs.
+  let { item, onlogTime } = $props();
 </script>
 
 <div data-testid="item-detail-ready">{item?.title ?? ''}</div>
+<button data-testid="item-detail-log-time" onclick={onlogTime}>Log time</button>

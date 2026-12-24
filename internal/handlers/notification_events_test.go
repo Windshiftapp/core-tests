@@ -47,21 +47,16 @@ func TestNotificationEvents_StreamsConnectedAndPublishes(t *testing.T) {
 	waitForCond(t, "subscriber registered", func() bool {
 		return hub.UserSubscriberCount(userID) == 1
 	})
-	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
-		t.Errorf("expected text/event-stream, got %q", ct)
-	}
+	assertEventStreamHeaders(t, w.Header())
 
 	hub.PublishUserChange(userID)
 	waitForCond(t, "changed frame", func() bool {
 		return strings.Contains(w.String(), "event: changed")
 	})
 
-	// Another user's invalidation must not reach this stream. Wait out a
-	// delivery window before asserting nothing arrived.
-	hub.PublishUserChange(userID+1)
-	stray := time.NewTicker(20 * time.Millisecond)
-	<-stray.C
-	stray.Stop()
+	// Another user's invalidation must not reach this stream.
+	hub.PublishUserChange(userID + 1)
+	<-time.After(20 * time.Millisecond)
 	if got := strings.Count(w.String(), "event: changed"); got != 1 {
 		t.Fatalf("stream received another user's event: %q", w.String())
 	}

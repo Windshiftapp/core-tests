@@ -5,9 +5,14 @@ vi.mock('./core.js', () => ({
 }));
 
 const { fetchAPI } = await import('./core.js');
-const { itemIntegrationLinks, userIntegrations } = await import('./integrations.js');
+const { itemIntegrationLinks, userIntegrations, zammadTickets } = await import('./integrations.js');
 
 describe('integration API read cancellation', () => {
+  it('forwards the Zammad overview signal without changing its query', () => {
+    const signal = new AbortController().signal;
+    zammadTickets.workspaceOverview(5, { limit: 3, signal });
+    expect(fetchAPI).toHaveBeenCalledWith('/workspaces/5/zammad-overview?limit=3', { signal });
+  });
   beforeEach(() => {
     fetchAPI.mockReset();
   });

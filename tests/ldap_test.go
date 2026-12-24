@@ -206,7 +206,7 @@ func TestLDAP_TestConnection(t *testing.T) {
 // TestLDAP_UserSync tests the LDAP user synchronization flow.
 func TestLDAP_UserSync(t *testing.T) {
 	t.Run("SyncCreatesUsers", func(t *testing.T) {
-		ts, _ := StartTestServer(t, GetDBType())
+		ts, _ := StartIsolatedTestServer(t, GetDBType())
 		CreateBearerToken(t, ts)
 		td := StartTestLDAPServer(t)
 
@@ -225,7 +225,7 @@ func TestLDAP_UserSync(t *testing.T) {
 	})
 
 	t.Run("SyncStatusCompleted", func(t *testing.T) {
-		ts, _ := StartTestServer(t, GetDBType())
+		ts, _ := StartIsolatedTestServer(t, GetDBType())
 		CreateBearerToken(t, ts)
 		td := StartTestLDAPServer(t)
 
@@ -249,7 +249,7 @@ func TestLDAP_UserSync(t *testing.T) {
 	})
 
 	t.Run("SyncUpdatesExisting", func(t *testing.T) {
-		ts, _ := StartTestServer(t, GetDBType())
+		ts, _ := StartIsolatedTestServer(t, GetDBType())
 		CreateBearerToken(t, ts)
 		td := StartTestLDAPServer(t)
 
@@ -294,7 +294,7 @@ func TestLDAP_UserSync(t *testing.T) {
 	})
 
 	t.Run("SyncDeactivatesRemovedUsers", func(t *testing.T) {
-		ts, _ := StartTestServer(t, GetDBType())
+		ts, _ := StartIsolatedTestServer(t, GetDBType())
 		CreateBearerToken(t, ts)
 		td := StartTestLDAPServer(t)
 
@@ -354,7 +354,7 @@ func TestLDAP_UserSync(t *testing.T) {
 	})
 
 	t.Run("SyncRespectsAutoProvisionDisabled", func(t *testing.T) {
-		ts, _ := StartTestServer(t, GetDBType())
+		ts, _ := StartIsolatedTestServer(t, GetDBType())
 		CreateBearerToken(t, ts)
 		td := StartTestLDAPServer(t)
 

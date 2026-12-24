@@ -360,6 +360,17 @@ func createIterationFx(t *testing.T, ts *TestServer, workspaceID int, name, stat
 
 func createLabelFx(t *testing.T, ts *TestServer, workspaceID int, name, color string) LabelFx {
 	t.Helper()
+	// Labels are a process-global catalog (see LabelRepository: the table has no
+	// workspace_id and the route ignores {workspace_id}). On a shared server the
+	// first test to create a name wins; later tests must reuse that row instead
+	// of colliding on the unique name.
+	var existing LabelFx
+	if err := ts.server.DB().QueryRow(
+		`SELECT id, name FROM labels WHERE LOWER(name) = LOWER(?)`, name,
+	).Scan(&existing.ID, &existing.Name); err == nil {
+		return existing
+	}
+
 	body := map[string]interface{}{
 		"name":  name,
 		"color": color,

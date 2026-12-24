@@ -68,6 +68,45 @@ describe('router link interception', () => {
     expect(window.location.pathname).toBe('/api-docs');
     expect(window.location.hash).toBe('#operation-list');
   });
+
+  it('resolves a relative href against the document base, not the route', () => {
+    const base = document.createElement('base');
+    base.setAttribute('href', '/app/');
+    document.head.appendChild(base);
+    window.history.replaceState({}, '', '/app/workspaces/7');
+
+    try {
+      expect(clickLink('search?raw=x')).toBe(true);
+      expect(window.location.pathname).toBe('/app/search');
+      expect(window.location.search).toBe('?raw=x');
+    } finally {
+      base.remove();
+    }
+  });
+
+  it('routes an svg link, whose href property is not a string', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const anchor = document.createElementNS('http://www.w3.org/2000/svg', 'a');
+    anchor.setAttribute('href', '/api-docs');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    anchor.appendChild(path);
+    svg.appendChild(anchor);
+    document.body.appendChild(svg);
+
+    let wasPrevented = false;
+    document.addEventListener(
+      'click',
+      (clickEvent) => {
+        wasPrevented = clickEvent.defaultPrevented;
+        clickEvent.preventDefault();
+      },
+      { once: true },
+    );
+    path.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+
+    expect(wasPrevented).toBe(true);
+    expect(window.location.pathname).toBe('/api-docs');
+  });
 });
 
 describe('navigation interceptor (mobile editor back guard)', () => {

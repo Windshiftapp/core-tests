@@ -69,11 +69,8 @@ describe('formatDate', () => {
     expect(formatDate(undefined)).toBe('');
   });
 
-  test('returns YYYY-MM-DD for an ISO timestamp', () => {
-    // Note: formatDate uses local-time getters, so the result depends on
-    // the runtime timezone. Use a midday UTC string so all common test
-    // timezones (UTC, US, EU) land on the same calendar day.
-    expect(formatDate('2026-05-12T12:00:00Z')).toBe('2026-05-12');
+  test('uses UTC for an ISO timestamp without a profile timezone', () => {
+    expect(formatDate('2026-05-12T00:05:00Z')).toBe('2026-05-12');
   });
 
   test('pads single-digit month and day', () => {

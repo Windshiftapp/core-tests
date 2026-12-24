@@ -27,7 +27,7 @@ type conditionTestEnv struct {
 func setupConditionTestData(t *testing.T) *conditionTestEnv {
 	t.Helper()
 
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	env := &conditionTestEnv{server: server}

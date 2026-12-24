@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,5 +246,141 @@ func TestIterationBurndownStoryPointsRespectHistoricalMembershipAndWorkspace(t *
 	}
 	if hidden.TotalItems != 0 || len(hidden.DataPoints) != 0 {
 		t.Fatalf("inaccessible workspace leaked burndown: %+v", hidden)
+	}
+}
+
+func TestIterationBurndownIgnoresUnrelatedWorkspaceHistory(t *testing.T) {
+	f := newBurndownHistoryFixture(t)
+	f.addItem(t, "Only member", "2026-06-30 09:00:00+00:00", f.iterationID, f.openStatus)
+
+	// History outside the iteration must not pull unrelated items into the
+	// reconstruction, even when their status changes fall inside the window.
+	for i := 0; i < 40; i++ {
+		other := f.addItem(
+			t,
+			fmt.Sprintf("Unrelated %d", i),
+			"2026-06-30 09:00:00+00:00",
+			nil,
+			f.openStatus,
+		)
+		f.history(
+			t, other, "2026-07-02 09:00:00+00:00", "status_id",
+			fmt.Sprint(f.openStatus), fmt.Sprint(f.doneStatus),
+		)
+	}
+
+	result, err := f.service.GetIterationBurndown(f.iterationID, []int{f.workspaceID})
+	if err != nil {
+		t.Fatalf("GetIterationBurndown: %v", err)
+	}
+	if result.TotalItems != 1 {
+		t.Fatalf("TotalItems = %d, want only the iteration member", result.TotalItems)
+	}
+	for _, point := range result.DataPoints {
+		if point.Remaining != 1 || point.Completed != 0 {
+			t.Fatalf("point %s = %+v, want one remaining member and no completions", point.Date, point)
+		}
+	}
+}
+
+func burndownPlanText(t *testing.T, db database.Database, query string, args ...any) string {
+	t.Helper()
+	if db.GetDriverName() == "postgres" {
+		rows, err := db.Query("EXPLAIN "+query, args...)
+		if err != nil {
+			t.Fatalf("explain burndown query: %v", err)
+		}
+		defer func() { _ = rows.Close() }()
+		var plan strings.Builder
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatalf("scan postgres plan: %v", err)
+			}
+			plan.WriteString(line + "\n")
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("iterate postgres plan: %v", err)
+		}
+		return plan.String()
+	}
+
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("explain burndown query: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan strings.Builder
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatalf("scan sqlite plan: %v", err)
+		}
+		plan.WriteString(detail + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate sqlite plan: %v", err)
+	}
+	return plan.String()
+}
+
+func TestIterationBurndownParticipantDiscoverySeeksIterationIndexes(t *testing.T) {
+	f := newBurndownHistoryFixture(t)
+	owner := f.addItem(t, "Unrelated history owner", "2026-01-01 09:00:00+00:00", nil, f.openStatus)
+
+	// 20,000 unrelated iteration membership changes must not turn discovery
+	// into a scan just because one of them matches the requested iteration.
+	if _, err := f.db.ExecWrite(`
+		INSERT INTO item_history (item_id, user_id, changed_at, field_name, old_value, new_value)
+		WITH RECURSIVE seq(n) AS (
+			SELECT 1
+			UNION ALL
+			SELECT n + 1 FROM seq WHERE n < 20000
+		)
+		SELECT ?, ?, '2026-07-02 10:00:00+00:00', 'iteration_id',
+		       CAST(9000000 + n AS TEXT), CAST(9000001 + n AS TEXT)
+		FROM seq
+	`, owner, f.userID); err != nil {
+		t.Fatalf("seed unrelated iteration history: %v", err)
+	}
+	if _, err := f.db.ExecWrite("ANALYZE"); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+
+	iterationValue := fmt.Sprintf("%d", f.iterationID)
+	participantsFrom := "FROM participants p CROSS JOIN items i ON i.id = p.id"
+	if f.db.GetDriverName() == "postgres" {
+		participantsFrom = "FROM participants p JOIN items i ON i.id = p.id"
+	}
+	plan := burndownPlanText(t, f.db, `
+		WITH participants AS (
+			SELECT i.id
+			FROM items i
+			WHERE i.iteration_id = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.old_value = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.new_value = ?
+		)
+		SELECT i.id, i.iteration_id, i.status_id, i.created_at, COALESCE(i.story_points, 0)
+		`+participantsFrom+`
+		AND i.workspace_id IN (?)
+	`, f.iterationID, iterationValue, iterationValue, f.workspaceID)
+
+	for _, index := range []string{
+		"idx_item_history_iteration_old",
+		"idx_item_history_iteration_new",
+	} {
+		if !strings.Contains(plan, index) {
+			t.Fatalf("participant discovery does not use %s:\n%s", index, plan)
+		}
+	}
+	if strings.Contains(plan, "SCAN ih") || strings.Contains(plan, "Seq Scan on item_history") {
+		t.Fatalf("participant discovery scans iteration history:\n%s", plan)
 	}
 }

@@ -42,6 +42,8 @@ func TestCustomWidgetPromptStatesTheLoadBearingRules(t *testing.T) {
 		{name: "client-side aggregation", needle: "Aggregation is client-side"},
 		{name: "the queries block", needle: "queries block"},
 		{name: "CQL is the query language", needle: "CQL"},
+		{name: "the second line series", needle: "series2"},
+		{name: "the drill-down links", needle: "group_links"},
 	}
 	for _, test := range required {
 		if !strings.Contains(prompt, test.needle) {

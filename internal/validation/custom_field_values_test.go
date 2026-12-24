@@ -178,6 +178,146 @@ func TestValidateAndNormalizeCustomFieldValues_SanitizesText(t *testing.T) {
 	})
 }
 
+// WI-2269: richtext is a Markdown field distinct from textarea. It must get
+// the same rich-text policy — HTML stripped, fenced code preserved, dangerous
+// Markdown URLs neutralized — and must not be truncated at the title cap.
+func TestValidateAndNormalizeCustomFieldValues_SanitizesRichText(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	db := tdb.GetDatabase()
+
+	richKey := insertCustomField(t, tdb, "Release notes", "richtext", "")
+
+	t.Run("strips HTML and neutralizes dangerous markdown URLs", func(t *testing.T) {
+		cfv := map[string]interface{}{
+			richKey: "# Release <img src=x onerror=alert(1)>\n\n[click](javascript:alert(1))",
+		}
+		if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		got := cfv[richKey].(string)
+		if strings.Contains(got, "<img") {
+			t.Errorf("HTML tag survived sanitization: %q", got)
+		}
+		if strings.Contains(got, "javascript:") {
+			t.Errorf("dangerous markdown URL survived sanitization: %q", got)
+		}
+		if !strings.Contains(got, "# Release") {
+			t.Errorf("markdown heading should be preserved, got: %q", got)
+		}
+	})
+
+	t.Run("preserves fenced code blocks verbatim", func(t *testing.T) {
+		code := "```html\n<script>alert(1)</script>\n```"
+		cfv := map[string]interface{}{richKey: code}
+		if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if got := cfv[richKey].(string); !strings.Contains(got, "<script>alert(1)</script>") {
+			t.Errorf("fenced code block was altered: %q", got)
+		}
+	})
+
+	t.Run("keeps long content above the plain-text cap", func(t *testing.T) {
+		long := strings.Repeat("c", 5000)
+		cfv := map[string]interface{}{richKey: long}
+		if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if got := cfv[richKey].(string); len(got) != 5000 {
+			t.Errorf("richtext content should not be truncated at the title cap, got len %d", len(got))
+		}
+	})
+}
+
+// WI-2271: money values carry their own currency so they work on entities that
+// have no workspace. A field may pin one currency through its options.
+func TestValidateAndNormalizeCustomFieldValues_Money(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	db := tdb.GetDatabase()
+
+	openKey := insertCustomField(t, tdb, "Budget", "money", "")
+	pinnedKey := insertCustomField(t, tdb, "Swiss retainer", "money", `{"currency":"CHF"}`)
+
+	t.Run("unpinned value normalizes casing and amount", func(t *testing.T) {
+		cfv := map[string]any{openKey: map[string]any{"amount": " 12.50 ", "currency": "chf"}}
+		if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+			t.Fatalf("ValidateAndNormalizeCustomFieldValues: %v", err)
+		}
+		want := map[string]any{"amount": float64(12.5), "currency": "CHF"}
+		if !reflect.DeepEqual(cfv[openKey], want) {
+			t.Fatalf("normalized value = %#v, want %#v", cfv[openKey], want)
+		}
+	})
+
+	t.Run("pinned value fills an omitted currency", func(t *testing.T) {
+		cfv := map[string]any{pinnedKey: map[string]any{"amount": float64(5)}}
+		if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+			t.Fatalf("ValidateAndNormalizeCustomFieldValues: %v", err)
+		}
+		want := map[string]any{"amount": float64(5), "currency": "CHF"}
+		if !reflect.DeepEqual(cfv[pinnedKey], want) {
+			t.Fatalf("normalized value = %#v, want %#v", cfv[pinnedKey], want)
+		}
+	})
+
+	t.Run("pinned value accepts a matching currency regardless of case", func(t *testing.T) {
+		cfv := map[string]any{pinnedKey: map[string]any{"amount": float64(5), "currency": "chf"}}
+		if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+			t.Fatalf("ValidateAndNormalizeCustomFieldValues: %v", err)
+		}
+		want := map[string]any{"amount": float64(5), "currency": "CHF"}
+		if !reflect.DeepEqual(cfv[pinnedKey], want) {
+			t.Fatalf("normalized value = %#v, want %#v", cfv[pinnedKey], want)
+		}
+	})
+
+	t.Run("empty value clears to nil", func(t *testing.T) {
+		for _, raw := range []any{"", "   ", map[string]any{"amount": "", "currency": ""}} {
+			cfv := map[string]any{openKey: raw}
+			if err := ValidateAndNormalizeCustomFieldValues(db, cfv); err != nil {
+				t.Fatalf("ValidateAndNormalizeCustomFieldValues(%#v): %v", raw, err)
+			}
+			if cfv[openKey] != nil {
+				t.Fatalf("empty money value = %#v, want nil", cfv[openKey])
+			}
+		}
+	})
+
+	invalid := []struct {
+		name        string
+		key         string
+		raw         any
+		wantMessage string
+	}{
+		{name: "pinned mismatch", key: pinnedKey, raw: map[string]any{"amount": float64(5), "currency": "EUR"}, wantMessage: "CHF"},
+		{name: "unpinned missing currency", key: openKey, raw: map[string]any{"amount": float64(5)}, wantMessage: "requires a currency"},
+		{name: "unknown currency", key: openKey, raw: map[string]any{"amount": float64(5), "currency": "XYZ"}, wantMessage: "ISO 4217"},
+		{name: "non-numeric amount", key: openKey, raw: map[string]any{"amount": "abc", "currency": "USD"}, wantMessage: "number"},
+		{name: "bare number", key: openKey, raw: float64(5), wantMessage: "object"},
+	}
+	for _, tt := range invalid {
+		t.Run("rejects "+tt.name, func(t *testing.T) {
+			cfv := map[string]any{tt.key: tt.raw}
+			err := ValidateAndNormalizeCustomFieldValues(db, cfv)
+			if err == nil {
+				t.Fatalf("value %#v (%T) was accepted", tt.raw, tt.raw)
+			}
+			validationErr, ok := err.(*ValidationError)
+			if !ok {
+				t.Fatalf("error = %T %v, want *ValidationError", err, err)
+			}
+			if validationErr.Field != "custom_field_values."+tt.key {
+				t.Fatalf("field = %q, want custom_field_values.%s", validationErr.Field, tt.key)
+			}
+			if !strings.Contains(validationErr.Message, tt.wantMessage) {
+				t.Fatalf("message = %q, want it to contain %q", validationErr.Message, tt.wantMessage)
+			}
+		})
+	}
+}
+
 func TestSanitizeCustomFieldTextValues(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)
 	defer tdb.Close()
@@ -218,7 +358,7 @@ func SanitizeCustomFieldTextValues(db database.Database, cfv map[string]any) err
 			continue
 		}
 		switch def.FieldType {
-		case "text", "textarea":
+		case "text", "textarea", "richtext":
 			cfv[fieldKey] = sanitizeTextValue(def.FieldType, raw)
 		}
 	}

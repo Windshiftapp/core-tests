@@ -187,3 +187,35 @@ it('applies prefill after a resumed draft and ignores unknown keys', async () =>
   expect(await screen.findByDisplayValue('431')).toBeInTheDocument();
   expect(screen.queryByDisplayValue('ignored')).toBeNull();
 });
+
+it('does not delete the draft again after a successful submit (WI-2331)', async () => {
+  openForm();
+  await fireEvent.input(await screen.findByLabelText(/^Summary/), {
+    target: { value: 'Printer issue' },
+  });
+  await fireEvent.click(screen.getByTestId('request-form-next-step'));
+  await fireEvent.click(screen.getByTestId('request-form-submit'));
+
+  await waitFor(() => {
+    expect(portal.submit).toHaveBeenCalled();
+  });
+  // SubmitToPortal deletes the submitted draft server-side before responding;
+  // a second client delete can remove a newer draft from another tab.
+  expect(portal.drafts.delete).not.toHaveBeenCalled();
+});
+
+it('skips draft reads and writes when drafts are disabled (WI-2335)', async () => {
+  render(RequestFormModal, {
+    isOpen: true,
+    portalSlug: 'support',
+    requestType: { id: 7, name: 'Incident' },
+    draftsEnabled: false,
+  });
+  await fireEvent.input(await screen.findByLabelText(/^Summary/), {
+    target: { value: 'Printer issue' },
+  });
+  await fireEvent.click(screen.getByTestId('request-form-next-step'));
+
+  expect(portal.drafts.getForRequestType).not.toHaveBeenCalled();
+  expect(portal.drafts.save).not.toHaveBeenCalled();
+});

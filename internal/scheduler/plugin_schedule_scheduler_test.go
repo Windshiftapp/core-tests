@@ -105,7 +105,7 @@ func TestPluginScheduleScheduler_FiresQueuedSchedules(t *testing.T) {
 
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if stub.callCount() >= 1 {
+		if stub.callCount() >= 1 && countSchedulerRuns(t, db, pluginScheduleSchedulerName) >= 1 {
 			break
 		}
 		<-time.After(5 * time.Millisecond)
@@ -138,7 +138,7 @@ func TestPluginScheduleScheduler_FailingFireDoesNotCrashOrBlock(t *testing.T) {
 
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if stub.callCount() >= 2 {
+		if stub.callCount() >= 2 && countSchedulerRuns(t, db, pluginScheduleSchedulerName) >= 1 {
 			break
 		}
 		<-time.After(5 * time.Millisecond)

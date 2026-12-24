@@ -19,7 +19,7 @@ describe('Issue Sync repository request graph', () => {
 
   it('loads repositories for every connection with one enriched request', async () => {
     workspaceSCM.getConnectionsOverview.mockResolvedValue([
-      { id: 1, repositories: [{ id: 10 }] },
+      { id: 1, provider_type: 'gitlab', repositories: [{ id: 10 }] },
       { id: 2, repositories: [{ id: 20 }, { id: 21 }] },
     ]);
 
@@ -31,7 +31,21 @@ describe('Issue Sync repository request graph', () => {
     });
     expect(workspaceSCM.getConnections).not.toHaveBeenCalled();
     expect(workspaceSCM.getLinkedRepos).not.toHaveBeenCalled();
-    expect(repositories).toEqual([{ id: 10 }, { id: 20 }, { id: 21 }]);
+    expect(repositories).toEqual([{ id: 10, provider_type: 'gitlab' }, { id: 20 }, { id: 21 }]);
+  });
+
+  it('excludes inactive repositories and disabled connections from issue sync choices', async () => {
+    workspaceSCM.getConnectionsOverview.mockResolvedValue([
+      { enabled: false, repositories: [{ id: 10, is_active: true }] },
+      {
+        enabled: true,
+        repositories: [
+          { id: 20, is_active: false },
+          { id: 21, is_active: true },
+        ],
+      },
+    ]);
+    expect(await loadIssueSyncLinkedRepositories(4)).toEqual([{ id: 21, is_active: true }]);
   });
 
   it('loads setup concurrently from the enriched list and shared workspace snapshot', async () => {

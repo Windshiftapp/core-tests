@@ -157,7 +157,7 @@ func TestBuiltinHelpdeskPackApply(t *testing.T) {
 // are. Attribute differences (descriptions, categories) are the admin's
 // design — they must neither fail the apply nor be overwritten.
 func TestBuiltinHelpdeskPackAdoptsExistingStatuses(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

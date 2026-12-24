@@ -1,19 +1,20 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  getAll: vi.fn(),
+  getPage: vi.fn(),
   storeLoad: vi.fn(),
   storeRemove: vi.fn(),
 }));
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: {
-        getAll: mocks.getAll,
+        getPage: mocks.getPage,
       },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key) =>
     ({
       'workspaces.restricted': 'Restricted',
@@ -75,7 +76,11 @@ function workspaceRow(id, isRestricted) {
 describe('Workspaces admin directory restricted badge', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getAll.mockResolvedValue([workspaceRow(1, false), workspaceRow(2, true)]);
+    // The admin directory reads one server page of workspaces at a time.
+    mocks.getPage.mockResolvedValue({
+      data: [workspaceRow(1, false), workspaceRow(2, true)],
+      pagination: { page: 1, page_size: 25, total_items: 2, total_pages: 1 },
+    });
   });
 
   it('marks viewer-gated workspaces as restricted and leaves open ones unmarked', async () => {
@@ -91,11 +96,34 @@ describe('Workspaces admin directory restricted badge', () => {
     expect(screen.getByTestId('workspace-open-1')).toHaveTextContent('Open');
   });
 
+  it('orders the directory on the server from the column header', async () => {
+    render(Workspaces);
+    await screen.findByTestId('workspace-row-1');
+
+    // First click sorts ascending, the second flips it: the API takes one
+    // `sort` value and reads a leading dash as descending.
+    await fireEvent.click(screen.getByTestId('table-column-created_at'));
+    await waitFor(() =>
+      expect(mocks.getPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, sort: 'created_at' })
+      )
+    );
+
+    await fireEvent.click(screen.getByTestId('table-column-created_at'));
+    await waitFor(() =>
+      expect(mocks.getPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, sort: '-created_at' })
+      )
+    );
+  });
+
   it('loads the full directory from the workspaces API', async () => {
     render(Workspaces);
 
     await screen.findByTestId('workspace-row-2');
-    expect(mocks.getAll).toHaveBeenCalled();
+    expect(mocks.getPage).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, personal: false })
+    );
     expect(mocks.storeLoad).toHaveBeenCalledWith({ force: true });
   });
 });

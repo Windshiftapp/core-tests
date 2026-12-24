@@ -11,7 +11,7 @@ import (
 func v1CommentMentionEnv(t *testing.T, suffix string) (server *TestServer, itemID, targetID int, targetUsername, token string) {
 	t.Helper()
 
-	server, _ = StartTestServer(t, GetDBType())
+	server, _ = StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "Mention effects "+suffix, shortKey("MEF"+suffix))
 	LockDownWorkspace(t, server, workspaceID)

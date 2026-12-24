@@ -70,8 +70,6 @@ func startTicketImport(t *testing.T, server *TestServer, workspaceID int, upload
 func waitForTicketImport(t *testing.T, server *TestServer, workspaceID int, jobID string) (imported, failed, skipped int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
 	for {
 		resp := MakeAuthRequest(t, server, http.MethodGet, fmt.Sprintf("/workspaces/%d/tickets/import/jobs/%s", workspaceID, jobID), nil)
 		AssertStatusCode(t, resp, http.StatusOK)
@@ -90,7 +88,7 @@ func waitForTicketImport(t *testing.T, server *TestServer, workspaceID int, jobI
 		if time.Now().After(deadline) {
 			t.Fatalf("import did not finish in time; last status=%s errors=%v", body.Status, body.Errors)
 		}
-		<-tick.C
+		<-time.After(50 * time.Millisecond)
 	}
 }
 
@@ -257,8 +255,6 @@ func TestTicketCSVExchangeRequiresItemCreate(t *testing.T) {
 func waitForTicketImportDetailed(t *testing.T, server *TestServer, workspaceID int, jobID string) (imported, failed int, errors []string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
 	for {
 		resp := MakeAuthRequest(t, server, http.MethodGet, fmt.Sprintf("/workspaces/%d/tickets/import/jobs/%s", workspaceID, jobID), nil)
 		AssertStatusCode(t, resp, http.StatusOK)
@@ -276,7 +272,7 @@ func waitForTicketImportDetailed(t *testing.T, server *TestServer, workspaceID i
 		if time.Now().After(deadline) {
 			t.Fatalf("import did not finish in time; last status=%s errors=%v", body.Status, body.Errors)
 		}
-		<-tick.C
+		<-time.After(50 * time.Millisecond)
 	}
 }
 

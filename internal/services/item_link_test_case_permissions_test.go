@@ -120,3 +120,36 @@ func TestItemLinkServiceTestCaseUsesTestPermissions(t *testing.T) {
 		t.Fatal("test.view was never checked")
 	}
 }
+
+func TestIncomingTestLinkEditGrantFollowsSource(t *testing.T) {
+	t.Parallel()
+	db := newTestCaseLinkPermissionDB(t)
+	ws := insertTestCaseLinkPermissionRow(t, db,
+		`INSERT INTO workspaces (name, key, description, active) VALUES ('Test links', 'TL', '', true)`)
+	itemID := insertTestCaseLinkItem(t, db, ws, "Visible item")
+	caseID := insertTestCaseLinkPermissionRow(t, db,
+		`INSERT INTO test_cases (workspace_id, title, priority, status) VALUES (?, 'Case', 'medium', 'active')`, ws)
+	insertTestCaseLinkPermissionRow(t, db, `
+		INSERT INTO item_links (link_type_id, source_type, source_id, target_type, target_id)
+		VALUES (?, 'test_case', ?, 'item', ?)
+	`, relatesToLinkTypeID(t, db), caseID, itemID)
+
+	permissions := &testCaseWorkspacePermissions{
+		allow: map[string]map[int]bool{
+			models.PermissionItemView:   {ws: true},
+			models.PermissionItemEdit:   {ws: true},
+			models.PermissionTestView:   {ws: true},
+			models.PermissionTestManage: {ws: false},
+		},
+		calls: map[string]int{},
+	}
+	service := NewItemLinkService(db).WithPermissionService(permissions)
+	for _, manage := range []bool{false, true} {
+		permissions.allow[models.PermissionTestManage][ws] = manage
+		permissions.allow[models.PermissionItemEdit][ws] = !manage
+		_, incoming, err := service.ListLinksForEntityWithChecks(7, "item", itemID)
+		if err != nil || len(incoming) != 1 || incoming[0].CanEditSource != manage {
+			t.Fatalf("test.manage=%v: incoming = %+v, err = %v", manage, incoming, err)
+		}
+	}
+}

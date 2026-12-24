@@ -4,16 +4,24 @@ package v2
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
+	"windshift/api"
 	"windshift/internal/models"
 	"windshift/internal/services"
 )
 
-type labelFixture struct{ fakeCatalogs }
+type labelFixture struct {
+	fakeCatalogs
+	fakeLabels
+}
+
+var _ labelApplication = (*labelFixture)(nil)
 
 func (*labelFixture) Create(actor services.AuditActor, name, color string) (*models.Label, error) {
 	return &models.Label{
@@ -28,16 +36,6 @@ func (*labelFixture) Update(services.AuditActor, int, services.LabelUpdate) (*mo
 func (*labelFixture) Delete(services.AuditActor, int) error { return nil }
 func (*labelFixture) ListForItem(int) ([]models.Label, error) {
 	return []models.Label{{ID: 9, Name: "Backend", Color: "#123456"}}, nil
-}
-func (*labelFixture) SetForItem(int, []int) ([]models.Label, error) {
-	return []models.Label{}, nil
-}
-func (*labelFixture) AddToItem(int, int) ([]models.Label, error) {
-	return []models.Label{}, nil
-}
-func (*labelFixture) RemoveFromItem(int, int) error { return nil }
-func (*labelFixture) BulkApply(services.AuditActor, services.BulkLabelOperation, func(int) (bool, error)) (services.BulkLabelResult, error) {
-	return services.BulkLabelResult{}, nil
 }
 func (*labelFixture) FindByID(id int) (*models.Item, error) {
 	return &models.Item{ID: id, WorkspaceID: 7}, nil
@@ -81,5 +79,32 @@ func TestLabelPatchRejectsExplicitNull(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; body=%s", response.Code, response.Body)
+	}
+}
+
+func TestLabelWriteSchemas(t *testing.T) {
+	t.Parallel()
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string
+				Properties map[string]struct{ Nullable bool }
+			}
+		}
+	}
+	if err := json.Unmarshal(api.V2SpecJSON, &spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"", "WorkspacesWorkspaceId"} {
+		create := spec.Components.Schemas["Post"+prefix+"LabelsPayload"]
+		if !slices.Equal(create.Required, []string{"name"}) {
+			t.Errorf("POST %sLabels requires %v, want name only", prefix, create.Required)
+		}
+		patch := spec.Components.Schemas["Patch"+prefix+"LabelsLabelIdPayload"]
+		for _, key := range []string{"name", "color"} {
+			if field, ok := patch.Properties[key]; !ok || field.Nullable || slices.Contains(patch.Required, key) {
+				t.Errorf("PATCH %sLabels: %s must be optional but non-null", prefix, key)
+			}
+		}
 	}
 }

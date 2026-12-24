@@ -569,6 +569,9 @@ func TestWorkflowService_PersonalTaskWithMissingStatusCanTransition(t *testing.T
 	if eventType != itemevents.StatusChanged || payload.OldStatusID == nil || *payload.OldStatusID != constants.StatusIDOpen || payload.NewStatusID == nil || *payload.NewStatusID != constants.StatusIDDone || len(payload.Changes) != 1 || payload.Changes[0].Field != "status_id" {
 		t.Fatalf("status domain event = %s %+v", eventType, payload)
 	}
+	if payload.Item.StatusID == nil || *payload.Item.StatusID != constants.StatusIDDone {
+		t.Fatalf("status domain event item status = %v, want Done (%d)", payload.Item.StatusID, constants.StatusIDDone)
+	}
 }
 
 func TestWorkflowService_GetAvailableTransitions_NoWorkflow(t *testing.T) {

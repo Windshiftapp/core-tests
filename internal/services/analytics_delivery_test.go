@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
-	"path/filepath"
+	"database/sql"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,14 +23,9 @@ type analyticsDeliveryFixture struct {
 
 func newAnalyticsDeliveryFixture(t *testing.T) analyticsDeliveryFixture {
 	t.Helper()
-	db, err := database.NewSQLiteDB(filepath.Join(t.TempDir(), "analytics-delivery.db"))
-	if err != nil {
-		t.Fatalf("NewSQLiteDB: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Initialize(); err != nil {
-		t.Fatalf("Initialize: %v", err)
-	}
+	// CreateTestDB runs on SQLite locally and on PostgreSQL in the native lane.
+	tdb := testutils.CreateTestDB(t, false)
+	db := tdb.GetDatabase()
 
 	insertID := func(query string, args ...interface{}) int {
 		t.Helper()
@@ -359,4 +356,117 @@ func TestAnalyticsServiceHonorsCanceledRequest(t *testing.T) {
 // GetAnalytics computes analytics without an external request context.
 func (s *AnalyticsService) GetAnalytics(params ResolveDatasetParams) (*AnalyticsResult, error) {
 	return s.GetAnalyticsContext(context.Background(), params)
+}
+
+func TestAnalyticsWorkspaceScopeLoadsPastLegacyIDChunks(t *testing.T) {
+	fixture := newAnalyticsDeliveryFixture(t)
+	createdAt := analyticsTestDate("2026-01-02")
+	const total = 450 // beyond the former 400-ID batch boundary
+
+	for i := 0; i < total; i++ {
+		fixture.insertItem(t, i+1, fmt.Sprintf("Scoped item %d", i), fixture.openStatus, createdAt)
+	}
+
+	result, err := fixture.service.GetAnalyticsContext(context.Background(), ResolveDatasetParams{
+		WorkspaceID: fixture.workspaceID,
+		StartDate:   analyticsTestDate("2026-01-01"),
+		EndDate:     analyticsTestDate("2026-01-31"),
+	})
+	if err != nil {
+		t.Fatalf("GetAnalyticsContext: %v", err)
+	}
+	if result.Dataset.TotalItems != total {
+		t.Fatalf("dataset total = %d, want %d", result.Dataset.TotalItems, total)
+	}
+	if result.Health.UnfinishedItems != total {
+		t.Fatalf("unfinished items = %d, want %d", result.Health.UnfinishedItems, total)
+	}
+	if result.AgingWIP.TotalItems != total {
+		t.Fatalf("aging items = %d, want %d", result.AgingWIP.TotalItems, total)
+	}
+}
+
+func TestAnalyticsSummaryComesFromReportedItems(t *testing.T) {
+	fixture := newAnalyticsDeliveryFixture(t)
+	createdAt := analyticsTestDate("2026-01-02")
+	fixture.insertItem(t, 1, "First", fixture.openStatus, createdAt)
+	fixture.insertItem(t, 2, "Second", fixture.openStatus, createdAt)
+
+	counting := testutils.CountQueries(fixture.db)
+	result, err := NewAnalyticsService(counting).GetAnalyticsContext(
+		context.Background(),
+		ResolveDatasetParams{
+			WorkspaceID: fixture.workspaceID,
+			StartDate:   analyticsTestDate("2026-01-01"),
+			EndDate:     analyticsTestDate("2026-01-31"),
+		},
+	)
+	if err != nil {
+		t.Fatalf("GetAnalyticsContext: %v", err)
+	}
+	for _, query := range counting.QueryTexts() {
+		if strings.Contains(query, "COUNT(*) FROM (") {
+			t.Fatalf("cohort counted in a separate statement: %s", query)
+		}
+	}
+	if result.Dataset.TotalItems != 2 || result.Health.UnfinishedItems != 2 {
+		t.Fatalf(
+			"dataset total = %d, unfinished = %d, want both 2 from the reported rows",
+			result.Dataset.TotalItems, result.Health.UnfinishedItems,
+		)
+	}
+}
+
+// renameOnHistoryDB renames the cohort item just before the first history read,
+// emulating an edit that moves the item out of a QL cohort between statements.
+type renameOnHistoryDB struct {
+	database.Database
+	itemID  int
+	renamed bool
+}
+
+func (d *renameOnHistoryDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if !d.renamed && strings.Contains(query, "FROM item_history") {
+		d.renamed = true
+		if _, err := d.Database.ExecWrite(`UPDATE items SET title = 'Renamed' WHERE id = ?`, d.itemID); err != nil {
+			return nil, err
+		}
+	}
+	return d.Database.QueryContext(ctx, query, args...)
+}
+
+func TestAnalyticsKeepsHistoryWhenItemLeavesCohortAfterHydration(t *testing.T) {
+	fixture := newAnalyticsDeliveryFixture(t)
+	createdAt := analyticsTestDate("2026-01-02")
+	itemID := fixture.insertItem(t, 1, "Original", fixture.doneStatus, createdAt)
+	fixture.insertStatusEvent(
+		t, itemID, analyticsTestDate("2026-01-04"), &fixture.openStatus, fixture.doneStatus,
+	)
+
+	wrapped := &renameOnHistoryDB{Database: fixture.db, itemID: itemID}
+	result, err := NewAnalyticsService(wrapped).GetAnalyticsContext(
+		context.Background(),
+		ResolveDatasetParams{
+			WorkspaceID: fixture.workspaceID,
+			QLQuery:     `title = "Original"`,
+			UserID:      fixture.userID,
+			StartDate:   analyticsTestDate("2026-01-01"),
+			EndDate:     analyticsTestDate("2026-01-31"),
+		},
+	)
+	if err != nil {
+		t.Fatalf("GetAnalyticsContext: %v", err)
+	}
+	if !wrapped.renamed {
+		t.Fatal("test did not move the item out of the cohort before the history read")
+	}
+	if result.Dataset.TotalItems != 1 {
+		t.Fatalf("dataset total = %d, want the hydrated item", result.Dataset.TotalItems)
+	}
+	if result.Throughput.TotalCompleted != 1 {
+		t.Fatalf("completed = %d, want the recorded completion", result.Throughput.TotalCompleted)
+	}
+	if result.DeliveryTime.MissingHistoryItems != 0 {
+		t.Fatalf("missing history items = %d, want 0", result.DeliveryTime.MissingHistoryItems)
+	}
 }

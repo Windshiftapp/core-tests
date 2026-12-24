@@ -16,51 +16,48 @@ vi.mock('../router.js', async (importOriginal) => ({
 vi.mock('../api/approvalSets.js', () => {
   const emptyList = vi.fn(() => Promise.resolve([]));
   return {
-  approvalSets: { getAll: emptyList },
-};
-})
+    approvalSets: { getAll: emptyList },
+  };
+});
 
 vi.mock('../api/conditionSets.js', () => {
   const emptyList = vi.fn(() => Promise.resolve([]));
   return {
-  conditionSets: { getAll: emptyList },
-};
-})
+    conditionSets: { getAll: emptyList },
+  };
+});
 
 vi.mock('../api/configuration.js', () => {
   const emptyList = vi.fn(() => Promise.resolve([]));
   return {
-  configurationSets: {
-        create: mocks.create,
-        get: mocks.get,
-        update: mocks.update,
-      },
-  itemTypes: { getAll: emptyList },
-  priorities: { getAll: emptyList },
-  screens: { getAll: emptyList },
-};
-})
+    configurationSets: {
+      create: mocks.create,
+      get: mocks.get,
+      update: mocks.update,
+    },
+    itemTypes: { getAll: emptyList },
+    priorities: { getAll: emptyList },
+    screens: { getAll: emptyList },
+  };
+});
 
 vi.mock('../api/notifications.js', () => {
   const emptyList = vi.fn(() => Promise.resolve([]));
   return {
-  notificationSettings: { getAll: emptyList },
-};
-})
+    notificationSettings: { getAll: emptyList },
+  };
+});
 
 vi.mock('../api/workflows.js', () => {
   const emptyList = vi.fn(() => Promise.resolve([]));
   return {
-  workflows: { getAll: emptyList },
-};
-})
-
-vi.mock('../api/workspaces.js', () => {
-  const emptyList = vi.fn(() => Promise.resolve([]));
-  return {
-  workspaces: { getAll: emptyList },
-};
+    workflows: { getAll: emptyList },
+  };
 });
+
+vi.mock('../api/workspaces.js', () => ({
+  workspaces: { getPage: vi.fn().mockResolvedValue({ data: [] }) },
+}));
 
 vi.mock('../stores/i18n.svelte.js', () => ({ t: (key) => key }));
 vi.mock('../stores/toasts.svelte.js', () => ({ surfaceError: vi.fn(), errorToast: vi.fn() }));
@@ -70,19 +67,8 @@ vi.mock('./LocalizedObjectFields.svelte', () => ({
   },
 }));
 
-import ConfigurationSetDetail from './ConfigurationSetDetail.svelte';
 import { currentRoute } from '../router.js';
-import { approvalSets } from '../api/approvalSets.js';
-import { conditionSets } from '../api/conditionSets.js';
-import { configurationSets, itemTypes, priorities, screens } from '../api/configuration.js';
-import { notificationSettings } from '../api/notifications.js';
-import { workflows } from '../api/workflows.js';
-import { workspaces } from '../api/workspaces.js';
-
-
-
-
-
+import ConfigurationSetDetail from './ConfigurationSetDetail.svelte';
 
 const emptyForm = {
   name: '',
@@ -119,9 +105,12 @@ describe('ConfigurationSetDetail form submission', () => {
     });
     render(ConfigurationSetDetail);
 
-    await fireEvent.input(await screen.findByPlaceholderText('settings.configSets.namePlaceholder'), {
-      target: { value: 'Release configuration' },
-    });
+    await fireEvent.input(
+      await screen.findByPlaceholderText('settings.configSets.namePlaceholder'),
+      {
+        target: { value: 'Release configuration' },
+      }
+    );
     await fireEvent.click(screen.getByTestId('config-set-save'));
 
     await waitFor(() =>

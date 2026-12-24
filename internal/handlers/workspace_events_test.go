@@ -86,9 +86,7 @@ func TestWorkspaceEvents_StreamsConnectedAndPublishes(t *testing.T) {
 	waitForCond(t, "subscriber registered", func() bool {
 		return hub.WorkspaceSubscriberCount(workspaceID) == 1
 	})
-	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
-		t.Errorf("expected text/event-stream, got %q", ct)
-	}
+	assertEventStreamHeaders(t, w.Header())
 
 	hub.PublishWorkspaceChange(workspaceID)
 	waitForCond(t, "changed frame", func() bool {

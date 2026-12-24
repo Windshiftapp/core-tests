@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // resolveBrandLockup is pure; mock the API/toast boundaries so importing the
 // store does not pull in network or i18n side effects.
 vi.mock('../api/misc.js', () => ({ branding: { get: vi.fn() } }));
 vi.mock('./toasts.svelte.js', () => ({ surfaceError: vi.fn() }));
 
-import { resolveBrandLockup } from './brand.svelte.js';
+import { branding } from '../api/misc.js';
+import { brandStore, resolveBrandLockup } from './brand.svelte.js';
 
 const base = {
   siteTitle: 'Acme',
@@ -15,6 +16,44 @@ const base = {
   logoFullURL: '/full-light.png',
   logoFullURLDark: '/full-dark.png',
 };
+
+describe('brandStore loading', () => {
+  afterEach(() => {
+    branding.get.mockReset();
+  });
+
+  it('waits for pending branding when startup retries before the first request finishes', async () => {
+    vi.resetModules();
+    const { brandStore } = await import('./brand.svelte.js');
+    let resolveBranding;
+    branding.get.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveBranding = resolve;
+      })
+    );
+
+    const first = brandStore.load({ timeout: 10_000 });
+    const retry = brandStore.load({ timeout: 10_000 }).then(() => brandStore.siteTitle);
+    await Promise.resolve();
+    resolveBranding({ site_title: 'Acme' });
+    await first;
+
+    expect(await retry).toBe('Acme');
+    expect(branding.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('brandStore currency', () => {
+  it('hydrates the instance currency from branding', () => {
+    brandStore.hydrate({ site_title: 'Acme', currency: 'CHF' });
+    expect(brandStore.currency).toBe('CHF');
+  });
+
+  it('falls back to USD when branding omits the currency', () => {
+    brandStore.hydrate({ site_title: 'Acme' });
+    expect(brandStore.currency).toBe('USD');
+  });
+});
 
 describe('resolveBrandLockup', () => {
   it('renders the mark with the site title for mark_text', () => {
@@ -50,10 +89,8 @@ describe('resolveBrandLockup', () => {
 
   it('uses the dark full logo in dark mode for full_logo', () => {
     expect(
-      resolveBrandLockup(
-        { isDark: true, expanded: true },
-        { ...base, brandLayout: 'full_logo' }
-      ).src
+      resolveBrandLockup({ isDark: true, expanded: true }, { ...base, brandLayout: 'full_logo' })
+        .src
     ).toBe('/full-dark.png');
   });
 

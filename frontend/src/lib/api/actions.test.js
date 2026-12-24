@@ -70,4 +70,24 @@ describe('workspace actions API', () => {
       }),
     });
   });
+
+  it('forwards the ordered trigger list on create and update', async () => {
+    const triggers = [
+      { position: 0, trigger_type: 'scm_pr_linked', trigger_config: '{}' },
+      { position: 1, trigger_type: 'scm_pr_head_updated', trigger_config: '{}' },
+    ];
+
+    await actions.create(4, {
+      name: 'Review PR',
+      trigger_type: 'scm_pr_linked',
+      trigger_config: '{}',
+      triggers,
+      is_enabled: true,
+    });
+    expect(JSON.parse(fetchV2Data.mock.calls[0][1].body).triggers).toEqual(triggers);
+
+    fetchV2Data.mockReset();
+    await actions.update(4, 9, { triggers });
+    expect(JSON.parse(fetchV2Data.mock.calls[0][1].body).triggers).toEqual(triggers);
+  });
 });

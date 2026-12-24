@@ -28,7 +28,6 @@ describe('SidebarResizeHandle', () => {
 
     await fireEvent.pointerMove(handle, { clientX: 900, pointerId: 7 });
     expect(state).toHaveAttribute('data-width', '560');
-    expect(handle).toHaveAttribute('aria-valuenow', '560');
     expect(state).toHaveAttribute('data-committed', '');
 
     await fireEvent.pointerUp(handle, { pointerId: 7 });
@@ -36,33 +35,30 @@ describe('SidebarResizeHandle', () => {
     expect(document.body).not.toHaveClass('sidebar-resize-active');
   });
 
-  it('supports keyboard resizing and double-click reset', async () => {
+  it('resets to the default width on double-click', async () => {
     render(SidebarResizeHandleHarness);
 
     const handle = screen.getByTestId('sidebar-resize-handle');
     const state = screen.getByTestId('sidebar-state');
 
     expect(handle).toHaveAttribute('role', 'separator');
-    expect(handle).toHaveAttribute('aria-valuemin', '240');
-    expect(handle).toHaveAttribute('aria-valuemax', '560');
     expect(handle).toHaveAttribute('title', 'Resize hint');
 
-    await fireEvent.keyDown(handle, { key: 'ArrowRight' });
-    expect(state).toHaveAttribute('data-width', '336');
-    expect(state).toHaveAttribute('data-committed', '336:false');
-
-    await fireEvent.keyDown(handle, { key: 'Home' });
-    expect(state).toHaveAttribute('data-width', '240');
-
-    await fireEvent.keyDown(handle, { key: 'End' });
-    expect(state).toHaveAttribute('data-width', '560');
+    await fireEvent.pointerDown(handle, {
+      button: 0,
+      clientX: 320,
+      pointerId: 3,
+    });
+    await fireEvent.pointerMove(handle, { clientX: 500, pointerId: 3 });
+    await fireEvent.pointerUp(handle, { pointerId: 3 });
+    expect(state).toHaveAttribute('data-width', '500');
 
     await fireEvent.dblClick(handle);
     expect(state).toHaveAttribute('data-width', '320');
     expect(state).toHaveAttribute('data-committed', '320:false');
   });
 
-  it('reverses pointer and keyboard movement for a left-edge handle', async () => {
+  it('reverses pointer movement for a left-edge handle', async () => {
     render(SidebarResizeHandleHarness, { edge: 'left' });
 
     const handle = screen.getByTestId('sidebar-resize-handle');
@@ -77,14 +73,9 @@ describe('SidebarResizeHandle', () => {
     await fireEvent.pointerMove(handle, { clientX: 450, pointerId: 12 });
     expect(state).toHaveAttribute('data-width', '370');
     await fireEvent.pointerUp(handle, { pointerId: 12 });
-
-    await fireEvent.keyDown(handle, { key: 'ArrowLeft' });
-    expect(state).toHaveAttribute('data-width', '386');
-    await fireEvent.keyDown(handle, { key: 'ArrowRight' });
-    expect(state).toHaveAttribute('data-width', '370');
   });
 
-  it('keeps collapse optional and expands a collapsed sidebar from the handle', async () => {
+  it('keeps collapse optional and collapses or expands by dragging', async () => {
     render(SidebarResizeHandleHarness, {
       initialWidth: 256,
       minWidth: 180,
@@ -96,8 +87,6 @@ describe('SidebarResizeHandle', () => {
     const handle = screen.getByTestId('sidebar-resize-handle');
     const state = screen.getByTestId('sidebar-state');
 
-    expect(handle).toHaveAttribute('aria-valuemin', '48');
-
     await fireEvent.pointerDown(handle, {
       button: 0,
       clientX: 256,
@@ -106,7 +95,6 @@ describe('SidebarResizeHandle', () => {
     await fireEvent.pointerMove(handle, { clientX: 80, pointerId: 9 });
     expect(state).toHaveAttribute('data-collapsed', 'true');
     expect(state).toHaveAttribute('data-width', '48');
-    expect(handle).toHaveAttribute('aria-valuenow', '48');
 
     await fireEvent.pointerMove(handle, { clientX: 140, pointerId: 9 });
     expect(state).toHaveAttribute('data-collapsed', 'false');
@@ -115,16 +103,26 @@ describe('SidebarResizeHandle', () => {
     await fireEvent.pointerUp(handle, { pointerId: 9 });
     expect(state).toHaveAttribute('data-committed', '180:false');
 
-    await fireEvent.keyDown(handle, { key: 'Home' });
+    // Collapse from the expanded width, then drag back out of the rail.
+    await fireEvent.pointerDown(handle, {
+      button: 0,
+      clientX: 180,
+      pointerId: 10,
+    });
+    await fireEvent.pointerMove(handle, { clientX: 40, pointerId: 10 });
     expect(state).toHaveAttribute('data-collapsed', 'true');
     expect(state).toHaveAttribute('data-width', '48');
+    await fireEvent.pointerUp(handle, { pointerId: 10 });
 
-    await fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    await fireEvent.pointerDown(handle, {
+      button: 0,
+      clientX: 48,
+      pointerId: 11,
+    });
+    await fireEvent.pointerMove(handle, { clientX: 148, pointerId: 11 });
     expect(state).toHaveAttribute('data-collapsed', 'false');
     expect(state).toHaveAttribute('data-width', '180');
-
-    await fireEvent.keyDown(handle, { key: 'ArrowLeft' });
-    expect(state).toHaveAttribute('data-collapsed', 'true');
+    await fireEvent.pointerUp(handle, { pointerId: 11 });
 
     await fireEvent.dblClick(handle);
     expect(state).toHaveAttribute('data-collapsed', 'false');

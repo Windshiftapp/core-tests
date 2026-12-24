@@ -567,11 +567,23 @@ func TestItemLifecycle_MergeIsIdempotent(t *testing.T) {
 	canonical := env.newItem(t, env.workspaceA, "Canonical")
 	dup := env.newItem(t, env.workspaceA, "Dup")
 	env.newComment(t, dup)
+	checkTotal := func(want int) {
+		t.Helper()
+		page, err := repository.NewItemRepository(env.db).FindIDPageContext(ctx, repository.ItemListParams{
+			WorkspaceIDs: []int{env.workspaceA},
+			Filters:      repository.ItemFilters{WorkspaceID: &env.workspaceA},
+		})
+		if err != nil || page.Total != want || len(page.IDs) != want {
+			t.Fatalf("workspace after merge: %+v, error %v, want %d", page, err, want)
+		}
+	}
+	checkTotal(2)
 
 	input := ItemMergeInput{ActorUserID: env.userID, TargetItemID: canonical, SourceItemIDs: []int{dup}}
 	if _, err := env.svc.Merge(ctx, input); err != nil {
 		t.Fatalf("first Merge: %v", err)
 	}
+	checkTotal(1)
 	result, err := env.svc.Merge(ctx, input)
 	if err != nil {
 		t.Fatalf("second Merge: %v", err)
@@ -579,6 +591,7 @@ func TestItemLifecycle_MergeIsIdempotent(t *testing.T) {
 	if len(result.Sources) != 1 || result.Sources[0].Merged {
 		t.Fatalf("replay result = %+v, want one skipped source", result.Sources)
 	}
+	checkTotal(1)
 	if got := env.countDomainEvents(t, "item.merged"); got != 2 {
 		t.Fatalf("item.merged facts after replay = %d, want 2 (no duplicates)", got)
 	}

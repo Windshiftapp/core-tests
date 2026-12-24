@@ -92,13 +92,6 @@ test.describe("browser authentication and consent lifecycles", () => {
 			await page.getByTestId("invitation-login-now").click();
 			await expect(page.getByTestId("login-dialog")).toBeVisible();
 			await page.locator("#emailOrUsername").fill(username);
-			const passkeyCheck = page.waitForResponse(
-				(response) =>
-					response.url().endsWith("/api/auth/webauthn/login/start") &&
-					response.request().method() === "POST",
-			);
-			await page.locator("#password").click();
-			await passkeyCheck;
 			await page.locator("#password").fill(password);
 			await page.getByTestId("login-submit").click();
 			await expect(page.getByTestId("login-dialog")).not.toBeVisible();
@@ -124,6 +117,10 @@ test.describe("browser authentication and consent lifecycles", () => {
 		page,
 	}) => {
 		const credentialName = unique("browser-passkey");
+		// This journey exercises the explicit passkey button, not autofill.
+		await page.addInitScript(() => {
+			PublicKeyCredential.isConditionalMediationAvailable = async () => false;
+		});
 		const cdp = await context.newCDPSession(page);
 		await cdp.send("WebAuthn.enable", { enableUI: false });
 		const authenticator = await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -162,20 +159,18 @@ test.describe("browser authentication and consent lifecycles", () => {
 			await context.clearCookies();
 			await page.goto("/");
 			await page.locator("#emailOrUsername").fill("admin");
-			const availability = page.waitForResponse(
-				(response) =>
-					response.url().endsWith("/api/auth/webauthn/login/start") &&
-					response.request().method() === "POST",
-			);
-			await page.locator("#password").click();
-			expect((await availability).ok()).toBeTruthy();
 			await expect(page.getByTestId("login-passkey")).toBeVisible();
+			const challenge = page.waitForResponse(response =>
+				response.url().endsWith("/api/v2/auth/passkey/start") &&
+				response.request().method() === "POST"
+			);
 			const login = page.waitForResponse(
 				(response) =>
-					response.url().endsWith("/api/auth/webauthn/login/complete") &&
+					response.url().endsWith("/api/v2/auth/passkey/complete") &&
 					response.request().method() === "POST",
 			);
 			await page.getByTestId("login-passkey").click();
+			expect((await challenge).ok()).toBeTruthy();
 			expect((await login).ok()).toBeTruthy();
 			await expect(page.getByTestId("login-dialog")).not.toBeVisible();
 

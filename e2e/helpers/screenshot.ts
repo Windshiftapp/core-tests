@@ -1,7 +1,7 @@
-import { test, type Locator, type Page } from '../fixtures/context-path';
 import { mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { type Locator, type Page, test } from '../fixtures/context-path';
 
 // Spec runs as ESM, so `__dirname` isn't defined — derive it from
 // `import.meta.url` so the default screenshots root resolves correctly.
@@ -20,18 +20,13 @@ const HELPER_DIR = dirname(fileURLToPath(import.meta.url));
  * `E2E_SCREENSHOTS_DIR=...` if you want them somewhere else.
  *
  * Before snapshotting, the helper waits for any open
- * `[role="dialog"][aria-modal="true"]` element to reach `opacity:1`. The
- * shared `ModalBackdrop` component fades for 150ms, which Playwright's
- * auto-wait considers "visible" mid-transition — without this guard,
- * screenshots that capture a modal can come out semi-transparent.
+ * `[role="dialog"][aria-modal="true"]` element to reach `opacity:1`.
+ * ModalBackdrop has no fade; the guard also supports custom animated dialogs.
  */
 
-const ENABLED =
-  process.env.E2E_SCREENSHOTS === '1' || process.env.E2E_PASSKEY_SCREENSHOTS === '1';
+const ENABLED = process.env.E2E_SCREENSHOTS === '1' || process.env.E2E_PASSKEY_SCREENSHOTS === '1';
 
-const ROOT =
-  process.env.E2E_SCREENSHOTS_DIR ||
-  resolve(HELPER_DIR, '..', 'screenshots');
+const ROOT = process.env.E2E_SCREENSHOTS_DIR || resolve(HELPER_DIR, '..', 'screenshots');
 
 interface ShotOptions {
   /** Capture the full scrollable page rather than just the viewport. */
@@ -175,4 +170,4 @@ export async function shotForCurrentTest(
 
 // Re-export node 'path' helpers commonly needed alongside (saves another
 // import in spec files that want to inspect the screenshot path).
-export { dirname, basename, join, resolve };
+export { basename, dirname, join, resolve };

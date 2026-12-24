@@ -111,7 +111,7 @@ describe('API documentation browser', () => {
     );
   });
 
-  it('resizes the navigation by pointer or keyboard and remembers the width', async () => {
+  it('resizes the navigation by pointer and remembers the width', async () => {
     stubSpec();
     render(ApiDocs);
 
@@ -128,12 +128,7 @@ describe('API documentation browser', () => {
     await fireEvent.pointerUp(handle, { pointerId: 4 });
 
     expect(pane).toHaveStyle({ width: '420px' });
-    expect(handle).toHaveAttribute('aria-valuenow', '420');
     expect(localStorage.getItem('api-docs-sidebar-width')).toBe('420');
-
-    await fireEvent.keyDown(handle, { key: 'ArrowRight' });
-    expect(pane).toHaveStyle({ width: '436px' });
-    expect(localStorage.getItem('api-docs-sidebar-width')).toBe('436');
   });
 
   it('keeps the restored width within the viewport-aware bounds', async () => {
@@ -146,7 +141,6 @@ describe('API documentation browser', () => {
     expect(await screen.findByTestId('api-docs-sidebar-pane')).toHaveStyle({
       width: '480px',
     });
-    expect(screen.getByTestId('api-docs-sidebar-resize')).toHaveAttribute('aria-valuemax', '480');
   });
 
   it('moves within the filtered operation results', async () => {

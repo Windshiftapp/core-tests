@@ -4,6 +4,7 @@ import {
 } from "../fixtures/api-helpers";
 import { expect, test } from "../fixtures/context-path";
 import { generateWorkspace } from "../fixtures/test-data";
+import { chooseCalendarDate } from "../helpers/calendar";
 
 const SEC_FETCH = { "Sec-Fetch-Site": "same-origin" };
 const BASE_URL = process.env.BASE_URL || "http://localhost:8080";
@@ -231,7 +232,8 @@ test("built form widget submits supported custom and virtual typed fields", asyn
 	await page.locator(`#wsf-${definitions[0].id}`).selectOption("2");
 	await page.locator(`#wsf-${definitions[1].id}-option-0`).check();
 	await page.locator(`#wsf-${definitions[1].id}-option-2`).check();
-	await page.locator(`#wsf-${definitions[2].id}`).fill("2026-07-19");
+	await page.locator(`#wsf-${definitions[2].id}`).click();
+	await chooseCalendarDate(page, `wsf-${definitions[2].id}`, "2026-07-19");
 	await page.locator(`#wsf-${definitions[3].id}`).fill("42.5");
 	await page
 		.locator(`#wsf-${definitions[4].id}`)

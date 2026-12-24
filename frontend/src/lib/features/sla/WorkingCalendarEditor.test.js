@@ -9,7 +9,8 @@ vi.mock('../../api/sla.js', () => ({
       },
 }));
 
-vi.mock('../../utils/timeUtils.js', () => ({
+vi.mock('../../utils/timeUtils.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   listIanaTimezones: () => ['UTC', 'Europe/Berlin'],
 }));
 

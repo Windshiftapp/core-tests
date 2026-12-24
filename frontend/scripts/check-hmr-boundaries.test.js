@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +71,43 @@ describe('extractImportSpecifiers', () => {
     `;
 
     expect(extractImportSpecifiers(source)).toEqual(['svelte/store']);
+  });
+
+  it('keeps quoted comment markers and skips comments between import tokens', () => {
+    const source = `
+      const url = "https://example.org";
+      const text = 'it\\'s /* literal */';
+      import/* side effect */'./setup.js';
+      import { x } /* from './unused.js' */ from './actual.js';
+      // import './hidden.js';
+      import('./last.js');
+    `;
+    expect(extractImportSpecifiers(source)).toEqual(['./setup.js', './actual.js', './last.js']);
+  });
+});
+
+describe('buildImporterGraph', () => {
+  it('checks shared paths once per scan while retaining every importer', async () => {
+    const srcDir = await createFixture({
+      'main.js': "import './left.js'; import './right.js';",
+      'left.js': "import './shared';",
+      'right.js': "import './shared';",
+      'shared.js': '',
+    });
+    const probes = [];
+    const exists = async (file) => {
+      probes.push(path.relative(srcDir, file));
+      return (await stat(file).catch(() => null))?.isFile() ?? false;
+    };
+    const graph = await buildImporterGraph({ srcDir, exists });
+    expect(graph.get(path.join(srcDir, 'shared.js'))).toEqual(
+      new Set([path.join(srcDir, 'left.js'), path.join(srcDir, 'right.js')])
+    );
+    expect(probes.filter((file) => file.startsWith('shared'))).toEqual(['shared', 'shared.js']);
+
+    await writeFile(path.join(srcDir, 'shared'), '');
+    const updated = await buildImporterGraph({ srcDir, exists });
+    expect(updated.has(path.join(srcDir, 'shared.js'))).toBe(false);
   });
 });
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +13,43 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../api/users.js', () => ({
   userPreferences: { get: mocks.get, update: mocks.update },
+}));
+vi.mock('../../api/queryLanguage.js', () => ({
+  queryLanguage: {
+    getCatalog: vi.fn(async () => ({
+      fields: [
+        {
+          name: 'priority',
+          label: 'priority',
+          aliases: ['priority_id'],
+          value_type: 'string',
+          operators: ['=', '!=', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+        },
+        {
+          name: 'requestType',
+          label: 'requestType',
+          aliases: ['request_type'],
+          value_type: 'string',
+          operators: ['=', '!=', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+        },
+        {
+          name: 'cfid_1',
+          label: 'Priority score',
+          aliases: ['cf_priority_score'],
+          field_type: 'number',
+          value_type: 'number',
+          operators: ['='],
+        },
+        {
+          name: 'status',
+          label: 'status',
+          aliases: ['status_id'],
+          value_type: 'string',
+          operators: ['=', '!=', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+        },
+      ],
+    })),
+  },
 }));
 vi.mock('../../api/queues.js', () => ({
   queues: {
@@ -137,10 +174,88 @@ describe('FilterMenu personal filters', () => {
     await openMenu({ onapply });
     await fireEvent.click(screen.getByTestId('filter-menu-personal-apply-server'));
 
-    expect(onapply).toHaveBeenCalledWith(
-      [{ field: { id: 'priority' }, operator: '=', value: 'Low' }],
-      '`priority` = "Low"'
-    );
+    await waitFor(() => expect(onapply).toHaveBeenCalled());
+    const [rows, ql] = onapply.mock.calls.at(-1);
+    expect(rows[0]).toMatchObject({ operator: '=', value: 'Low' });
+    expect(rows[0].field).toMatchObject({ id: 'priority', type: 'text' });
+    expect(rows[0].field.completion.operators).toContain('=');
+    expect(ql).toBe('`priority` = "Low"');
+  });
+
+  it('refreshes a saved filter before applying a removed operator', async () => {
+    const onapply = vi.fn();
+    const staleField = {
+      id: 'requestType',
+      name: 'Request Type',
+      type: 'text',
+      completion: {
+        name: 'requestType',
+        label: 'Request Type',
+        operators: ['=', '!=', '~', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+      },
+    };
+    mocks.get.mockResolvedValue({
+      view_state: {},
+      saved_filters: {
+        'collection-5': [
+          {
+            id: 'server',
+            name: 'Server',
+            ql: '`requestType` ~ "Support"',
+            rows: [{ field: staleField, operator: '~', value: 'Support', values: [] }],
+            pinned: false,
+          },
+        ],
+      },
+    });
+    await collectionPreferences.ensureLoaded(1);
+
+    await openMenu({ onapply });
+    await fireEvent.click(screen.getByTestId('filter-menu-personal-apply-server'));
+
+    const stub = await screen.findByTestId('filter-builder-stub');
+    expect(stub.dataset.invalid).toBe('true');
+    expect(stub.dataset.fieldIds).toBe('requestType');
+    expect(onapply).not.toHaveBeenCalled();
+  });
+
+  it('tracks a refreshed applied saved filter by id for deletion', async () => {
+    const onclear = vi.fn();
+    mocks.get.mockResolvedValue({
+      view_state: {},
+      saved_filters: {
+        'collection-5': [
+          {
+            id: 'server',
+            name: 'Server',
+            ql: '`cf_priority_score` = 3',
+            rows: [
+              {
+                field: {
+                  id: 'cf_priority_score',
+                  customFieldId: 1,
+                  type: 'number',
+                  name: 'Priority score',
+                },
+                operator: '=',
+                value: 3,
+                values: [],
+              },
+            ],
+            pinned: false,
+          },
+        ],
+      },
+    });
+    await collectionPreferences.ensureLoaded(1);
+
+    await openMenu({ onclear, applied: true });
+    await fireEvent.click(screen.getByTestId('filter-menu-personal-apply-server'));
+
+    await fireEvent.click(screen.getByTestId('dynamic-filter-toggle'));
+    expect(await screen.findByTestId('filter-menu-personal-applied-server')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('filter-menu-personal-delete-server'));
+    await waitFor(() => expect(onclear).toHaveBeenCalled());
   });
 
   it('saves a filter built in the modal to user preferences without writing localStorage', async () => {
@@ -283,10 +398,30 @@ describe('FilterMenu shared filters', () => {
     await openMenu({ onapply });
     await fireEvent.click(await screen.findByTestId('filter-menu-shared-apply-9'));
 
-    expect(onapply).toHaveBeenCalledWith(
-      [{ field: { id: 'status' }, operator: '=', value: 'Open' }],
-      '`status` = "Open"'
-    );
+    await waitFor(() => expect(onapply).toHaveBeenCalled());
+    const [rows, ql] = onapply.mock.calls.at(-1);
+    expect(rows[0]).toMatchObject({ operator: '=', value: 'Open' });
+    expect(rows[0].field).toMatchObject({ id: 'status', type: 'text' });
+    expect(ql).toBe('`status` = "Open"');
+  });
+
+  it('refuses to apply a shared view the server marked invalid', async () => {
+    const onapply = vi.fn();
+    mocks.list.mockResolvedValue([
+      {
+        id: 11,
+        name: 'Legacy range',
+        ql: 'id > 100',
+        filter_state: null,
+        builtin: false,
+        invalid: true,
+      },
+    ]);
+
+    await openMenu({ onapply });
+    await fireEvent.click(await screen.findByTestId('filter-menu-shared-apply-11'));
+    await Promise.resolve();
+    expect(onapply).not.toHaveBeenCalled();
   });
 
   it('saves a shared filter through the queues API when the user can author', async () => {

@@ -116,9 +116,9 @@ test("header action row meets the editor toolbar divider on the right", async ({
 		expect(response.ok(), await response.text()).toBeTruthy();
 		const created = (await response.json()).data;
 
-		// 1440px is above the 1281px breakpoint where the page frame shrinks
-		// to 75% of the pane; 1100px keeps the frame at full pane width. The
-		// header controls must share the divider's right edge in both frames.
+		// The pane opens full-width; 1440px and 1100px both land at the full
+		// pane width now, so the header controls must share the divider's
+		// right edge in either frame.
 		for (const width of [1440, 1100]) {
 			await page.setViewportSize({ width, height: 900 });
 			await page.goto(`/workspaces/${workspace.id}/pages/${created.id}`);
@@ -148,6 +148,157 @@ test("header action row meets the editor toolbar divider on the right", async ({
 	}
 });
 
+test("title shares the top row with the header actions", async ({
+	page,
+	request,
+}) => {
+	const workspace = await createWorkspaceViaAPI(
+		request,
+		generateWorkspace("page-header-row"),
+	);
+	try {
+		const response = await request.post(
+			`/api/v2/workspaces/${workspace.id}/pages`,
+			{ data: { title: "Alignment", content: "Body." } },
+		);
+		expect(response.ok(), await response.text()).toBeTruthy();
+		const created = (await response.json()).data;
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/workspaces/${workspace.id}/pages/${created.id}`);
+		const title = page.locator("#page-title-input");
+		const kebab = page.getByTestId("page-toolbar-kebab");
+		await expect(title).toBeVisible();
+		await expect(kebab).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
+		await expect
+			.poll(async () => {
+				const titleBox = await title.boundingBox();
+				const kebabBox = await kebab.boundingBox();
+				if (!titleBox || !kebabBox) throw new Error("Header is not rendered");
+				return {
+					onSameRow:
+						Math.abs(
+							titleBox.y +
+								titleBox.height / 2 -
+								(kebabBox.y + kebabBox.height / 2),
+						) <= 8,
+					titleLeftOfActions: titleBox.x < kebabBox.x,
+				};
+			})
+			.toEqual({ onSameRow: true, titleLeftOfActions: true });
+	} finally {
+		expect(
+			(await request.delete(`/api/v2/workspaces/${workspace.id}`)).status(),
+		).toBe(204);
+	}
+});
+
+test("requirement key aligns with toolbar controls and type aligns with the page title", async ({
+	page,
+	request,
+}) => {
+	const workspace = await createWorkspaceViaAPI(
+		request,
+		generateWorkspace("page-requirement-layout"),
+	);
+	const base = `/workspaces/${workspace.id}`;
+	try {
+		await page.goto(`${base}/nav-config`);
+		await page.getByTestId("nav-config-toggle-requirements").click();
+		await expect(page.getByTestId("workspace-nav-requirements")).toBeVisible();
+		const response = await request.post(`/api/v2${base}/requirements`, {
+			data: {
+				title: "Integration blueprint",
+				content: "Body.",
+				requirement_type: "use_case",
+			},
+		});
+		expect(response.ok(), await response.text()).toBeTruthy();
+		const doc = (await response.json()).data;
+		await page.goto(`${base}/pages/${doc.page_id}`);
+		const key = page.getByTestId("page-requirement-key");
+		const type = page.getByTestId("page-requirement-type");
+		const toggle = page.getByTestId("page-mode-toggle");
+		const title = page.locator("#page-title-input");
+		await expect(key).toHaveText(doc.key);
+		await expect(type).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
+		for (const mode of ["edit", "read"]) {
+			await page.getByTestId(`page-mode-${mode}`).click();
+			await expect
+				.poll(async () => {
+					const [badge, controls, label, heading] = await Promise.all(
+						[key, toggle, type, title].map((element) => element.boundingBox()),
+					);
+					if (!badge || !controls || !label || !heading)
+						throw new Error("Requirement header is not rendered");
+					return {
+						keyOffset: Math.abs(
+							badge.y + badge.height / 2 - (controls.y + controls.height / 2),
+						),
+						typeOffset: Math.abs(label.x - heading.x),
+					};
+				})
+				.toEqual({ keyOffset: 0, typeOffset: 0 });
+		}
+	} finally {
+		expect((await request.delete(`/api/v2${base}`)).status()).toBe(204);
+	}
+});
+
+test("requirement properties align with the icon picker first and labels last", async ({
+	page,
+	request,
+}) => {
+	const workspace = await createWorkspaceViaAPI(
+		request,
+		generateWorkspace("requirement-properties"),
+	);
+	const base = `/workspaces/${workspace.id}`;
+	try {
+		await page.setViewportSize({ width: 1600, height: 900 });
+		await page.goto(`${base}/nav-config`);
+		await page.getByTestId("nav-config-toggle-requirements").click();
+		await expect(page.getByTestId("workspace-nav-requirements")).toBeVisible();
+		const response = await request.post(`/api/v2${base}/requirements`, {
+			data: { title: "Integration blueprint", requirement_type: "use_case" },
+		});
+		expect(response.ok(), await response.text()).toBeTruthy();
+		const doc = (await response.json()).data;
+		await page.goto(`${base}/requirements/${doc.requirement_number}`);
+		const icon = page.getByTestId("page-icon-picker-trigger");
+		const type = page.getByTestId("page-requirement-type");
+		const chip = page.getByTestId("page-label-chip");
+		const add = page.getByTestId("page-label-picker-trigger");
+		await add.click();
+		await page.getByTestId("page-label-picker-search").fill("spec");
+		await page.getByTestId("page-label-picker-create").click();
+		await expect(chip).toHaveText("spec");
+		await page.keyboard.press("Escape");
+		await page.evaluate(() => document.fonts.ready);
+		const boxes = await Promise.all(
+			[icon, type, chip, add].map((control) =>
+				control.evaluate((element) => {
+					const { left, right, top, height } = element.getBoundingClientRect();
+					return { left, right, center: top + height / 2 };
+				}),
+			),
+		);
+		const centers = boxes.map((box) => box.center);
+		expect
+			.soft(Math.max(...centers) - Math.min(...centers))
+			.toBeLessThanOrEqual(1);
+		for (let i = 1; i < boxes.length; i++) {
+			expect(boxes[i - 1].right).toBeLessThanOrEqual(boxes[i].left);
+		}
+		await icon.click();
+		await expect(page.getByTestId("page-icon-picker-menu")).toBeVisible();
+	} finally {
+		expect((await request.delete(`/api/v2${base}`)).status()).toBe(204);
+	}
+});
+
 test("a long title wraps instead of clipping in edit and read mode", async ({
 	page,
 	request,
@@ -171,8 +322,8 @@ test("a long title wraps instead of clipping in edit and read mode", async ({
 		}
 		const [longPage, shortPage] = created;
 
-		// 1440px is above the 1281px breakpoint where the page frame shrinks to
-		// 75% of the pane — the narrow frame that used to clip a long title.
+		// The pane opens full-width, so the long title must still wrap inside
+		// the title column that shares the row with the header actions.
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto(`/workspaces/${workspace.id}/pages/${longPage.id}`);
 		const knowledge = new KnowledgePage(page);

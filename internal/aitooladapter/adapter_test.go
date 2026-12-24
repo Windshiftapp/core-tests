@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"windshift/internal/aitools"
+	"windshift/internal/auth"
 )
 
 func TestEntriesForStandardUsesMandatoryPresetAndFiltersUnsafeAccess(t *testing.T) {
@@ -29,6 +30,14 @@ func TestEntriesForStandardUsesMandatoryPresetAndFiltersUnsafeAccess(t *testing.
 	for _, excluded := range []string{"delete_item", "delete_comment", "grant_page_permission"} {
 		if slices.Contains(names, excluded) {
 			t.Errorf("unsafe tool %q was admitted", excluded)
+		}
+	}
+}
+
+func TestEntriesForScopesDoesNotAdvertiseStandardOnlySkillsToChat(t *testing.T) {
+	for _, entry := range EntriesForScopes(aitools.Default, []string{auth.ScopeAgentSkillsRead}) {
+		if entry.Name == "get_agent_skill" {
+			t.Fatal("chat advertises a Standard-run-only tool")
 		}
 	}
 }

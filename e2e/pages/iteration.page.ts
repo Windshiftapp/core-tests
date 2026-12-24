@@ -1,4 +1,5 @@
 import { expect, type Page } from '../fixtures/context-path';
+import { chooseCalendarDate } from '../helpers/calendar';
 
 /**
  * Page Object for Iteration Management.
@@ -56,8 +57,10 @@ export class IterationPage {
     type_name?: string;
   }) {
     await this.page.locator(this.nameInput).fill(data.name);
-    await this.page.locator(this.startDateInput).fill(data.start_date);
-    await this.page.locator(this.endDateInput).fill(data.end_date);
+    await this.page.getByTestId('iteration-start-date-input').click();
+    await chooseCalendarDate(this.page, 'iteration-start-date-input', data.start_date);
+    await this.page.getByTestId('iteration-end-date-input').click();
+    await chooseCalendarDate(this.page, 'iteration-end-date-input', data.end_date);
     if (data.type_name) {
       await this.selectOption(this.typeSelect, data.type_name);
     } else {
@@ -127,7 +130,10 @@ export class IterationPage {
   private async openRowDropdown(name: string) {
     const row = this.findRowByName(name);
     await row.locator('button').last().click();
-    await this.page.locator('button[role="menuitem"]').first().waitFor({ state: 'visible', timeout: 5000 });
+    await this.page
+      .locator('button[role="menuitem"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 5000 });
   }
 
   private async clickMenuItem(text: RegExp | string) {
@@ -192,7 +198,9 @@ export class IterationPage {
 
   private statusLabel(status: 'planned' | 'active' | 'completed' | 'cancelled'): string {
     // Matches the English translations in sprints.status* keys.
-    return { planned: 'Planned', active: 'Active', completed: 'Completed', cancelled: 'Cancelled' }[status];
+    return { planned: 'Planned', active: 'Active', completed: 'Completed', cancelled: 'Cancelled' }[
+      status
+    ];
   }
 
   private escapeRegex(s: string): string {

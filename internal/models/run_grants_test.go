@@ -8,11 +8,13 @@ import "testing"
 // replaced raw strings.HasPrefix (WI-168): a host grant must not leak to
 // look-alike hosts, userinfo-smuggled targets, or path-prefix siblings.
 func TestRunGrants_AllowsHTTP_Boundaries(t *testing.T) {
+	t.Parallel()
 	g := &RunGrants{HTTP: []string{"https://api.example.com/v1"}}
 
 	allowed := []string{
 		"https://api.example.com/v1",
 		"https://api.example.com/v1/models",
+		"https://api.example.com/v1/.well-known/release.1?name=..",
 		"https://API.Example.com/v1/models", // host is case-insensitive
 	}
 	for _, u := range allowed {
@@ -22,14 +24,19 @@ func TestRunGrants_AllowsHTTP_Boundaries(t *testing.T) {
 	}
 
 	denied := []string{
-		"https://api.example.com.evil/v1",          // suffix-extended host
+		"https://api.example.com/v1/../admin",
+		"https://api.example.com/v1/%2e%2e/admin",
+		"https://api.example.com/v1/./models",
+		"https://api.example.com/v1/sub%2F..%2F../admin",
+		"https://api.example.com/v1/..%5Cadmin",
+		"https://api.example.com.evil/v1",            // suffix-extended host
 		"https://api.example.com@169.254.169.254/v1", // userinfo smuggling
-		"https://api.example.comX/v1",              // host not boundary-terminated
-		"https://api.example.com/v1evil",           // path not boundary-terminated
-		"https://api.example.com/v2",               // different path
-		"http://api.example.com/v1",                // scheme mismatch
-		"https://api.example.com:8443/v1",          // port mismatch
-		"https://evil.com/v1",                      // different host
+		"https://api.example.comX/v1",                // host not boundary-terminated
+		"https://api.example.com/v1evil",             // path not boundary-terminated
+		"https://api.example.com/v2",                 // different path
+		"http://api.example.com/v1",                  // scheme mismatch
+		"https://api.example.com:8443/v1",            // port mismatch
+		"https://evil.com/v1",                        // different host
 	}
 	for _, u := range denied {
 		if g.AllowsHTTP(u) {

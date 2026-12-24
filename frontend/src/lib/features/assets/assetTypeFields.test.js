@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadAssetTypeFields } from "./assetTypeFields.js";
+import { assetCustomFieldIdentifier, loadAssetTypeFields } from "./assetTypeFields.js";
 
 const yieldToEventLoop = () => Promise.resolve();
 
@@ -80,5 +80,63 @@ describe("loadAssetTypeFields (WI-1622)", () => {
 
 		await expect(loadAssetTypeFields([], getFields)).resolves.toEqual([]);
 		expect(getFields).not.toHaveBeenCalled();
+	});
+});
+
+describe("assetCustomFieldIdentifier (WI-2027)", () => {
+	it("keeps two same-named fields distinct by numeric id", () => {
+		const first = { custom_field_id: 11, field_name: "Owner" };
+		const second = { custom_field_id: 22, field_name: "Owner" };
+
+		expect(assetCustomFieldIdentifier(first)).toBe("cfid_11");
+		expect(assetCustomFieldIdentifier(second)).toBe("cfid_22");
+		expect(assetCustomFieldIdentifier(first)).not.toBe(assetCustomFieldIdentifier(second));
+	});
+
+	it("falls back to the name only when no id is present", () => {
+		expect(assetCustomFieldIdentifier({ field_name: "Owner" })).toBe("cf_Owner");
+		expect(assetCustomFieldIdentifier({ name: "Owner" })).toBe("cf_Owner");
+	});
+});
+
+import { collectAssetTypeFields } from "./assetTypeFields.js";
+
+describe("collectAssetTypeFields (round 2)", () => {
+	it("merges expanded type fields in type and field order, keeping first id occurrence", () => {
+		const types = [
+			{
+				id: 1,
+				fields: [
+					{ custom_field_id: 11, field_name: "Owner" },
+					{ custom_field_id: 12, field_name: "Serial" },
+				],
+			},
+			{
+				id: 2,
+				fields: [
+					{ custom_field_id: 12, field_name: "Serial duplicate" },
+					{ custom_field_id: 22, field_name: "Owner" },
+				],
+			},
+			{
+				id: 1,
+				fields: [{ custom_field_id: 33, field_name: "Late duplicate type" }],
+			},
+		];
+
+		const fields = collectAssetTypeFields(types);
+
+		expect(fields.map((field) => field.custom_field_id)).toEqual([11, 12, 22, 33]);
+		expect(fields.map((field) => field.field_name)).toEqual([
+			"Owner",
+			"Serial",
+			"Owner",
+			"Late duplicate type",
+		]);
+	});
+
+	it("returns no fields for empty or unexpanded types", () => {
+		expect(collectAssetTypeFields([])).toEqual([]);
+		expect(collectAssetTypeFields([{ id: 1 }, { id: 2, fields: [] }])).toEqual([]);
 	});
 });

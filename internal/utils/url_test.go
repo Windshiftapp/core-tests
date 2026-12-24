@@ -99,3 +99,31 @@ func TestValidateExternalURL(t *testing.T) {
 		})
 	}
 }
+
+// TestNormalizeBindHost pins the shared bracket normalization used by the
+// listener bind and the internal dial URL.
+func TestNormalizeBindHost(t *testing.T) {
+	tests := []struct {
+		name string
+		host string
+		want string
+	}{
+		{name: "empty", want: ""},
+		{name: "whitespace", host: "   ", want: ""},
+		{name: "IPv4", host: "127.0.0.1", want: "127.0.0.1"},
+		{name: "IPv6", host: "::1", want: "::1"},
+		{name: "bracketed IPv6", host: "[::1]", want: "::1"},
+		{name: "bracketed IPv6 with zone", host: "[fe80::1%eth0]", want: "fe80::1%eth0"},
+		{name: "hostname", host: "windshift.internal", want: "windshift.internal"},
+		{name: "unmatched opening bracket", host: "[::1", want: "[::1"},
+		{name: "unmatched closing bracket", host: "::1]", want: "::1]"},
+		{name: "padded host", host: " 127.0.0.1 ", want: "127.0.0.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := NormalizeBindHost(tt.host); got != tt.want {
+				t.Fatalf("NormalizeBindHost(%q) = %q, want %q", tt.host, got, tt.want)
+			}
+		})
+	}
+}

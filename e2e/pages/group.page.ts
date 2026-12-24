@@ -19,7 +19,8 @@ export class GroupPage {
   readonly nameInput = '#name';
   readonly descriptionInput = '#description';
   readonly groupRow = 'tbody tr';
-  readonly createButton = 'button:has-text("Create Group"), button:has-text("Add Group"), button:has-text("New Group")';
+  readonly createButton =
+    'button:has-text("Create Group"), button:has-text("Add Group"), button:has-text("New Group")';
 
   /**
    * Navigate to groups page
@@ -103,7 +104,10 @@ export class GroupPage {
   private async openRowDropdown(name: string) {
     const row = this.findGroupByName(name);
     await row.locator('button').last().click();
-    await this.page.locator('button[role="menuitem"]').first().waitFor({ state: 'visible', timeout: 5000 });
+    await this.page
+      .locator('button[role="menuitem"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 5000 });
   }
 
   /**
@@ -184,7 +188,10 @@ export class GroupPage {
     await addButton.click();
 
     // Wait for the new member to appear in the members list inside the dialog
-    await dialog.locator(`text=${memberName}`).first().waitFor({ state: 'visible', timeout: 10000 });
+    await dialog
+      .locator(`text=${memberName}`)
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 });
   }
 
   /**
@@ -207,13 +214,14 @@ export class GroupPage {
     // GroupManager.removeMember opens a ConfirmDialog before hitting the
     // API. Both that ConfirmDialog AND the underlying Members modal expose
     // a `data-testid="dialog-confirm"` button (DialogFooter defaults the
-    // testid). Scope to the ConfirmDialog by `aria-labelledby="dialog-title"`
-    // (set by ModalBackdrop only — Modal.svelte does not).
-    const confirmDialog = this.page.locator('[role="dialog"][aria-labelledby="dialog-title"]');
+    // testid). Scope to the confirmation rather than its underlying editor.
+    const confirmDialog = this.page.getByTestId('dialog-modal');
     await confirmDialog.locator('[data-testid="dialog-confirm"]').click();
 
     // Wait for the member's email to disappear from the members dialog
-    await dialog.getByText(memberName, { exact: false }).waitFor({ state: 'detached', timeout: 10000 });
+    await dialog
+      .getByText(memberName, { exact: false })
+      .waitFor({ state: 'detached', timeout: 10000 });
   }
 
   /**

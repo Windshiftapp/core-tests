@@ -1,6 +1,4 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { collections } from '../api/collections.js';
-import { statuses } from '../api/workflows.js';
 
 const mocks = vi.hoisted(() => ({
 	items: vi.fn(),
@@ -12,15 +10,18 @@ vi.mock("../router.js", () => ({
 	currentRoute: { subscribe: () => () => {} },
 	GLOBAL_COLLECTION_VIEWS: new Set(),
 }));
-vi.mock('../api/users.js', () => ({
+vi.mock("../api/items.js", () => ({
+	items: { getLevelCounts: async () => [{ level: 0, total: 1 }] },
+}));
+vi.mock("../api/users.js", () => ({
 	userPreferences: {
 		get: vi.fn().mockResolvedValue({}),
 		update: vi.fn().mockResolvedValue({}),
 	},
 }));
-vi.mock('../api/collections.js', () => ({
-  collections: { getBoardConfigurationBootstrap: async () => null },
-  collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
+vi.mock("../api/collections.js", () => ({
+	collections: { getBoardConfigurationBootstrap: async () => null },
+	collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
 vi.mock("./workspaceDataStore.svelte.js", () => ({
 	workspaceDataStore: {
@@ -49,7 +50,9 @@ vi.mock("../features/collections/collectionService.js", () => ({
 }));
 
 const { collectionStore } = await import("./collectionContext.svelte.js");
-const { collectionPreferences } = await import("./collectionPreferences.svelte.js");
+const { collectionPreferences } = await import(
+	"./collectionPreferences.svelte.js"
+);
 const result = {
 	items: [{ id: 1, status_id: 8 }],
 	collectionName: "Workspace",

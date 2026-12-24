@@ -51,7 +51,7 @@ func seedSLACalendarAndMetric(t *testing.T, ts *TestServer, workspaceID int) (ca
 }
 
 func TestSLAReadSurfaceOnV2BearerAPI(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	bearer := server.BearerToken
 	world := SeedWorld(t, server)
@@ -74,7 +74,7 @@ func TestSLAReadSurfaceOnV2BearerAPI(t *testing.T) {
 }
 
 func TestWSCLISLAItemAndReport(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, ts)
 	world := SeedWorld(t, ts)
 	_, metricID := seedSLACalendarAndMetric(t, ts, world.Alpha.ID)
@@ -146,7 +146,7 @@ func seedSLAMetricOnCreate(t *testing.T, ts *TestServer, workspaceID int) int {
 }
 
 func TestWSCLISLAAtRiskAndBreached(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, ts)
 	world := SeedWorld(t, ts)
 	seedSLAMetricOnCreate(t, ts, world.Alpha.ID)

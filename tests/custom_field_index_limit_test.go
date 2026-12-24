@@ -25,7 +25,7 @@ import (
 // number (3) before filling it; the default of 20 would otherwise require
 // 21 fields to provoke the error.
 func TestCustomFieldIndexLimit(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	const limit = 3

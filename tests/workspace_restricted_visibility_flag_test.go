@@ -11,7 +11,7 @@ import (
 // workspace into restricted visibility, and revoking the last Viewer
 // assignment reopens it. The flag rides the directory list only.
 func TestWorkspaceRestrictedVisibilityFlag(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	created := MakeBearerRequest(t, server, http.MethodPost, "/rest/api/v2/workspaces", map[string]any{

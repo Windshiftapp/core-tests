@@ -66,7 +66,7 @@ test.describe('Action editor — trigger filters', () => {
 
     await openActionEditor(page, ws.id, action.id);
     await selectNodeByType(page, 'trigger');
-    await chooseSelectOption(page, 'config-item-type', chosen.id);
+    await chooseSelectOption(page, 'config-item-type-0', chosen.id);
     await saveAction(page, ws.id, action.id);
 
     const fresh = await getActionViaAPI(request, ws.id, action.id);
@@ -75,7 +75,7 @@ test.describe('Action editor — trigger filters', () => {
     // Hydration: reopening shows the friendly type name, not the raw id.
     await openActionEditor(page, ws.id, fresh.id);
     await selectNodeByType(page, 'trigger');
-    await expect(page.locator('#config-item-type')).toContainText(chosen.name);
+    await expect(page.locator('#config-item-type-0')).toContainText(chosen.name);
   });
 
   test('item_linked exposes a link-type control that serializes link_type_id', async ({
@@ -95,7 +95,7 @@ test.describe('Action editor — trigger filters', () => {
 
     await openActionEditor(page, ws.id, action.id);
     await selectNodeByType(page, 'trigger');
-    await chooseSelectOption(page, 'config-trigger-link-type', chosen.id);
+    await chooseSelectOption(page, 'config-trigger-link-type-0', chosen.id);
     await saveAction(page, ws.id, action.id);
 
     const fresh = await getActionViaAPI(request, ws.id, action.id);
@@ -125,7 +125,7 @@ test.describe('Action editor — trigger filters', () => {
     await selectNodeByType(page, 'trigger');
     await page.getByTestId('trigger-completed-toggle').click();
     // Toggling "any completed status" disables the explicit To Status picker.
-    await expect(page.locator('#config-to-status')).toBeDisabled();
+    await expect(page.locator('#config-to-status-0')).toBeDisabled();
 
     await saveAction(page, ws.id, action.id);
 
@@ -152,8 +152,8 @@ test.describe('Action editor — trigger filters', () => {
 
     await openActionEditor(page, ws.id, action.id);
     await selectNodeByType(page, 'trigger');
-    await expect(page.locator('#config-trigger-type')).toContainText('Status Loop');
-    await chooseSelectOption(page, 'config-loop-status', chosen.id);
+    await expect(page.locator('#config-trigger-type-0')).toContainText('Status Loop');
+    await chooseSelectOption(page, 'config-loop-status-0', chosen.id);
     await saveAction(page, ws.id, action.id);
 
     const fresh = await getActionViaAPI(request, ws.id, action.id);
@@ -162,6 +162,6 @@ test.describe('Action editor — trigger filters', () => {
     // Hydration: reopening shows the looped status name, not the raw id.
     await openActionEditor(page, ws.id, fresh.id);
     await selectNodeByType(page, 'trigger');
-    await expect(page.locator('#config-loop-status')).toContainText(chosen.name);
+    await expect(page.locator('#config-loop-status-0')).toContainText(chosen.name);
   });
 });

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { setProfileTimezone } from '../../stores/calendar.svelte.js';
 import { defaultAnalyticsRange, formatDateOnly, inclusiveDateRangeDays, shiftDateString, validateAnalyticsRange } from './analyticsView.js';
 
 describe('analytics date helpers', () => {
-  it('builds an inclusive twelve-week default from the local calendar date', () => {
-    const range = defaultAnalyticsRange(new Date(2026, 6, 17, 23, 30));
+  it('builds an inclusive twelve-week default from the profile calendar date', ({ onTestFinished }) => {
+    setProfileTimezone('Australia/Sydney');
+    onTestFinished(() => setProfileTimezone('UTC'));
+    const range = defaultAnalyticsRange(new Date('2026-07-16T14:30:00Z'));
     expect(range).toEqual({ startDate: '2026-04-25', endDate: '2026-07-17' });
     expect(inclusiveDateRangeDays(range.startDate, range.endDate)).toBe(84);
   });

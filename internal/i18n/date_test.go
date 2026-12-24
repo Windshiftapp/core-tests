@@ -16,6 +16,7 @@ func TestFormatDate(t *testing.T) {
 		want   string
 	}{
 		{locale: "en", want: "9/5/2026"},
+		{locale: "en-AU", want: "05/09/2026"},
 		{locale: "de", want: "05.09.2026"},
 		{locale: "es", want: "5/9/2026"},
 		{locale: "ar", want: "5/9/2026"},
@@ -26,6 +27,7 @@ func TestFormatDate(t *testing.T) {
 		{locale: "ko", want: "2026. 9. 5."},
 		{locale: "it", want: "05/09/2026"},
 		{locale: "pl", want: "05.09.2026"},
+		{locale: "nl", want: "05-09-2026"},
 		{locale: "unknown", want: "9/5/2026"},
 		{locale: "", want: "9/5/2026"},
 	}

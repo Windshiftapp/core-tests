@@ -9,7 +9,14 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
 }));
 
-vi.mock('../api/core.js', () => ({ get: mocks.get }));
+// api/assets.js builds its CRUD client from these helpers, and the reference
+// display cache imports it, so the core module needs the full surface.
+vi.mock('../api/core.js', () => ({
+  get: mocks.get,
+  fetchAPI: vi.fn(),
+  fetchV2Data: vi.fn(),
+  fetchAllV2Pages: vi.fn(async () => []),
+}));
 
 vi.mock('../api/configuration.js', () => ({
   configurationSets: {
@@ -34,6 +41,7 @@ vi.mock('../api/workspaces.js', () => ({
 vi.mock('../router.js', () => ({ navigate: mocks.navigate }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key, params = {}) =>
     Object.keys(params).length > 0
       ? `${key}(${Object.values(params).join(',')})`

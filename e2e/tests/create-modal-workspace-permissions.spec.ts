@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '../fixtures/context-path';
 import {
+	assignWorkspaceRole,
 	createGatedWorkspaceWithSessions,
 	disposeGatedWorkspace,
 	type GatedWorkspace,
@@ -68,16 +69,55 @@ async function openCreateModal(page: Page) {
 }
 
 /** Open the create modal's workspace picker, return the option locator. */
-async function openWorkspacePicker(page: Page) {
+async function openWorkspacePicker(page: Page, workspaceId: number) {
 	await page.getByTestId('create-workspace-chip').click();
 	await expect(page.getByTestId('create-workspace-chip-dropdown')).toBeVisible();
 
 	return page
 		.getByTestId('create-workspace-chip-listbox')
-		.getByTestId('create-workspace-chip-option');
+		.getByTestId(`create-workspace-name-${workspaceId}`);
 }
 
 test.describe('create modal workspace picker vs item.create permission', () => {
+	test('a returning viewer sees a new Editor grant in the open picker (WI-781)', async ({
+		request,
+		browser,
+	}) => {
+		const fixture = await createGatedWorkspaceWithSessions(request, browser, `cmg${Date.now()}`, [
+			{ label: 'viewer', role: 'Viewer' },
+		]);
+		try {
+			const { workspaceId, sessionsByLabel } = fixture;
+			const { page, id } = sessionsByLabel.viewer;
+			const key = await getWorkspaceKey(request, workspaceId);
+			await openBoard(page, workspaceId);
+			await openCreateModal(page);
+			const target = await openWorkspacePicker(page, workspaceId);
+			const search = page.waitForResponse(
+				(r) => new URL(r.url()).searchParams.get('search') === key && r.ok(),
+			);
+			await page.getByTestId('create-workspace-chip-search').fill(key);
+			await search;
+			await expect(target).toHaveCount(0);
+
+			await page.evaluate(() => {
+				Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+				document.dispatchEvent(new Event('visibilitychange'));
+			});
+			await assignWorkspaceRole(request, id, workspaceId, 'Editor');
+			await page.clock.setFixedTime(new Date(Date.now() + 31 * 60_000));
+			await page.evaluate(() => {
+				Reflect.deleteProperty(document, 'hidden');
+				document.dispatchEvent(new Event('visibilitychange'));
+			});
+			await expect(target).toBeVisible();
+			await target.click();
+			await expect(page.getByTestId('create-workspace-chip')).toContainText(key);
+		} finally {
+			await disposeGatedWorkspace(request, fixture);
+		}
+	});
+
 	test('viewer without item.create: the picker does not offer the gated workspace', async ({
 		request,
 		browser,
@@ -103,8 +143,8 @@ test.describe('create modal workspace picker vs item.create permission', () => {
 			);
 
 			// The gated workspace must not be offered as a creation target.
-			const options = await openWorkspacePicker(viewer.page);
-			await expect(options.filter({ hasText: workspaceKey })).toHaveCount(0);
+			const target = await openWorkspacePicker(viewer.page, workspaceId);
+			await expect(target).toHaveCount(0);
 		} finally {
 			if (fixture) await disposeGatedWorkspace(request, fixture);
 		}
@@ -133,8 +173,8 @@ test.describe('create modal workspace picker vs item.create permission', () => {
 			await expect(editor.page.getByTestId('create-workspace-chip')).toContainText(workspaceKey);
 
 			// And it is offered exactly once in the picker.
-			const options = await openWorkspacePicker(editor.page);
-			await expect(options.filter({ hasText: workspaceKey })).toHaveCount(1);
+			const target = await openWorkspacePicker(editor.page, workspaceId);
+			await expect(target).toHaveCount(1);
 		} finally {
 			if (fixture) await disposeGatedWorkspace(request, fixture);
 		}

@@ -93,3 +93,65 @@ func TestPortalBootstrapRowActionsExposeOnlyVisibleRequestTypes(t *testing.T) {
 		t.Fatalf("row action = %+v, want ra1 targeting %d", cfg.RowActions[0], visibleRT)
 	}
 }
+
+// One malformed unrelated request type must not fail the whole bootstrap, and
+// its row action must not be offered (WI-2329).
+func TestPortalBootstrapSurvivesMalformedVisibilityOnUnrelatedType(t *testing.T) {
+	db, channelID, workspaceID := setupPortalBootstrapTest(t)
+
+	var visibleRT int
+	if err := db.QueryRow(`SELECT id FROM request_types WHERE channel_id = ?`, channelID).Scan(&visibleRT); err != nil {
+		t.Fatalf("load visible request type: %v", err)
+	}
+	var itemTypeID int
+	if err := db.QueryRow(`SELECT id FROM item_types LIMIT 1`).Scan(&itemTypeID); err != nil {
+		t.Fatalf("load item type: %v", err)
+	}
+	var malformedRT int
+	if err := db.QueryRowWrite(`
+		INSERT INTO request_types (channel_id, name, item_type_id, workspace_id, is_active, visibility_group_ids)
+		VALUES (?, 'Broken form', ?, ?, true, 'not-json') RETURNING id
+	`, channelID, itemTypeID, workspaceID).Scan(&malformedRT); err != nil {
+		t.Fatalf("insert malformed request type: %v", err)
+	}
+
+	config := fmt.Sprintf(`{"row_actions":[
+		{"id":"ra1","label":"Report an issue","request_type_id":%d,"target_field":"device","source":"asset_id"},
+		{"id":"ra2","label":"Broken action","request_type_id":%d,"target_field":"asset_tag","source":"asset_tag"}
+	]}`, visibleRT, malformedRT)
+	var assetSetID int
+	if err := db.QueryRowWrite(`INSERT INTO asset_management_sets (name) VALUES ('Malformed visibility set') RETURNING id`).Scan(&assetSetID); err != nil {
+		t.Fatalf("insert asset set: %v", err)
+	}
+	if _, err := db.ExecWrite(`INSERT INTO asset_set_portal_access (set_id) VALUES (?)`, assetSetID); err != nil {
+		t.Fatalf("grant portal access: %v", err)
+	}
+	if _, err := db.ExecWrite(`
+		INSERT INTO asset_reports (channel_id, asset_set_id, name, cql_query, run_mode, config)
+		VALUES (?, ?, 'Devices', 'status = "Active"', 'direct', ?)
+	`, channelID, assetSetID, config); err != nil {
+		t.Fatalf("insert asset report: %v", err)
+	}
+
+	handler := NewPortalHandler(db, nil, nil, nil, blobstore.Disabled())
+	recorder := httptest.NewRecorder()
+	handler.GetBootstrap(recorder, authenticatedPortalBootstrapRequest())
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var response PortalBootstrapResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.AssetReports) != 1 {
+		t.Fatalf("asset reports = %d, want 1", len(response.AssetReports))
+	}
+	cfg := response.AssetReports[0].Config
+	if cfg == nil || len(cfg.RowActions) != 1 {
+		t.Fatalf("row actions = %+v, want only the valid target", cfg)
+	}
+	if cfg.RowActions[0].ID != "ra1" || cfg.RowActions[0].RequestTypeID != visibleRT {
+		t.Fatalf("row action = %+v, want ra1 targeting %d", cfg.RowActions[0], visibleRT)
+	}
+}

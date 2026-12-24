@@ -1,13 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { workspaces } from '../api/workspaces.js';
-import { customFields, itemTypes, priorities } from '../api/configuration.js';
-import { statusCategories, statuses } from '../api/workflows.js';
-import { getAssignableUsers, getUserDisplayBatch, getUsers } from '../api/users.js';
-import { iterations, milestones } from '../api/milestones.js';
-
-
-
-
 
 const mocks = vi.hoisted(() => ({
   getBootstrap: vi.fn(),
@@ -30,33 +21,33 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: {
-        getBootstrap: mocks.getBootstrap,
-        get: mocks.getWorkspace,
-        getStatuses: mocks.getStatuses,
-        getProjects: mocks.getProjects,
-        getEffectiveConfig: mocks.getEffectiveConfig,
-      },
-}))
+    getBootstrap: mocks.getBootstrap,
+    get: mocks.getWorkspace,
+    getStatuses: mocks.getStatuses,
+    getProjects: mocks.getProjects,
+    getEffectiveConfig: mocks.getEffectiveConfig,
+  },
+}));
 
 vi.mock('../api/configuration.js', () => ({
   itemTypes: { getAll: mocks.getItemTypes },
   priorities: { getAll: mocks.getPriorities },
   customFields: { getAll: mocks.getCustomFields },
   catalogs: { getGlobalBootstrap: mocks.getGlobalBootstrap },
-}))
+}));
 
 vi.mock('../api/workflows.js', () => ({
   statuses: { getAll: mocks.getStatuses },
   statusCategories: { getAll: mocks.getStatusCategories },
-}))
+}));
 
 vi.mock('../api/users.js', () => ({
   getAssignableUsers: mocks.getAssignableUsers,
   getUsers: mocks.getUsers,
   getUserDisplayBatch: mocks.getUserDisplayBatch,
-}))
+}));
 
-vi.mock('../api/milestones.js', () => ({
+vi.mock('../api/planning.js', () => ({
   milestones: { getAll: mocks.getMilestones },
   iterations: { getAll: mocks.getIterations },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
@@ -86,6 +77,36 @@ function bootstrap(workspace, overrides = {}) {
 }
 
 describe('WorkspaceDataStore workspace switching', () => {
+  it.each(['success', 'failure'])(
+    'ignores the first A %s after A-B-A navigation',
+    async (outcome) => {
+      let resolveOld;
+      let rejectOld;
+      mocks.getBootstrap
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              resolveOld = resolve;
+              rejectOld = reject;
+            })
+        )
+        .mockResolvedValueOnce(bootstrap({ id: 2, name: 'B' }))
+        .mockResolvedValueOnce(bootstrap({ id: 1, name: 'Fresh A' }));
+      const old = workspaceDataStore.initialize(1);
+      await workspaceDataStore.initialize(2);
+      await workspaceDataStore.initialize(1);
+
+      if (outcome === 'success') resolveOld(bootstrap({ id: 1, name: 'Old A' }));
+      else rejectOld(new Error('Old A failed'));
+      await old;
+
+      expect(workspaceDataStore.workspace).toEqual({ id: 1, name: 'Fresh A' });
+      expect(workspaceDataStore.error).toBeNull();
+      expect(workspaceDataStore.initialLoading).toBe(false);
+      expect(workspaceDataStore.initialized).toBe(true);
+    }
+  );
+
   beforeEach(() => {
     workspaceDataStore.reset();
     vi.clearAllMocks();
@@ -236,7 +257,7 @@ describe('WorkspaceDataStore workspace switching', () => {
 
     await workspaceDataStore.initialize(9);
 
-    expect(mocks.getLabels).toHaveBeenCalledWith(9);
+    expect(mocks.getLabels).toHaveBeenCalledWith(9, { signal: expect.any(AbortSignal) });
     expect(workspaceDataStore.labels).toEqual([{ id: 1, name: 'urgent', color: '#f00' }]);
   });
 
@@ -341,11 +362,7 @@ describe('WorkspaceDataStore effective-config cache', () => {
     await workspaceDataStore.screenConfigFor(1, 6);
     await workspaceDataStore.screenConfigFor(2, 5);
 
-    expect(Object.keys(workspaceDataStore.screenConfigs).sort()).toEqual([
-      '1:5',
-      '1:6',
-      '2:5',
-    ]);
+    expect(Object.keys(workspaceDataStore.screenConfigs).sort()).toEqual(['1:5', '1:6', '2:5']);
     expect(mocks.getEffectiveConfig).toHaveBeenCalledTimes(3);
   });
 
@@ -398,6 +415,47 @@ describe('WorkspaceDataStore effective-config cache', () => {
     await pending;
 
     expect(workspaceDataStore.screenConfigs['1:5']).toBeUndefined();
+  });
+
+  it('reloads the active workspace and rejects a bootstrap read from before the change', async () => {
+    mocks.getLabels.mockResolvedValue([]);
+    mocks.getBootstrap.mockResolvedValueOnce(
+      bootstrap({ id: 5 }, { statuses: [{ id: 10, name: 'Before' }] })
+    );
+    await workspaceDataStore.initialize(5);
+    expect(workspaceDataStore.statuses).toEqual([{ id: 10, name: 'Before' }]);
+
+    // A refresh that started before the configuration change is still open.
+    let resolveStale;
+    mocks.getBootstrap.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStale = resolve;
+      })
+    );
+    const staleRefresh = workspaceDataStore.refresh();
+
+    // The change resets and reloads the active workspace.
+    mocks.getBootstrap.mockResolvedValueOnce(
+      bootstrap({ id: 5 }, { statuses: [{ id: 20, name: 'After' }] })
+    );
+    await workspaceDataStore.reloadForConfigurationChange(5);
+    expect(workspaceDataStore.statuses).toEqual([{ id: 20, name: 'After' }]);
+
+    // The stale read settles last and must not install its old catalogs.
+    resolveStale(bootstrap({ id: 5 }, { statuses: [{ id: 10, name: 'Before' }] }));
+    await staleRefresh;
+    expect(workspaceDataStore.statuses).toEqual([{ id: 20, name: 'After' }]);
+  });
+
+  it('does not reload a workspace that is not active', async () => {
+    mocks.getLabels.mockResolvedValue([]);
+    mocks.getBootstrap.mockResolvedValueOnce(bootstrap({ id: 5 }));
+    await workspaceDataStore.initialize(5);
+    mocks.getBootstrap.mockClear();
+
+    await workspaceDataStore.reloadForConfigurationChange(9);
+
+    expect(mocks.getBootstrap).not.toHaveBeenCalled();
   });
 
   it('drops cached and pending configurations on invalidation', async () => {
@@ -566,9 +624,7 @@ describe('WorkspaceDataStore global user hydration (WI-1621, WI-1743)', () => {
 
     expect(mocks.getUserDisplayBatch).toHaveBeenCalledTimes(1);
     expect(mocks.getUserDisplayBatch.mock.calls[0][0]).toEqual([7, 9]);
-    expect(
-      workspaceDataStore.users.map((user) => user.id).sort((a, b) => a - b)
-    ).toEqual([7, 9]);
+    expect(workspaceDataStore.users.map((user) => user.id).sort((a, b) => a - b)).toEqual([7, 9]);
   });
 
   it('coalesces unknown ids from the same microtask into one batch', async () => {
@@ -599,6 +655,9 @@ describe('WorkspaceDataStore global user hydration (WI-1621, WI-1743)', () => {
     expect(mocks.getUserDisplayBatch.mock.calls.map(([chunk]) => chunk.length)).toEqual([
       200, 200, 1,
     ]);
+    expect(workspaceDataStore.usersById.get(401)?.username).toBe('user-401');
+    await workspaceDataStore.hydrateUsers(ids);
+    expect(mocks.getUserDisplayBatch).toHaveBeenCalledTimes(3);
   });
 
   it('negatively caches successful omissions for five minutes', async () => {

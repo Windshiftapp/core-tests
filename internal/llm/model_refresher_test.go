@@ -93,8 +93,8 @@ func TestModelRefresher_AnthropicShape(t *testing.T) {
 		gotVersion = r.Header.Get("anthropic-version")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[
-			{"id":"claude-opus-4-6","display_name":"Claude Opus 4.6"},
-			{"id":"claude-haiku-4-5","display_name":""}
+			{"id":"claude-opus-4-6","display_name":"Claude Opus 4.6","max_input_tokens":1000000,"max_tokens":128000},
+			{"id":"claude-haiku-4-5","display_name":"","max_input_tokens":null,"max_tokens":64000}
 		]}`))
 	}))
 	defer srv.Close()
@@ -104,7 +104,7 @@ func TestModelRefresher_AnthropicShape(t *testing.T) {
 	refresher := newModelRefresherWithClient(cache, http.DefaultClient)
 
 	provider := ProviderInfo{
-		Type:                 "anthropic",
+		Type:                 "custom-anthropic",
 		BaseURL:              srv.URL,
 		ModelsEndpoint:       "/v1/models",
 		ModelsAuthScheme:     "anthropic",
@@ -123,11 +123,33 @@ func TestModelRefresher_AnthropicShape(t *testing.T) {
 	if models[1].Name != models[1].ID {
 		t.Errorf("blank display_name should fall back to ID, got %q", models[1].Name)
 	}
+	cached, err := cache.Get(provider.Type)
+	if err != nil || len(cached.Models) != 2 {
+		t.Fatalf("expected two cached models, got %#v, err=%v", cached, err)
+	}
+	manager := &ConnectionManager{modelCache: cache}
+	for i, want := range [][2]int{{1000000, 128000}, {0, 64000}} {
+		model := models[i]
+		if model.ContextWindow != want[0] || model.MaxTokens != want[1] {
+			t.Errorf("refreshed model %s: limits = (%d, %d), want %v", model.ID, model.ContextWindow, model.MaxTokens, want)
+		}
+		if input, output := manager.resolveModelLimits(provider.Type, model.ID); input != want[0] || output != want[1] {
+			t.Errorf("cached model %s: resolved limits = (%d, %d), want %v", model.ID, input, output, want)
+		}
+	}
 	if gotAPIKey != "sk-ant-test" {
 		t.Errorf("expected x-api-key header, got %q", gotAPIKey)
 	}
-	if gotVersion == "" {
-		t.Error("expected anthropic-version header to be set")
+	if gotVersion != "2023-06-01" {
+		t.Errorf("gateway catalog version = %q, want the legacy version", gotVersion)
+	}
+}
+
+func TestAnthropicCatalogUsesCurrentVersionOnOfficialAPI(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://api.anthropic.com/v1/models", nil)
+	setCatalogAuth(req, "anthropic", "test-key")
+	if got := req.Header.Get("anthropic-version"); got != "2026-10-21" {
+		t.Errorf("official catalog version = %q, want 2026-10-21", got)
 	}
 }
 

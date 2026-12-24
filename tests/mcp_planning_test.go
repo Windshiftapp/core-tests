@@ -8,7 +8,7 @@ import (
 )
 
 func TestMCP_ListMilestones(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -53,7 +53,7 @@ func TestMCP_ListMilestones(t *testing.T) {
 }
 
 func TestMCP_ListIterations(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -95,7 +95,7 @@ func TestMCP_ListIterations(t *testing.T) {
 }
 
 func TestMCP_ListCustomFields(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	_ = SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -124,7 +124,7 @@ func TestMCP_ListCustomFields(t *testing.T) {
 }
 
 func TestMCP_ListRecentActivity(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

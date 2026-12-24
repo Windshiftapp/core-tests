@@ -40,6 +40,13 @@ afterEach(() => {
 });
 
 describe('fetchAPI — happy path', () => {
+  test.each(['/customer-access/board/customers/auth/verify', '/portal/customers/auth/me', '/public/board/customers'])('customer 401 at %s does not expire backend authentication', async endpoint => {
+    const onAuthExpired = vi.fn();
+    configureAPIEventHandlers({ onAuthExpired });
+    global.fetch = vi.fn(() => Promise.resolve(makeResponse({ status: 401, body: '{"error":"Customer sign-in is required","code":"CUSTOMER_LOGIN_REQUIRED"}' })));
+    await expect(fetchAPI(endpoint)).rejects.toThrow();
+    expect(onAuthExpired).not.toHaveBeenCalled();
+  });
   test('returns parsed JSON body for 200 with JSON content-type', async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(

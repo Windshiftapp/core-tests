@@ -99,6 +99,20 @@ describe('WidgetBuilderModal', () => {
     });
   });
 
+  it('offers one example prompt and names the available visuals', async () => {
+    render(WidgetBuilderModal, { isOpen: true });
+
+    expect(screen.getByTestId('widget-builder-chart-types')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'My open work as a table with a total' }));
+    expect(screen.getByTestId('widget-builder-prompt')).toHaveValue(
+      'My open work as a table with a total'
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Items created per week as a line chart' })
+    ).not.toBeInTheDocument();
+  });
+
   it('keeps saving disabled until there is a program', async () => {
     render(WidgetBuilderModal, { isOpen: true });
 
@@ -233,6 +247,32 @@ describe('WidgetBuilderModal', () => {
     expect(requestedLimits.some((limit) => limit !== 10)).toBe(true);
   });
 
+  it('fetches the series2 query the prefetch does not cover', async () => {
+    customWidgets.generate.mockResolvedValue({
+      name: 'Open vs closed',
+      description: 'x',
+      program: `root = Card([LineChart("status = 'Open'", "created_at", "week", "", 1000, "count", "item", "Opened", { query: "status = 'Done'", field: "completed_at", label: "Closed" })])`,
+      queries: { item: { ql: "status = 'Open'", limit: 1000 } },
+    });
+    customWidgets.data.mockImplementation((payload) => {
+      const slot = payload.slots[0];
+      return Promise.resolve({
+        results: {
+          [slot.key]: { status: 'ready', rows: [{ created_at: '2026-11-02T09:00:00Z' }], total: 1 },
+        },
+      });
+    });
+
+    render(WidgetBuilderModal, { isOpen: true });
+    await fireEvent.click(screen.getByTestId('widget-builder-generate'));
+
+    await waitFor(() => {
+      const queries = customWidgets.data.mock.calls.map(([payload]) => payload.slots[0].ql);
+      expect(queries).toContain("status = 'Open'");
+      expect(queries).toContain("status = 'Done'");
+    });
+  });
+
   it('previews a generated pie chart as a pie rather than a bar chart', async () => {
     const pieProgram = `root = Card([\n  PieChart("status_completed = false", "status", "", 1000, "count", "", 8)\n])`;
     const pieQueries = { item: { ql: 'status_completed = false', limit: 1000 } };
@@ -269,5 +309,30 @@ describe('WidgetBuilderModal', () => {
     expect(screen.getByTestId('chart-slice-0')).toBeInTheDocument();
     expect(screen.getByTestId('chart-slice-1')).toBeInTheDocument();
     expect(screen.queryByTestId('chart-slice-2')).not.toBeInTheDocument();
+  });
+
+  it('previews a generated progress chart from the total and completed queries', async () => {
+    const progressProgram = `root = Card([\n  ProgressChart("milestone = 'v1.0'", "milestone = 'v1.0' AND status_completed = true", "v1.0", 1)\n])`;
+    customWidgets.generate.mockResolvedValue({
+      name: 'Release progress',
+      description: 'x',
+      program: progressProgram,
+      queries: { item: { ql: "milestone = 'v1.0'", limit: 1 } },
+    });
+    customWidgets.data.mockImplementation((payload) => {
+      const slot = payload.slots[0];
+      const total = slot.ql.includes('status_completed') ? 3 : 12;
+      return Promise.resolve({
+        results: { [slot.key]: { status: 'ready', rows: [{}], total } },
+      });
+    });
+
+    render(WidgetBuilderModal, { isOpen: true });
+    await fireEvent.click(screen.getByTestId('widget-builder-generate'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('openui-progress-chart')).toHaveTextContent('25%');
+    });
+    expect(screen.getByTestId('openui-progress-chart')).toHaveTextContent('3/12');
   });
 });

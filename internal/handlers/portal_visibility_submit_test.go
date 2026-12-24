@@ -19,12 +19,15 @@ import (
 
 // portalVisibilitySubmitFixture holds restricted and open request types.
 type portalVisibilitySubmitFixture struct {
-	db               *testutils.TestDB
-	handler          *PortalHandler
-	allowedUserID    int
-	disallowedUserID int
-	restrictedTypeID int
-	openTypeID       int
+	db                  *testutils.TestDB
+	handler             *PortalHandler
+	channelID           int
+	allowedUserID       int
+	disallowedUserID    int
+	restrictedTypeID    int
+	openTypeID          int
+	orgRestrictedTypeID int
+	portalCustomerID    int
 }
 
 func newPortalVisibilitySubmitFixture(t *testing.T) *portalVisibilitySubmitFixture {
@@ -93,9 +96,30 @@ func newPortalVisibilitySubmitFixture(t *testing.T) *portalVisibilitySubmitFixtu
 	}
 	restrictedID := insertRequestType("Restricted", fmt.Sprintf(`[%d]`, allowedGroupID))
 	openID := insertRequestType("Open", nil)
+	// An organisation-restricted form plus a customer bound to that org. A
+	// staff viewer who also carries a bound portal session must be offered the
+	// same form the catalog offers.
+	var orgID int
+	if err := db.QueryRowWrite(`INSERT INTO customer_organisations (name) VALUES ('Visibility submit org') RETURNING id`).Scan(&orgID); err != nil {
+		t.Fatalf("insert organisation: %v", err)
+	}
+	var portalCustomerID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO portal_customers (name, email, customer_organisation_id)
+		VALUES ('Org Customer', 'org-customer@example.test', ?) RETURNING id
+	`, orgID).Scan(&portalCustomerID); err != nil {
+		t.Fatalf("insert portal customer: %v", err)
+	}
+	var orgRestrictedID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO request_types (channel_id, name, item_type_id, workspace_id, is_active, visibility_org_ids)
+		VALUES (?, 'Org restricted', ?, ?, true, ?) RETURNING id
+	`, channelID, itemTypeID, workspaceID, fmt.Sprintf(`[%d]`, orgID)).Scan(&orgRestrictedID); err != nil {
+		t.Fatalf("insert org-restricted request type: %v", err)
+	}
 	// A default title field keeps items.title on the form, so submissions
 	// reach item creation instead of the hidden-title fallback.
-	for _, requestTypeID := range []int{restrictedID, openID} {
+	for _, requestTypeID := range []int{restrictedID, openID, orgRestrictedID} {
 		if _, err := db.ExecWrite(`
 			INSERT INTO request_type_fields (request_type_id, field_identifier, field_type, is_required, display_order)
 			VALUES (?, 'title', 'default', true, 0)
@@ -106,8 +130,10 @@ func newPortalVisibilitySubmitFixture(t *testing.T) *portalVisibilitySubmitFixtu
 
 	return &portalVisibilitySubmitFixture{
 		db: db, handler: NewPortalHandler(db, nil, nil, nil, blobstore.Disabled()),
+		channelID:     channelID,
 		allowedUserID: allowedUserID, disallowedUserID: disallowedUserID,
 		restrictedTypeID: restrictedID, openTypeID: openID,
+		orgRestrictedTypeID: orgRestrictedID, portalCustomerID: portalCustomerID,
 	}
 }
 
@@ -140,6 +166,46 @@ func (f *portalVisibilitySubmitFixture) itemCount(t *testing.T, creatorID, reque
 		t.Fatalf("count items: %v", err)
 	}
 	return n
+}
+
+// submitWithPortalSession posts as an internal user who also carries a portal
+// session bound to this channel. It mirrors the staff preview case where both
+// identities are present.
+func (f *portalVisibilitySubmitFixture) submitWithPortalSession(t *testing.T, userID, customerID, requestTypeID int) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"request_type_id": requestTypeID,
+		"title":           "Org restricted probe",
+		"description":     "attempted submission",
+		"custom_fields":   map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("marshal submission: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/portal/visibility-submit/submit", bytes.NewReader(body))
+	req.SetPathValue("slug", "visibility-submit")
+	ctx := context.WithValue(req.Context(), middleware.ContextKeySession, &auth.Session{UserID: userID})
+	channelID := f.channelID
+	ctx = context.WithValue(ctx, middleware.ContextKeyPortalSession, &auth.PortalSession{
+		PortalCustomerID: customerID,
+		ChannelID:        &channelID,
+	})
+	req = req.WithContext(ctx)
+	rec := httptest.NewRecorder()
+	f.handler.SubmitToPortal(rec, req)
+	return rec
+}
+
+func TestPortalVisibilitySubmitAllowsOrgRestrictedTypeForBoundPortalSession(t *testing.T) {
+	fixture := newPortalVisibilitySubmitFixture(t)
+	rec := fixture.submitWithPortalSession(t, fixture.disallowedUserID, fixture.portalCustomerID, fixture.orgRestrictedTypeID)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", rec.Code, rec.Body.String())
+	}
+	if got := fixture.itemCount(t, fixture.disallowedUserID, fixture.orgRestrictedTypeID); got != 1 {
+		t.Fatalf("items persisted = %d, want 1", got)
+	}
 }
 
 func TestPortalVisibilitySubmitRejectsHiddenRequestType(t *testing.T) {

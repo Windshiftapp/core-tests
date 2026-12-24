@@ -73,3 +73,58 @@ func TestCreateQueuePersistsCollectionAndWorkspaceScope(t *testing.T) {
 		t.Fatalf("global collection queue collection_id = %v, want %d", globalRow.CollectionID, globalCollectionID)
 	}
 }
+
+// TestListQueuesKeepsInvalidStoredPredicateRepairable pins the upgrade path: a
+// queue stored before the generator enforced the catalog operator set can carry
+// a predicate it no longer compiles. It must stay listed (repairable) instead
+// of failing the whole list, and valid queues must still count.
+func TestListQueuesKeepsInvalidStoredPredicateRepairable(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	data := tdb.SeedTestData(t)
+
+	permissions, err := NewPermissionService(tdb.GetDatabase(), DefaultPermissionCacheConfig())
+	if err != nil {
+		t.Fatalf("create permission service: %v", err)
+	}
+	t.Cleanup(func() { _ = permissions.Close() })
+	creation := NewItemCreationService(tdb.GetDatabase(), permissions)
+	update := NewItemUpdateApplicationService(tdb.GetDatabase(), permissions)
+	deletion := NewItemDeletionApplicationService(tdb.GetDatabase(), permissions)
+	application := NewItemApplicationService(tdb.GetDatabase(), permissions, creation, update, deletion)
+
+	// id is equality-only now, so this legacy range predicate no longer compiles.
+	testutils.InsertID(t, tdb.GetDatabase(),
+		`INSERT INTO queues (workspace_id, name, ql_query, position) VALUES (?, 'legacy range', 'id > 100', 0)`,
+		data.WorkspaceID)
+	// A builder row for a deleted custom field must not resolve to an
+	// always-NULL extract that matches every row.
+	testutils.InsertID(t, tdb.GetDatabase(),
+		`INSERT INTO queues (workspace_id, name, ql_query, position) VALUES (?, 'deleted field', 'cfid_987654 IS NULL', 1)`,
+		data.WorkspaceID)
+
+	views, err := application.ListQueues(t.Context(), data.UserID, data.WorkspaceID, nil)
+	if err != nil {
+		t.Fatalf("ListQueues: %v", err)
+	}
+
+	byName := make(map[string]QueueView, len(views))
+	for i := range views {
+		byName[views[i].Name] = views[i]
+	}
+	for _, name := range []string{"legacy range", "deleted field"} {
+		view, ok := byName[name]
+		if !ok {
+			t.Fatalf("queue %q missing from %d views", name, len(views))
+		}
+		if !view.Invalid {
+			t.Fatalf("queue %q invalid = false, want true", name)
+		}
+		if view.Count != 0 {
+			t.Fatalf("queue %q count = %d, want 0", name, view.Count)
+		}
+	}
+	if len(views) < 2 {
+		t.Fatalf("views = %d, want built-ins plus the legacy queues", len(views))
+	}
+}

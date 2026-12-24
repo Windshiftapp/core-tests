@@ -11,8 +11,7 @@ import (
 // item.create (file defects), and item.comment — but NOT item.edit / item.delete.
 func TestWorkspaceRoles_Tester(t *testing.T) {
 	server, _ := StartTestServer(t, GetDBType())
-	adminToken := CreateBearerToken(t, server)
-	server.BearerToken = adminToken
+	CreateBearerToken(t, server)
 
 	// Create a test workspace and lock it down
 	workspaceID, _ := CreateTestWorkspace(t, server, "Tester Role Workspace", shortKey("TRW"))
@@ -116,6 +115,48 @@ func TestWorkspaceRoles_Tester(t *testing.T) {
 	})
 
 	// --- Item permissions (create granted, edit/delete denied) ---
+
+	t.Run("Tester_CanPlaceStoryMapCardAtCreation", func(t *testing.T) {
+		types := GetItemTypes(t, server, GetDefaultConfigurationSet(t, server))
+		parent := CreateTestItemWithType(t, server, workspaceID, "Map parent", RequireItemTypeID(t, types, "Initiative"))
+		milestone := createMilestoneFx(t, server, workspaceID, "Map milestone", "planning")
+		iteration := createIterationFx(t, server, workspaceID, "Map iteration", "planned")
+		// Exercise every lane field on a single create, with no follow-up edit or transition.
+		payload := map[string]any{
+			"title":         "Map child",
+			"workspace_id":  workspaceID,
+			"item_type_id":  RequireItemTypeID(t, types, "Epic"),
+			"parent_id":     parent,
+			"priority_id":   2,
+			"status_id":     2,
+			"assignee_id":   testerID,
+			"iteration_id":  iteration.ID,
+			"milestone_ids": []int{milestone.ID},
+		}
+		resp := MakeAuthRequestWithToken(t, server, testerToken, http.MethodPost, "/v2/items", payload)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusCreated)
+		var created map[string]any
+		DecodeJSON(t, resp, &created)
+		url := fmt.Sprintf("/v2/items/%d", ExtractIDFromResponse(t, created))
+		got := MakeAuthRequestWithToken(t, server, testerToken, http.MethodGet, url, nil)
+		defer got.Body.Close()
+		AssertStatusCode(t, got, http.StatusOK)
+		var stored struct {
+			ParentID    int           `json:"parent_id"`
+			PriorityID  int           `json:"priority_id"`
+			StatusID    int           `json:"status_id"`
+			AssigneeID  int           `json:"assignee_id"`
+			IterationID int           `json:"iteration_id"`
+			Milestones  []MilestoneFx `json:"milestones"`
+		}
+		DecodeJSON(t, got, &stored)
+		if stored.ParentID != parent || stored.PriorityID != 2 || stored.StatusID != 2 ||
+			stored.AssigneeID != testerID || stored.IterationID != iteration.ID ||
+			len(stored.Milestones) != 1 || stored.Milestones[0].ID != milestone.ID {
+			t.Errorf("story map placement after reload: got %+v, created with %v", stored, payload)
+		}
+	})
 
 	t.Run("Tester_CanCreateItems", func(t *testing.T) {
 		configSetID := GetDefaultConfigurationSet(t, server)

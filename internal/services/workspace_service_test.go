@@ -196,6 +196,38 @@ func TestWorkspaceService_Create(t *testing.T) {
 		if result.Workspace.Key != "NEW" {
 			t.Errorf("Expected key 'NEW', got '%s'", result.Workspace.Key)
 		}
+		// Omitted appearance falls back to the shared workspace defaults.
+		if result.Workspace.Icon != services.DefaultWorkspaceIcon {
+			t.Errorf("Expected icon %q, got %q", services.DefaultWorkspaceIcon, result.Workspace.Icon)
+		}
+		if result.Workspace.Color != services.DefaultWorkspaceColor {
+			t.Errorf("Expected color %q, got %q", services.DefaultWorkspaceColor, result.Workspace.Color)
+		}
+	})
+
+	t.Run("PreservesExplicitAppearance", func(t *testing.T) {
+		result, err := service.Create(t.Context(), services.CreateWorkspaceParams{
+			Name:        "Styled Workspace",
+			Key:         "STYLED",
+			Description: "Explicit icon and color",
+			CreatorID:   env.UserID,
+			Icon:        "Rocket",
+			Color:       "#ff0000",
+		})
+		if err != nil {
+			t.Fatalf("Create workspace: %v", err)
+		}
+		if result.Workspace.Icon != "Rocket" || result.Workspace.Color != "#ff0000" {
+			t.Fatalf("Explicit appearance = %q/%q, want Rocket/#ff0000", result.Workspace.Icon, result.Workspace.Color)
+		}
+
+		workspace, err := service.GetByID(result.Workspace.ID)
+		if err != nil {
+			t.Fatalf("Reload workspace: %v", err)
+		}
+		if workspace.Icon != "Rocket" || workspace.Color != "#ff0000" {
+			t.Fatalf("Persisted appearance = %q/%q, want Rocket/#ff0000", workspace.Icon, workspace.Color)
+		}
 	})
 
 	t.Run("PersistsTimeProject", func(t *testing.T) {

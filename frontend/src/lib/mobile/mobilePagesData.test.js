@@ -5,9 +5,9 @@ vi.mock('../api/pages.js', () => ({ pages: { getSummaries: vi.fn() } }));
 import { pages } from '../api/pages.js';
 import { BACKGROUND_READ } from '../api/readScheduler.js';
 import {
-  WORKSPACE_BATCH_SIZE,
   fetchWorkspacePageSections,
   searchPagesAcrossWorkspaces,
+  WORKSPACE_BATCH_SIZE,
 } from './mobilePagesData.js';
 
 function summary(workspaceId, overrides = {}) {
@@ -103,6 +103,19 @@ describe('mobilePagesData — bounded cross-workspace page reads', () => {
     expect(results).toHaveLength(2);
     expect(results[0]).toMatchObject({ id: 10, workspace_id: 1, workspace_name: 'Alpha' });
     expect(results[1]).toMatchObject({ id: 20, workspace_id: 2, workspace_name: 'Beta' });
+  });
+
+  test('search continues past the cached directory only until the result cap is met', async () => {
+    async function* remainingPages() {
+      yield [{ id: 201, name: 'Remote' }];
+      throw new Error('The result cap was already reached');
+    }
+    pages.getSummaries.mockResolvedValueOnce([]).mockResolvedValueOnce([summary(201)]);
+    const results = await searchPagesAcrossWorkspaces(workspaces(1), 'Page', {
+      cap: 1,
+      remainingPages: remainingPages(),
+    });
+    expect(results).toMatchObject([{ id: 2010, workspace_id: 201, workspace_name: 'Remote' }]);
   });
 
   test('search stops batching once the cap is reached', async () => {

@@ -51,8 +51,8 @@ async function workspaceRoleId(request: APIRequestContext, name: string): Promis
 	const body = await response.json();
 	const roles: Array<{ id: number; name: string }> = body.data ?? body;
 	const role = roles.find((entry) => entry.name === name);
-	expect(role, `workspace role ${name}`).toBeDefined();
-	return role!.id;
+	if (!role) throw new Error(`Missing workspace role: ${name}`);
+	return role.id;
 }
 
 async function assignWorkspaceRole(
@@ -92,7 +92,8 @@ async function signInPortalCustomer(
 		since,
 		timeoutMs: 5000,
 	});
-	const token = msg.Text.match(/[?#&]token=([A-Za-z0-9_=-]+)/)![1];
+	const token = msg.Text.match(/[?#&]token=([A-Za-z0-9_=-]+)/)?.[1];
+	if (!token) throw new Error('Missing token in portal sign-in email');
 	const verifyResp = await page.request.get(
 		`/api/portal/${slug}/auth/verify?token=${encodeURIComponent(token)}`,
 		{ headers: SEC_FETCH },
@@ -346,6 +347,7 @@ test.describe('Portal knowledge base — workspace pages', () => {
 		const article = page.getByTestId('portal-kb-article');
 		await expect(article).toBeVisible();
 		await expect(page.getByTestId('portal-kb-article-title')).toHaveText('VPN setup');
+		await expect(page).toHaveTitle('VPN setup - Windshift');
 		await expect(
 			page.getByTestId('portal-kb-article-content').getByText(new RegExp(keyword)),
 		).toBeVisible();
@@ -467,6 +469,46 @@ test.describe('Portal knowledge base — workspace pages', () => {
 		await page.goto(`${BASE_URL}/portal/${channel.slug}/kb/999999`);
 		await expect(page.getByTestId('portal-kb-article')).toBeVisible();
 		await expect(page.getByText('Article unavailable')).toBeVisible();
+	});
+
+	test('published requirements show the banner flush with the top of the editor', async ({
+		page,
+		request,
+	}) => {
+		await authenticateAdminRequest(request);
+		const stamp = Date.now();
+		const channel = await createPortalChannel(request, {
+			slug: `e2e-kb-req-${stamp}`,
+			name: `Published requirement ${stamp}`,
+		});
+		const base = `/workspaces/${channel.workspaceId}`;
+		try {
+			await page.goto(`${base}/nav-config`);
+			await page.getByTestId('nav-config-toggle-requirements').click();
+			await expect(page.getByTestId('workspace-nav-requirements')).toBeVisible();
+			const response = await request.post(`/api/v2${base}/requirements`, {
+				data: { title: 'Integration blueprint', requirement_type: 'use_case' },
+			});
+			expect(response.ok(), await response.text()).toBeTruthy();
+			const doc = (await response.json()).data;
+			await wireKnowledgeBaseSources(request, channel.channelId, [
+				{ workspace_id: channel.workspaceId, root_page_id: doc.page_id },
+			]);
+			await page.goto(`${base}/requirements/${doc.requirement_number}`);
+			const banner = page.getByTestId('page-publication-banner');
+			await expect(banner).toBeVisible();
+			const editorTop = await page
+				.getByTestId('pages-view')
+				.evaluate((el) => el.getBoundingClientRect().top);
+			expect(await banner.evaluate((el) => el.getBoundingClientRect().top)).toBe(editorTop);
+		} finally {
+			const channelCleanup = await request.delete(`/api/channels/${channel.channelId}`, {
+				headers: SEC_FETCH,
+			});
+			const workspaceCleanup = await request.delete(`/api/v2${base}`);
+			expect(channelCleanup.ok()).toBeTruthy();
+			expect(workspaceCleanup.status()).toBe(204);
+		}
 	});
 
 	test('the editor marks published pages with a green publicly-viewable bar', async ({

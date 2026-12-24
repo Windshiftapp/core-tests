@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { tick } from "svelte";
+import { createRawSnippet, tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -8,36 +8,51 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const prefMocks = vi.hoisted(() => ({
-	commentSortOrder: 'oldest',
+	commentSortOrder: "oldest",
 	setCommentSortOrder: vi.fn(),
 }));
 
-vi.mock('../../stores/collectionPreferences.svelte.js', () => ({
+vi.mock("../../stores/collectionPreferences.svelte.js", () => ({
 	collectionPreferences: prefMocks,
 }));
 
-vi.mock('../../api/misc.js', () => ({
-  getComments: mocks.getComments,
-}))
-
-vi.mock('../../api/configuration.js', () => ({
-  cannedResponses: {
-  			getAll: mocks.getCannedResponses,
-  		},
+vi.mock("../../api/misc.js", () => ({
+	getComments: mocks.getComments,
 }));
 
-vi.mock('../../stores/auth.svelte.js', () => ({
-  authStore: {
-  		currentUser: { id: 7 },
-  	},
+vi.mock("../../api/configuration.js", () => ({
+	cannedResponses: {
+		getAll: mocks.getCannedResponses,
+	},
+}));
+
+vi.mock("../../stores/auth.svelte.js", () => ({
+	authStore: {
+		currentUser: { id: 7 },
+	},
 }));
 
 vi.mock("../../stores/notifications.js", () => ({
 	subscribeToNewNotifications: () => () => {},
 }));
+vi.mock("../../stores/workspacePermissions.svelte.js", () => ({
+	workspacePermissions: {
+		canComment: () => true,
+		canEditOthersComments: () => false,
+	},
+}));
 
 vi.mock("../../editors/LazyMilkdownEditor.svelte", () => ({
 	default: function MilkdownEditor() {},
+}));
+vi.mock("./CommentReactions.svelte", () => ({
+	default: function CommentReactions() {},
+}));
+vi.mock("../../components/FragmentSlot.svelte", () => ({
+	default: function FragmentSlot() {},
+}));
+vi.mock("../../components/Avatar.svelte", () => ({
+	default: function Avatar() {},
 }));
 
 vi.mock("../../stores/i18n.svelte.js", () => ({
@@ -46,9 +61,6 @@ vi.mock("../../stores/i18n.svelte.js", () => ({
 }));
 
 import Comments from "./Comments.svelte";
-import { getComments } from '../../api/misc.js';
-import { cannedResponses } from '../../api/configuration.js';
-
 
 function deferred() {
 	let resolve;
@@ -113,8 +125,12 @@ describe("Comments render window (WI-1451)", () => {
 			author_id: 8,
 			author_name: "Author",
 			content: `Comment body ${id}`,
-			created_at: new Date(Date.UTC(2026, 7, 17, 8, minutesOffset)).toISOString(),
-			updated_at: new Date(Date.UTC(2026, 7, 17, 8, minutesOffset)).toISOString(),
+			created_at: new Date(
+				Date.UTC(2026, 7, 17, 8, minutesOffset),
+			).toISOString(),
+			updated_at: new Date(
+				Date.UTC(2026, 7, 17, 8, minutesOffset),
+			).toISOString(),
 			source: "user",
 			is_agent: false,
 			is_private: false,
@@ -134,16 +150,9 @@ describe("Comments render window (WI-1451)", () => {
 		});
 
 		render(Comments, { props: { itemId: 42 } });
-		await waitFor(() => expect(screen.getAllByTestId("comment-item").length).toBe(100));
-
-		// Only the first window of fetched comments is mounted.
-		expect(screen.getAllByTestId("comment-item").length).toBe(100);
-		expect(
-			document.querySelector('[data-comment-id="100"]'),
-		).not.toBeNull();
-		expect(
-			document.querySelector('[data-comment-id="101"]'),
-		).toBeNull();
+		expect(await screen.findAllByTestId("comment-item")).toHaveLength(100);
+		expect(document.querySelector('[data-comment-id="100"]')).not.toBeNull();
+		expect(document.querySelector('[data-comment-id="101"]')).toBeNull();
 
 		// Load more reveals from memory without another request.
 		await fireEvent.click(screen.getByTestId("comments-load-more"));
@@ -158,6 +167,7 @@ describe("Comments render window (WI-1451)", () => {
 		await tick();
 
 		expect(screen.getAllByTestId("comment-item").length).toBe(250);
+		expect(mocks.getComments).toHaveBeenCalledTimes(1);
 		expect(screen.queryByTestId("comments-load-more")).toBeNull();
 	});
 });
@@ -169,8 +179,12 @@ describe("Comments sort preference", () => {
 			author_id: 8,
 			author_name: "Author",
 			content: `Comment body ${id}`,
-			created_at: new Date(Date.UTC(2026, 7, 17, 8, minutesOffset)).toISOString(),
-			updated_at: new Date(Date.UTC(2026, 7, 17, 8, minutesOffset)).toISOString(),
+			created_at: new Date(
+				Date.UTC(2026, 7, 17, 8, minutesOffset),
+			).toISOString(),
+			updated_at: new Date(
+				Date.UTC(2026, 7, 17, 8, minutesOffset),
+			).toISOString(),
 			source: "user",
 			is_agent: false,
 			is_private: false,
@@ -179,11 +193,11 @@ describe("Comments sort preference", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		prefMocks.commentSortOrder = 'oldest';
+		prefMocks.commentSortOrder = "oldest";
 	});
 
 	it("renders newest first when the stored preference is newest", async () => {
-		prefMocks.commentSortOrder = 'newest';
+		prefMocks.commentSortOrder = "newest";
 		mocks.getComments.mockResolvedValue({
 			comments: [makeComment(1, 0), makeComment(2, 1), makeComment(3, 2)],
 			total: 3,
@@ -191,7 +205,9 @@ describe("Comments sort preference", () => {
 		});
 
 		render(Comments, { props: { itemId: 42 } });
-		await waitFor(() => expect(screen.getAllByTestId("comment-item").length).toBe(3));
+		await waitFor(() =>
+			expect(screen.getAllByTestId("comment-item").length).toBe(3),
+		);
 
 		const ids = screen
 			.getAllByTestId("comment-item")
@@ -217,7 +233,11 @@ describe("Comments sort preference", () => {
 describe("Comments canned response visibility", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mocks.getComments.mockResolvedValue({ comments: [], total: 0, has_more: false });
+		mocks.getComments.mockResolvedValue({
+			comments: [],
+			total: 0,
+			has_more: false,
+		});
 		mocks.getCannedResponses.mockResolvedValue([
 			{ id: 1, name: "greeting", body: "Hello there", is_private: false },
 		]);
@@ -278,7 +298,11 @@ describe("Comments timestamp tooltip", () => {
 describe("Comments internal note visibility", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mocks.getComments.mockResolvedValue({ comments: [], total: 0, has_more: false });
+		mocks.getComments.mockResolvedValue({
+			comments: [],
+			total: 0,
+			has_more: false,
+		});
 	});
 
 	it("shows the internal note toggle for external requests", async () => {
@@ -292,5 +316,43 @@ describe("Comments internal note visibility", () => {
 
 		await waitFor(() => expect(mocks.getComments).toHaveBeenCalled());
 		expect(screen.queryByTestId("comment-internal-note")).toBeNull();
+	});
+});
+
+describe("Comments header slot", () => {
+	function makeComment(id) {
+		return {
+			id,
+			author_id: 8,
+			author_name: "Author",
+			content: `Comment body ${id}`,
+			created_at: "2026-08-17T08:00:00Z",
+			updated_at: "2026-08-17T08:00:00Z",
+			source: "user",
+			is_agent: false,
+			is_private: false,
+		};
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getComments.mockResolvedValue({
+			comments: [makeComment(1), makeComment(2)],
+			total: 2,
+			has_more: false,
+		});
+	});
+
+	it("renders headerLeft on the same row as the sort toggle", async () => {
+		const headerLeft = createRawSnippet(() => ({
+			render: () => '<span data-testid="header-left-stub">Agent running</span>',
+		}));
+
+		render(Comments, { props: { itemId: 42, headerLeft } });
+
+		const stub = await screen.findByTestId("header-left-stub");
+		expect(stub.parentElement).toContainElement(
+			await screen.findByTestId("comments-sort-toggle"),
+		);
 	});
 });

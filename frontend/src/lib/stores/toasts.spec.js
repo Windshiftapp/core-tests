@@ -5,7 +5,7 @@ vi.mock('./i18n.svelte.js', () => ({
   translateError: (error) => `translated:${error?.message ?? error}`,
 }));
 
-import { removeToast, surfaceError, toasts } from './toasts.svelte.js';
+import { errorToast, removeToast, surfaceError, toasts } from './toasts.svelte.js';
 
 afterEach(() => {
   for (const toast of [...toasts.value]) removeToast(toast.id);
@@ -13,6 +13,14 @@ afterEach(() => {
 });
 
 describe('surfaceError', () => {
+  it.each([
+    "Cannot read properties of undefined (reading 'toLowerCase')",
+    "Save failed: Cannot read properties of null (reading 'name')",
+  ])('protects callers that already extracted a property access failure as text: %s', (message) => {
+    errorToast(message);
+    expect(toasts.value[0].message).toBe('t:errors.INTERNAL_ERROR');
+  });
+
   it('logs the error with its context and adds an error toast', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const error = new Error('save failed');

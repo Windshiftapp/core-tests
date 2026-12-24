@@ -14,7 +14,7 @@ import (
 // both prefixed and bare field names and uses array-containment semantics; the
 // dedupe and existence checks live in the shared custom-field validator.
 func TestMultiMilestoneCustomField(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	workspaceID, _ := CreateTestWorkspace(t, server, "Multi Milestone WS", shortKey("MMWS"))

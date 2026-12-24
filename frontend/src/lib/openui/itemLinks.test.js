@@ -49,7 +49,9 @@ describe('ItemsTable links', () => {
     const link = screen.getByRole('link', { name: 'SP-27' });
     await fireEvent.click(link);
 
-    expect(openItem).toHaveBeenCalledWith(42);
+    // The workspace travels with the id so the shared item modal can pick the
+    // personal-task surface for personal-workspace rows.
+    expect(openItem).toHaveBeenCalledWith(42, 3);
   });
 
   it('keeps a real href so modified clicks still open a new tab', () => {

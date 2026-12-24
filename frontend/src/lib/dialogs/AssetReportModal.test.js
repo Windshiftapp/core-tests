@@ -27,21 +27,21 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api/channels.js', () => ({
   assetReports: { update: mocks.update, create: mocks.create },
   requestTypes: {
-        getForChannel: mocks.getRequestTypes,
-        getFields: mocks.getRequestTypeFields,
-      },
-}))
+    getForChannel: mocks.getRequestTypes,
+    getFields: mocks.getRequestTypeFields,
+  },
+}));
 
 vi.mock('../api/assets.js', () => ({
   assetSets: { getAll: mocks.getAssetSets },
-}))
+}));
 
 vi.mock('../api/configuration.js', () => ({
   itemTypes: { getAll: mocks.getItemTypes },
-}))
+}));
 
 vi.mock('../api/workspaces.js', () => ({
-  workspaces: { getAll: mocks.getWorkspaces },
+  workspaces: { getPage: mocks.getWorkspaces },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
@@ -49,20 +49,13 @@ vi.mock('../stores/i18n.svelte.js', () => ({
 }));
 
 import AssetReportModal from './AssetReportModal.svelte';
-import { assetReports, requestTypes } from '../api/channels.js';
-import { assetSets } from '../api/assets.js';
-import { itemTypes } from '../api/configuration.js';
-import { workspaces } from '../api/workspaces.js';
-
-
-
 
 beforeEach(() => {
   mocks.update.mockReset().mockResolvedValue({});
   mocks.create.mockReset().mockResolvedValue({});
   mocks.getAssetSets.mockReset().mockResolvedValue([{ id: 2, name: 'Inventory' }]);
   mocks.getItemTypes.mockReset().mockResolvedValue([{ id: 3, name: 'Request' }]);
-  mocks.getWorkspaces.mockReset().mockResolvedValue([{ id: 4, name: 'Support' }]);
+  mocks.getWorkspaces.mockReset().mockResolvedValue({ data: [{ id: 4, name: 'Support' }] });
   mocks.getRequestTypes.mockReset().mockResolvedValue([]);
   mocks.getRequestTypeFields.mockReset().mockResolvedValue([]);
 });
@@ -214,9 +207,7 @@ describe('AssetReportModal row actions', () => {
     renderWithRowAction(null);
 
     await fireEvent.click(screen.getByTestId('asset-report-add-row-action'));
-    const requestTypeInput = await screen.findByTestId(
-      'asset-report-row-action-request-type-0'
-    );
+    const requestTypeInput = await screen.findByTestId('asset-report-row-action-request-type-0');
     await fireEvent.click(requestTypeInput);
     await fireEvent.input(requestTypeInput, { target: { value: 'Hardware' } });
 

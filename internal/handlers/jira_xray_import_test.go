@@ -301,3 +301,79 @@ func createXrayImportTestJob(
 	}
 	return workspaceID
 }
+
+// WI-1176: re-importing the same Jira Test must update the existing test case
+// instead of inserting a new one and orphaning the previous import's steps.
+func TestImportXrayTestCaseReimportUpdatesInPlace(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer func() { _ = tdb.Close() }()
+
+	workspaceID := createXrayImportTestJob(t, tdb, "job-reimport-1", "running")
+	handler := NewJiraImportHandler(tdb.Database, "jira-xray-reimport-test-secret-32", "", blobstore.Disabled())
+
+	issue := jira.JiraIssue{
+		ID:  "10001",
+		Key: "QA-7",
+		Fields: jira.JiraIssueFields{
+			Summary:  "First title",
+			Priority: &jira.JiraPriority{Name: "High"},
+		},
+	}
+	first := xray.Test{
+		IssueID:      "10001",
+		TestTypeName: "Manual",
+		Steps:        []xray.Step{{Action: "First action", Expected: "First result"}},
+	}
+	firstID, err := handler.importXrayTestCase("job-reimport-1", workspaceID, &issue, first)
+	if err != nil {
+		t.Fatalf("first import: %v", err)
+	}
+
+	if _, err := tdb.ExecWrite(`
+		INSERT INTO jira_import_jobs (id, connection_id, status, scope, config_json)
+		VALUES ('job-reimport-2', 'connection-xray', 'running', 'work_items', '{}')
+	`); err != nil {
+		t.Fatalf("insert second job: %v", err)
+	}
+
+	issue.Fields.Summary = "Second title"
+	second := xray.Test{
+		IssueID:      "10001",
+		TestTypeName: "Manual",
+		Steps: []xray.Step{
+			{Action: "Second action A", Expected: "Second result A"},
+			{Action: "Second action B", Expected: "Second result B"},
+		},
+	}
+	secondID, err := handler.importXrayTestCase("job-reimport-2", workspaceID, &issue, second)
+	if err != nil {
+		t.Fatalf("second import: %v", err)
+	}
+	if secondID != firstID {
+		t.Fatalf("re-import created test case %d, want in-place update of %d", secondID, firstID)
+	}
+
+	var testCaseCount int
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM test_cases WHERE workspace_id = ?`, workspaceID).Scan(&testCaseCount); err != nil {
+		t.Fatalf("count test cases: %v", err)
+	}
+	if testCaseCount != 1 {
+		t.Fatalf("test case count = %d, want 1 after re-import", testCaseCount)
+	}
+
+	var title string
+	if err := tdb.QueryRow(`SELECT title FROM test_cases WHERE id = ?`, firstID).Scan(&title); err != nil {
+		t.Fatalf("load title: %v", err)
+	}
+	if title != "Second title" {
+		t.Fatalf("title = %q, want Second title", title)
+	}
+
+	var stepCount int
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM test_steps WHERE test_case_id = ?`, firstID).Scan(&stepCount); err != nil {
+		t.Fatalf("count steps: %v", err)
+	}
+	if stepCount != 2 {
+		t.Fatalf("step count = %d, want 2 after replacing steps", stepCount)
+	}
+}

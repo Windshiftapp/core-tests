@@ -3,12 +3,17 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"windshift/internal/contextkeys"
+	"windshift/internal/models"
 	"windshift/internal/plugins"
 )
 
@@ -65,6 +70,12 @@ func newPluginManagerWithAssetPolicy(t *testing.T) *plugins.Manager {
 		"name": "test-plugin",
 		"version": "1.0.0",
 		"entryPoint": "plugin.wasm",
+		"extensions": [
+			{"point":"manage.navigation","capability":"canManageAssets","id":"assets","label":"Inventory","component":"top.html"},
+			{"point":"manage.navigation","capability":"canManageChannels","id":"channels","label":"Channels","component":"top.html"},
+			{"point":"admin.tab","id":"inventory","label":"Inventory","component":"admin/config.html"},
+			{"point":"portal.home.content","id":"customer","label":"Customer","component":"public/index.html"}
+		],
 		"assets": [
 			{"path": "public/*", "auth": "none"},
 			{"path": "admin/*", "auth": "admin"},
@@ -88,6 +99,80 @@ func newPluginManagerWithAssetPolicy(t *testing.T) *plugins.Manager {
 		t.Fatalf("load plugins: %v", err)
 	}
 	return manager
+}
+
+type fragmentBoards bool
+
+func (b fragmentBoards) OwnsBoardCollections(context.Context, int) (bool, error) { return bool(b), nil }
+
+func TestFragmentDiscoveryAccess(t *testing.T) {
+	t.Parallel()
+	manager := newPluginManagerWithAssetPolicy(t)
+	t.Cleanup(func() { _ = manager.Close() })
+	handler := NewPluginHandler(manager, nil, nil, false)
+	req := httptest.NewRequest(http.MethodGet, "/api/plugins/extensions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), contextkeys.User, &models.User{ID: 7}))
+	discover := func() map[string][]plugins.Extension {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.GetExtensions(w, req)
+		var got map[string][]plugins.Extension
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got == nil {
+			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+		}
+		return got
+	}
+	if got := discover(); len(got) != 0 {
+		t.Fatalf("unexpected discovery: %+v", got)
+	}
+	for _, tc := range []struct {
+		permission        string
+		boards            fragmentBoards
+		wantPoint, wantID string
+	}{
+		{"", false, "", ""},
+		{"asset.manage", false, "manage.navigation", "assets"},
+		{"", true, "manage.navigation", "channels"},
+		{"system.admin", false, "admin.tab", "inventory"},
+	} {
+		handler.SetExtensionAccess(func(id int, key string) (bool, error) {
+			return id == 7 && key == tc.permission, nil
+		}, &stubAssetSetCapability{}, &stubChannelManagementCapability{}, tc.boards)
+		got := discover()
+		if tc.wantPoint == "" && len(got) == 0 {
+			continue
+		}
+		list := got[tc.wantPoint]
+		if len(got) != 1 || len(list) != 1 || list[0].ID != tc.wantID {
+			t.Fatalf("access %+v: %+v", tc, got)
+		}
+	}
+}
+
+func TestFragmentCustomerBootstrap(t *testing.T) {
+	t.Parallel()
+	manager := newPluginManagerWithAssetPolicy(t)
+	t.Cleanup(func() { _ = manager.Close() })
+	handler, customer := customerBootstrapRequest(t)
+	handler.SetPluginManager(manager)
+	discover := func(req *http.Request) map[string][]plugins.Extension {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.GetUserBootstrap(w, req)
+		var response PortalUserBootstrapResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+		}
+		return response.Extensions
+	}
+	if got := discover(customer.WithContext(context.Background())); len(got) != 0 {
+		t.Fatalf("anonymous discovery: %+v", got)
+	}
+	got := discover(customer)
+	list := got["portal.home.content"]
+	if len(got) != 1 || len(list) != 1 || list[0].ID != "customer" {
+		t.Fatalf("customer discovery: %+v", got)
+	}
 }
 
 func TestGetAssetEnforcesDeclaredAuth(t *testing.T) {
@@ -139,6 +224,9 @@ func TestGetAssetEnforcesDeclaredAuth(t *testing.T) {
 			if tc.want == http.StatusOK && rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
 				t.Errorf("X-Frame-Options = %q, want SAMEORIGIN", rec.Header().Get("X-Frame-Options"))
 			}
+			if tc.want == http.StatusOK && rec.Body.String() != "body:"+tc.asset {
+				t.Errorf("asset content = %q, want %q", rec.Body.String(), "body:"+tc.asset)
+			}
 		})
 	}
 }
@@ -158,5 +246,44 @@ func TestGetAssetFailsClosedWithoutAuthWiring(t *testing.T) {
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403 when auth middleware is not configured", rec.Code)
+	}
+}
+
+func TestGetAssetRejectsEncodedTraversal(t *testing.T) {
+	manager := newPluginManagerWithAssetPolicy(t)
+	t.Cleanup(func() { _ = manager.Close() })
+	handler := NewPluginHandler(manager, nil, nil, false)
+	handler.SetAssetAuth(requireUserAssets, requireAdminAssets, limitPublicAssets)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/plugins/{name}/assets/{asset...}", handler.GetAsset)
+
+	for _, tc := range []struct {
+		name string
+		path string
+		user string
+	}{
+		{name: "anonymous to session asset", path: "public/%2e%2e/internal/secret.js"},
+		{name: "anonymous to admin asset", path: "public%2f..%2fadmin%2fconfig.html"},
+		{name: "user to admin asset", path: "internal/%2e%2e/admin/config.html", user: "3"},
+		{name: "anonymous to undeclared asset", path: "public/%2e%2e/top.html"},
+		{name: "encoded dot segment", path: "public/%2e/app.js"},
+		{name: "encoded repeated separator", path: "public/%2fapp.js"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/plugins/test-plugin/assets/"+tc.path, nil)
+			req.Header.Set("X-Test-User", tc.user)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404; body: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("X-Public-Limit") != "" {
+				t.Fatal("invalid path reached the public asset middleware")
+			}
+			if strings.Contains(rec.Body.String(), "body:") {
+				t.Fatalf("response disclosed asset content: %s", rec.Body.String())
+			}
+		})
 	}
 }

@@ -18,7 +18,7 @@ import (
 )
 
 func TestWSCLI_Diagram_CRUDLifecycle(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 

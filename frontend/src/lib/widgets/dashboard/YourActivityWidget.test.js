@@ -34,7 +34,10 @@ vi.mock('../../stores/itemModalStore.svelte.js', () => ({
   itemModalStore: { open: mocks.openItem },
 }));
 
-vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key }));
+vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
+  t: (key) => key,
+}));
 
 const { default: YourActivityWidget } = await import('./YourActivityWidget.svelte');
 

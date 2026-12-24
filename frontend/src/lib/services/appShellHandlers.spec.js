@@ -23,7 +23,9 @@ afterEach(() => {
 });
 
 function rejectionEvent(reason) {
-  const event = new Event('unhandledrejection');
+  // Browser unhandledrejection events are cancelable; the handler calls
+  // preventDefault() to suppress the default console logging.
+  const event = new Event('unhandledrejection', { cancelable: true });
   event.reason = reason;
   return event;
 }
@@ -35,26 +37,47 @@ function errorEvent(error) {
 }
 
 describe('installGlobalErrorHandlers', () => {
+  it.each([
+    [
+      'window.onerror',
+      errorEvent,
+      new TypeError("Cannot read properties of undefined (reading 'toLowerCase')"),
+    ],
+    ['unhandledrejection', rejectionEvent, new ReferenceError('missingVariable is not defined')],
+  ])('keeps runtime diagnostics in the console for %s', (context, makeEvent, error) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const target = new EventTarget();
+    installGlobalErrorHandlers(target);
+    target.dispatchEvent(makeEvent(error));
+    expect(logged).toHaveBeenCalledWith(`[${context}]`, error);
+    expect(toasts.value).toHaveLength(1);
+    expect(toasts.value[0]).toMatchObject({ variant: 'error', message: 't:errors.INTERNAL_ERROR' });
+  });
+
   it('surfaces an unhandled rejection as an error toast', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const target = new EventTarget();
     installGlobalErrorHandlers(target);
 
-    target.dispatchEvent(rejectionEvent(new Error('boom')));
+    const event = rejectionEvent(new Error('boom'));
+    target.dispatchEvent(event);
 
     expect(toasts.value).toHaveLength(1);
     expect(toasts.value[0]).toMatchObject({ variant: 'error', message: 'translated:boom' });
+    expect(event.defaultPrevented).toBe(false);
   });
 
-  it('ignores aborted rejections', () => {
+  it('ignores aborted rejections without logging them', () => {
     const target = new EventTarget();
     installGlobalErrorHandlers(target);
 
     const abort = new Error('aborted');
     abort.name = 'AbortError';
-    target.dispatchEvent(rejectionEvent(abort));
+    const event = rejectionEvent(abort);
+    target.dispatchEvent(event);
 
     expect(toasts.value).toHaveLength(0);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('ignores the runed debounce cancel sentinel leaked by onClickOutside', () => {
@@ -63,9 +86,11 @@ describe('installGlobalErrorHandlers', () => {
     const target = new EventTarget();
     installGlobalErrorHandlers(target);
 
-    target.dispatchEvent(rejectionEvent('Cancelled'));
+    const event = rejectionEvent('Cancelled');
+    target.dispatchEvent(event);
 
     expect(toasts.value).toHaveLength(0);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('surfaces a window error event', () => {

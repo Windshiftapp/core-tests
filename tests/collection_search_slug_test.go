@@ -11,7 +11,7 @@ import (
 )
 
 func TestV2CollectionSearchAndSlug(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	admin := CreateBearerToken(t, server)
 	userID, username, password := CreateTestUserWithCredentials(t, server, "collection_reader", "collection_reader@example.com")
 	visibleWS, _ := CreateTestWorkspace(t, server, "Visible collection workspace", shortKey("CSV"))

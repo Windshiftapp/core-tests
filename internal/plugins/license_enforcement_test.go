@@ -3,12 +3,16 @@ package plugins
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/tetratelabs/wabin/binary"
 	"github.com/tetratelabs/wabin/wasm"
+
+	"windshift/internal/licensing"
 )
 
 // minimalCapabilityModule is the smallest wasm the host can compile: one
@@ -113,6 +117,50 @@ func TestLicenseEnforcement_UnlicensedPluginGrantsCapabilityWhenEnforcementOff(t
 	if !manager.HasCapability("sso.multi-provider") {
 		t.Error("enforcement-off manager did not grant capability from unlicensed plugin")
 	}
+}
+
+// TestLicenseEnforcement_RealVerifierGatesCapabilities pins the production
+// chain from licensing.MakeVerifier (the verifier the server installs for a
+// configured PLUGIN_LICENSE_PUBKEY) to the manager's capability gate: an
+// unlicensed plugin grants nothing, and a license signed for this install
+// grants its capability.
+func TestLicenseEnforcement_RealVerifierGatesCapabilities(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	const instanceID = "1A2B-3C4D-5E6F-7081"
+	verifier := licensing.MakeVerifier(publicKey, instanceID)
+
+	t.Run("unlicensed plugin grants no capability", func(t *testing.T) {
+		root := t.TempDir()
+		writeCapabilityPlugin(t, root, "windshift-pro")
+
+		manager := loadManager(t, root, verifier)
+
+		if manager.HasCapability("sso.multi-provider") {
+			t.Error("unlicensed plugin granted a capability under the real verifier")
+		}
+		if caps := manager.GetCapabilities(); len(caps) != 0 {
+			t.Errorf("GetCapabilities = %v, want empty", caps)
+		}
+	})
+
+	t.Run("license for this install grants the capability", func(t *testing.T) {
+		root := t.TempDir()
+		pluginDir := writeCapabilityPlugin(t, root, "windshift-pro")
+		token, err := licensing.Sign(licensing.License{Plugin: "windshift-pro", InstanceID: instanceID}, privateKey)
+		if err != nil {
+			t.Fatalf("sign license: %v", err)
+		}
+		writeLicense(t, pluginDir, token)
+
+		manager := loadManager(t, root, verifier)
+
+		if !manager.HasCapability("sso.multi-provider") {
+			t.Error("licensed plugin did not grant its capability")
+		}
+	})
 }
 
 func TestUploadWithLicense_StoresTokenAndRejectsInvalid(t *testing.T) {

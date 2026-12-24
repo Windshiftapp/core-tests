@@ -434,3 +434,62 @@ func TestPortalKBSignals_NoEventsWithoutSignalService(t *testing.T) {
 		t.Fatalf("expected at least one recorded kb_event for the served page")
 	}
 }
+
+// The immediate POST response must project a portal comment exactly like the
+// later GET: published page links resolve in-portal, unpublished links
+// degrade, in both the raw markdown and the rendered HTML (WI-2330).
+func TestPortalCommentPostMatchesGetProjection(t *testing.T) {
+	server, _ := StartTestServer(t, GetDBType())
+	CreateBearerToken(t, server)
+
+	workspace, _ := CreateTestWorkspace(t, server, "Comment Projection Workspace", shortKey("CPW"))
+	handbookID := createKBPage(t, server, workspace, "Handbook", "Root of the published handbook tree.")
+	guideID := createKBPageUnder(t, server, workspace, &handbookID, "Setup guide", "Step by step instructions.")
+	secretID := createKBPage(t, server, workspace, "Secret roadmap", "Internal only roadmap notes.")
+
+	portalSlug, channelID := SetupPortalChannel(t, server, workspace)
+	resp := wireKnowledgeBasePageSources(t, server, channelID, []map[string]interface{}{
+		{"workspace_id": workspace, "root_page_id": handbookID},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("wiring handbook subtree: expected 200, got %d", resp.StatusCode)
+	}
+	_, portalCookie := CreatePortalCustomerWithSession(t, server, channelID, "Comment Poster", "comment-poster@test.com")
+	itemID := SubmitPortalRequest(t, server, portalSlug, portalCookie, "Comment projection")
+
+	content := fmt.Sprintf("Read [Setup guide](page:%d); ignore [Secret roadmap](page:%d).", guideID, secretID)
+	commentsPath := fmt.Sprintf("/portal/%s/requests/%d/comments", portalSlug, itemID)
+
+	postResp := MakePortalRequest(t, server, portalCookie, http.MethodPost, commentsPath, map[string]interface{}{"content": content})
+	defer postResp.Body.Close()
+	AssertStatusCode(t, postResp, http.StatusCreated)
+	var created map[string]interface{}
+	DecodeJSON(t, postResp, &created)
+
+	getResp := MakePortalRequest(t, server, portalCookie, http.MethodGet, commentsPath, nil)
+	defer getResp.Body.Close()
+	AssertStatusCode(t, getResp, http.StatusOK)
+	var comments []map[string]interface{}
+	DecodeJSON(t, getResp, &comments)
+	if len(comments) != 1 {
+		t.Fatalf("comments = %d, want 1", len(comments))
+	}
+
+	for _, field := range []string{"content", "content_html"} {
+		if created[field] != comments[0][field] {
+			t.Fatalf("POST %s = %q, GET %s = %q; the immediate response must match the reload",
+				field, created[field], field, comments[0][field])
+		}
+	}
+	wantHref := fmt.Sprintf("/portal/%s/kb/%d?source=ticket", portalSlug, guideID)
+	if html, _ := created["content_html"].(string); !strings.Contains(html, `href="`+wantHref+`"`) {
+		t.Fatalf("POST content_html = %q, want published link rewritten to %s", html, wantHref)
+	}
+	raw, _ := created["content"].(string)
+	if strings.Contains(raw, fmt.Sprintf("page:%d", guideID)) {
+		t.Fatalf("POST content = %q, want published page link rewritten in raw markdown too", raw)
+	}
+	if strings.Contains(raw, fmt.Sprintf("page:%d", secretID)) {
+		t.Fatalf("POST content = %q, want unpublished page link degraded", raw)
+	}
+}

@@ -6,21 +6,38 @@ const defaultHeaders = {
 	"Sec-Fetch-Site": "same-origin",
 };
 
-/** Authenticate a standalone setup client with its own IP-bound session. */
+const LOGIN_POLICY_WAIT_MS = 90_000;
+const LOGIN_POLICY_RETRY_MS = 250;
+
+/**
+ * Authenticate a standalone setup client with its own IP-bound session.
+ *
+ * `passkey-rollout` and `permissions-live-change` swap the instance-wide auth
+ * policy under a global lock, so a password login from another worker can land
+ * inside that window and be refused with `passkey_required`. Wait for the
+ * policy to be handed back instead of failing the caller.
+ */
 export async function authenticateAdminRequest(
 	request: APIRequestContext,
 ): Promise<void> {
-	const response = await request.post(`${BASE_URL}/api/auth/login`, {
-		data: {
-			email_or_username: "admin",
-			password: "TestPass123!",
-			remember_me: false,
-		},
-	});
-	expect(
-		response.ok(),
-		`admin API login failed (${response.status()}): ${await response.text()}`,
-	).toBeTruthy();
+	const deadline = Date.now() + LOGIN_POLICY_WAIT_MS;
+	for (;;) {
+		const response = await request.post(`${BASE_URL}/api/auth/login`, {
+			data: {
+				email_or_username: "admin",
+				password: "TestPass123!",
+				remember_me: false,
+			},
+		});
+		if (response.ok()) return;
+		const body = await response.text();
+		const transientPolicy = body.includes("passkey_required");
+		if (!transientPolicy || Date.now() > deadline) {
+			expect(response.ok(), `admin API login failed (${response.status()}): ${body}`).toBeTruthy();
+			return;
+		}
+		await new Promise((resolve) => setTimeout(resolve, LOGIN_POLICY_RETRY_MS));
+	}
 }
 
 /**
@@ -194,6 +211,25 @@ export async function createItemViaAPI(
 	expect(response.ok()).toBeTruthy();
 	const body = await response.json();
 	return body.data;
+}
+
+/** Create large fixtures through the API without serial round-trip overhead. */
+export async function createItemsViaAPI(
+	request: APIRequestContext,
+	workspaceId: number,
+	items: Array<Parameters<typeof createItemViaAPI>[2]>,
+) {
+	const rows = [];
+	for (let offset = 0; offset < items.length; offset += 8) {
+		const batch = await Promise.allSettled(
+			items.slice(offset, offset + 8).map((item) => createItemViaAPI(request, workspaceId, item)),
+		);
+		for (const result of batch) {
+			if (result.status === "rejected") throw result.reason;
+			rows.push(result.value);
+		}
+	}
+	return rows;
 }
 
 /**

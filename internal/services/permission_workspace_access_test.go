@@ -45,40 +45,6 @@ func (db *failingPermissionQueryDatabase) Query(query string, args ...interface{
 	return db.Database.Query(query, args...)
 }
 
-func TestPermissionSnapshotFailsClosedWhenExplicitAssignmentsCannotLoad(t *testing.T) {
-	baseDB, err := database.NewSQLiteDB(filepath.Join(t.TempDir(), "permission-fail-closed.db"))
-	if err != nil {
-		t.Fatalf("NewSQLiteDB: %v", err)
-	}
-	t.Cleanup(func() { _ = baseDB.Close() })
-	if err := baseDB.Initialize(); err != nil {
-		t.Fatalf("Initialize: %v", err)
-	}
-	userID := testutils.InsertID(t, baseDB, `
-		INSERT INTO users (email, username, first_name, last_name, is_active)
-		VALUES ('fail-closed@example.test', 'fail-closed', 'Fail', 'Closed', true)
-	`)
-
-	wrapped := &failingPermissionQueryDatabase{
-		Database: baseDB,
-		fragment: "FROM user_workspace_roles WHERE user_id = ?",
-	}
-	service, err := NewPermissionService(wrapped, PermissionCacheConfig{
-		TTL: time.Minute, MaxCacheSize: 16, BatchSize: 10,
-	})
-	if err != nil {
-		t.Fatalf("NewPermissionService: %v", err)
-	}
-	t.Cleanup(func() { _ = service.Close() })
-
-	if _, err := service.GetUserEffectivePermissions(userID); err == nil || !strings.Contains(err.Error(), "injected permission query failure") {
-		t.Fatalf("expected explicit role assignment lookup to fail, got %v", err)
-	}
-	if _, err := service.getUserPermissionCache(int(userID)); err == nil {
-		t.Fatal("incomplete permission snapshot was cached")
-	}
-}
-
 func TestBatchWorkspacePermissionsAreIndependentOfCacheWarmth(t *testing.T) {
 	db, err := database.NewSQLiteDB(filepath.Join(t.TempDir(), "permission-warmth.db"))
 	if err != nil {

@@ -131,6 +131,12 @@ func TestItemWorkspaceMovePreviewsAndCommitsExactPolicy(t *testing.T) {
 	if _, err := tdb.Exec(`INSERT INTO comments (item_id, author_id, content) VALUES (?, ?, 'travels with item')`, itemID, seed.UserID); err != nil {
 		t.Fatalf("insert comment: %v", err)
 	}
+	scmProviderID := moveInsertID(t, tdb, `INSERT INTO scm_providers (slug, name, provider_type, auth_method) VALUES ('move-scm', 'Move SCM', 'github', 'pat') RETURNING id`)
+	scmConnectionID := moveInsertID(t, tdb, `INSERT INTO workspace_scm_connections (workspace_id, scm_provider_id) VALUES (?, ?) RETURNING id`, seed.WorkspaceID, scmProviderID)
+	scmRepositoryID := moveInsertID(t, tdb, `INSERT INTO workspace_repositories (workspace_scm_connection_id, repository_external_id, repository_name, repository_url) VALUES (?, 'repo-1', 'org/repo', 'https://github.com/org/repo') RETURNING id`, scmConnectionID)
+	if _, err := tdb.Exec(`INSERT INTO item_scm_links (item_id, workspace_repository_id, link_type, external_id, smart_commits_applied_at) VALUES (?, ?, 'pull_request', '42', CURRENT_TIMESTAMP)`, itemID, scmRepositoryID); err != nil {
+		t.Fatalf("insert item SCM link: %v", err)
+	}
 
 	itemRepo := repository.NewItemRepository(db)
 	workspaceTotal := func(workspaceID int) int {
@@ -229,6 +235,13 @@ func TestItemWorkspaceMovePreviewsAndCommitsExactPolicy(t *testing.T) {
 	}
 	if err := tdb.QueryRow(`SELECT COUNT(*) FROM comments WHERE item_id = ?`, itemID).Scan(&commentCount); err != nil || commentCount != 1 {
 		t.Fatalf("comment count = %d, %v", commentCount, err)
+	}
+	var scmLinkCount, markerCount int
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM item_scm_links WHERE item_id = ?`, itemID).Scan(&scmLinkCount); err != nil || scmLinkCount != 0 {
+		t.Fatalf("SCM link count after move = %d, %v; want 0", scmLinkCount, err)
+	}
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM scm_pr_body_processing WHERE workspace_repository_id = ? AND pr_external_id = '42'`, scmRepositoryID).Scan(&markerCount); err != nil || markerCount != 1 {
+		t.Fatalf("PR-level smart-commit marker after move = %d, %v; want 1", markerCount, err)
 	}
 	if err := tdb.QueryRow(`SELECT COUNT(*) FROM item_history WHERE item_id = ? AND field_name = 'workspace_move' AND new_value LIKE '%DST-9%'`, itemID).Scan(&historyCount); err != nil || historyCount != 1 {
 		t.Fatalf("move history count = %d, %v", historyCount, err)

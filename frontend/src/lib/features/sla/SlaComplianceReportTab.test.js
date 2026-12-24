@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { selectCalendarDate } from '../../test-support/calendar.js';
 
 vi.mock('../../api/sla.js', () => ({
   sla: { getReport: vi.fn() },
@@ -7,10 +8,6 @@ vi.mock('../../api/sla.js', () => ({
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
   t: (key) => key,
-}));
-
-vi.mock('../../utils/dateFormatter.js', () => ({
-  formatDate: (value) => String(value),
 }));
 
 import { sla } from '../../api/sla.js';
@@ -78,12 +75,8 @@ describe('SlaComplianceReportTab', () => {
     render(SlaComplianceReportTab, { workspaceId: 5 });
     await screen.findByTestId('sla-report-metric-1');
 
-    await fireEvent.input(screen.getByTestId('sla-report-from'), {
-      target: { value: '2026-01-01' },
-    });
-    await fireEvent.input(screen.getByTestId('sla-report-to'), {
-      target: { value: '2026-02-01' },
-    });
+    await selectCalendarDate('sla-report-from', '2026-01-01');
+    await selectCalendarDate('sla-report-to', '2026-02-01');
     await fireEvent.click(screen.getByTestId('sla-report-apply'));
 
     await waitFor(() =>

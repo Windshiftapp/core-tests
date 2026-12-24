@@ -12,6 +12,7 @@ vi.mock('@atlaskit/pragmatic-drag-and-drop/element/adapter', () => ({
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key) => key,
 }));
 
@@ -94,6 +95,9 @@ vi.mock('../stores/portal.svelte.js', () => {
 });
 
 import PortalCustomizePanel from './PortalCustomizePanel.svelte';
+import { portalCustomizationStore } from '../stores/portal.svelte.js';
+import { workspacesStore } from '../stores/workspaces.svelte.js';
+import { tick } from 'svelte';
 import { assetReports, requestTypes } from '../api/channels.js';
 
 describe('PortalCustomizePanel system request types (WI-1644)', () => {
@@ -119,6 +123,20 @@ describe('PortalCustomizePanel system request types (WI-1644)', () => {
         color: '#3b82f6',
       },
     ];
+  });
+
+  it('treats an empty workspace directory as a completed load', async () => {
+    portalCustomizationStore.activeSection = 'knowledge-base';
+    workspacesStore.load.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 1 }]);
+    try {
+      render(PortalCustomizePanel);
+      await tick();
+      await tick();
+      expect(workspacesStore.load).toHaveBeenCalledTimes(1);
+    } finally {
+      portalCustomizationStore.activeSection = 'request-types';
+      workspacesStore.load.mockReset().mockResolvedValue([]);
+    }
   });
 
   it('badges the system row, locks its fields, and removes delete from its actions', async () => {

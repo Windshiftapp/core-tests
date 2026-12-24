@@ -11,6 +11,7 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/email"
 	"windshift/internal/models"
+	"windshift/internal/repository"
 	"windshift/internal/services"
 	"windshift/internal/testutils"
 	"windshift/internal/testutils/factory"
@@ -85,6 +86,64 @@ func setupPortalIntakeEnv(t *testing.T) *portalIntakeEnv {
 		emailChannelID:  emailChannelID,
 		portalChannelID: portalChannelID,
 		config:          emailCfg,
+	}
+}
+
+func TestPortalFirstContactAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		domains []string
+		reply   bool
+		admit   bool
+	}{
+		{name: "default portal", admit: true},
+		{name: "manual registration", mode: "manual"},
+		{name: "restricted domain", domains: []string{"other.example"}},
+		{name: "unmatched reply", reply: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupPortalIntakeEnv(t)
+			ctx := context.Background()
+			cfg, err := json.Marshal(models.ChannelConfig{PortalSlug: "support", PortalWorkspaceIDs: []int{env.workspaceID}, PortalRegistrationMode: tc.mode, PortalAllowedDomains: tc.domains})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.db.ExecWrite(`UPDATE channels SET config = ? WHERE id = ?`, string(cfg), env.portalChannelID); err != nil {
+				t.Fatal(err)
+			}
+			intake := &models.Intake{MailboxID: env.emailChannelID, WorkspaceID: env.workspaceID, ItemTypeID: env.config.EmailItemTypeID, PortalChannelID: &env.portalChannelID, Folder: "INBOX", Status: models.IntakeStatusEnabled}
+			intake.ID, err = repository.NewIntakeRepository(env.db).Create(ctx, intake)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg := newTestEmail("<first@example.com>", "Help", "New request")
+			if tc.reply {
+				msg.InReplyTo = "<unmatched@example.com>"
+			}
+			result, err := env.processor.ProcessEmailWithIntake(ctx, msg, env.emailChannelID, 0, env.config, intake)
+			if err != nil || result.Action != email.ActionItemCreated || result.ItemID == nil {
+				t.Fatalf("expected new ticket, got %+v, %v", result, err)
+			}
+			var grants int
+			if err := env.db.QueryRow(`SELECT COUNT(*) FROM portal_customer_channels c JOIN portal_customers p ON p.id = c.portal_customer_id WHERE c.channel_id = ? AND p.email = ?`, env.portalChannelID, msg.From.Address).Scan(&grants); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.admit {
+				var contact string
+				if err := env.db.QueryRow(`SELECT contact_email FROM items WHERE id = ? AND creator_portal_customer_id IS NULL`, *result.ItemID).Scan(&contact); err != nil || contact != msg.From.Address || grants != 0 {
+					t.Fatalf("expected staff-only contact %q, got %q, grants=%d, err=%v", msg.From.Address, contact, grants, err)
+				}
+				return
+			}
+			if grants != 1 || result.CustomerID == nil {
+				t.Fatalf("expected first-contact portal grant, got grants=%d customer=%v", grants, result.CustomerID)
+			}
+			requests, err := services.NewPortalService(env.db).GetRequestsByPortalCustomerID(ctx, *result.CustomerID, env.portalChannelID)
+			if err != nil || len(requests) != 1 || requests[0].ID != *result.ItemID || requests[0].Shared {
+				t.Fatalf("expected new ticket in My Requests, got %+v, %v", requests, err)
+			}
+		})
 	}
 }
 

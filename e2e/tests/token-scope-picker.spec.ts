@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures/context-path';
+import { chooseCalendarDate } from '../helpers/calendar';
 
 /**
  * WI-961: the token scope picker renders the server scope catalog
@@ -80,7 +81,8 @@ test.describe('Token scope picker', () => {
 
   test('sends the selected expiration as a calendar date', async ({ page }) => {
     await page.locator('#token-name').fill('dated-token');
-    await page.locator('#token-expiry').fill('2030-06-15');
+    await page.locator('#token-expiry').click();
+    await chooseCalendarDate(page, 'token-expiry', '2030-06-15');
 
     const created = page.waitForResponse(
       (response) =>

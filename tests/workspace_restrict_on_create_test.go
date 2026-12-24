@@ -3,6 +3,8 @@ package tests
 import (
 	"net/http"
 	"testing"
+
+	"windshift/internal/services"
 )
 
 // TestWorkspaceRestrictOnCreate exercises the restricted_to_creator creation
@@ -10,7 +12,7 @@ import (
 // the workspace is gated from the first committed moment — it never lists for
 // unassigned users, unlike a plain create which is open by default.
 func TestWorkspaceRestrictOnCreate(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	readerID, readerName, readerPass := CreateTestUserWithCredentials(t, server, "rocreader", "rocreader@test.local")
@@ -57,6 +59,11 @@ func TestWorkspaceRestrictOnCreate(t *testing.T) {
 
 	t.Run("create_response_marks_workspace_restricted", func(t *testing.T) {
 		AssertJSONField(t, restrictedCreated, "is_restricted", true)
+	})
+
+	t.Run("create_response_applies_appearance_defaults", func(t *testing.T) {
+		AssertJSONField(t, restrictedCreated, "icon", services.DefaultWorkspaceIcon)
+		AssertJSONField(t, restrictedCreated, "color", services.DefaultWorkspaceColor)
 	})
 
 	t.Run("unassigned_user_never_sees_restricted_workspace", func(t *testing.T) {

@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
-import { afterEach, expect, test, vi } from 'vitest';
 import { createRawSnippet } from 'svelte';
+import { afterEach, expect, test, vi } from 'vitest';
 
 vi.mock('../stores/i18n.svelte.js', () => ({ t: (key) => key }));
 
@@ -15,11 +15,12 @@ test('renders the label and the bound input value', () => {
   expect(screen.getByLabelText(/Name/)).toHaveValue('Ada');
 });
 
-test('marks the field required without requiring the input', () => {
+test('exposes required semantics without enabling native required validation for requiredMark', () => {
   render(TextField, { props: { label: 'Name', id: 'name', requiredMark: true } });
 
   expect(screen.getByText(/Name/).textContent).toContain('*');
-  expect(screen.getByLabelText(/Name/)).not.toBeRequired();
+  expect(screen.getByLabelText(/Name/)).not.toHaveAttribute('required');
+  expect(screen.getByLabelText(/Name/)).toHaveAttribute('aria-required', 'true');
 });
 
 test('sets the required attribute when required', () => {

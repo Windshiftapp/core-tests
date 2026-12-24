@@ -33,14 +33,16 @@ test("hidden quick-add card toast shows the item key and opens the item modal", 
 
 	await page.getByTestId(/^board-column-add-/).first().click();
 	const title = `Hidden card ${suffix}`;
-	await page.getByTestId(/^quick-add-title-/).fill(title);
+	await page.locator("#work-item-title").fill(title);
+	await expect(page.locator("#board-create-warning")).toBeVisible();
+	await expect(page.getByTestId("modal-spotlight")).toHaveCount(0);
 
 	const createResponsePromise = page.waitForResponse(
 		(response) =>
 			response.url().endsWith("/api/v2/items") &&
 			response.request().method() === "POST",
 	);
-	await page.getByTestId("quick-add-create").click();
+	await page.locator("#create-modal-submit").click();
 	const createResponse = await createResponsePromise;
 	expect(createResponse.ok()).toBeTruthy();
 	const item = (await createResponse.json()).data as {

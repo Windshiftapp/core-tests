@@ -21,6 +21,15 @@ const { store, workspaceData, defaultBacklogItems } = vi.hoisted(() => ({
 		loading: false,
 		subFilterQL: "",
 		effectiveSubFilterQL: "",
+		loadBacklog: vi.fn(),
+		setBacklogIterationScope: vi.fn(),
+		getBoardConfiguration: vi.fn().mockResolvedValue(null),
+		get backlogTotal() {
+			return this.backlogPagination?.total_items ?? this.backlogItems.length;
+		},
+		get backlogRemaining() {
+			return Math.max(0, (this.backlogPagination?.total_items ?? 0) - this.backlogItems.length);
+		},
 		loadMoreBacklog: vi.fn(),
 		insertCreatedItem: vi.fn(),
 	},
@@ -55,7 +64,7 @@ vi.mock('../../api/configuration.js', () => ({
   screens: { getAllWithFields: vi.fn().mockResolvedValue([]) },
 }))
 
-vi.mock('../../api/milestones.js', () => ({
+vi.mock('../../api/planning.js', () => ({
   iterations: { getAll: vi.fn().mockResolvedValue([]) },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
@@ -64,6 +73,7 @@ vi.mock("../../stores/workspaceGradient.svelte.js", () => ({
 	loadWorkspaceGradient: vi.fn(),
 }));
 vi.mock("../../stores/i18n.svelte.js", () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
 	t: (key, params = {}) =>
 		({
 			"layout.items": "items",
@@ -98,17 +108,28 @@ vi.mock(
 import CollectionBacklog from "./CollectionBacklog.svelte";
 import { scheduleCollectionReconciliation } from "../../stores/collectionContext.js";
 import { screens } from '../../api/configuration.js';
-import { iterations } from '../../api/milestones.js';
+import { iterations } from '../../api/planning.js';
 import { collectionPreferences } from '../../stores/collectionPreferences.svelte.js';
 
+async function toggleCompleted() {
+	await fireEvent.click(await screen.findByTestId("backlog-configure-iterations"));
+	await fireEvent.click(screen.getByTestId("backlog-show-completed-iterations-input"));
+	await fireEvent.click(screen.getByTestId("backlog-iterations-save"));
+}
+
 beforeEach(() => {
+	const storage = new Map();
+	vi.stubGlobal("localStorage", {
+		getItem: key => storage.get(key) ?? null,
+		setItem: (key, value) => storage.set(key, value),
+	});
 	userPreferencesMock.get.mockResolvedValue({ view_state: {}, saved_filters: {} });
 	userPreferencesMock.update.mockResolvedValue({});
 });
 
 afterEach(() => {
 	cleanup();
-	localStorage.clear();
+	vi.unstubAllGlobals();
 	collectionPreferences.reset();
 	iterations.getAll.mockResolvedValue([]);
 	store.backlogItems = [...defaultBacklogItems];
@@ -193,9 +214,7 @@ describe("completed iteration visibility", () => {
 			screen.queryByTestId("backlog-iteration-section-10"),
 		).not.toBeInTheDocument();
 
-		await fireEvent.click(
-			screen.getByTestId("backlog-show-completed-iterations"),
-		);
+		await toggleCompleted();
 
 		expect(
 			await screen.findByTestId("backlog-iteration-section-10"),
@@ -206,9 +225,7 @@ describe("completed iteration visibility", () => {
 		iterations.getAll.mockResolvedValue([activeIteration, completedIteration]);
 		render(CollectionBacklog, { workspaceId: 1 });
 
-		await fireEvent.click(
-			await screen.findByTestId("backlog-show-completed-iterations"),
-		);
+		await toggleCompleted();
 
 		expect(
 			collectionPreferences.viewStateValue(1, null, "backlog", "show_completed_iterations"),
@@ -226,6 +243,77 @@ describe("completed iteration visibility", () => {
 		expect(
 			await screen.findByTestId("backlog-iteration-section-10"),
 		).toBeInTheDocument();
+	});
+
+	it("never puts items from a hidden iteration in Backlog while a reload is pending", async () => {
+		iterations.getAll.mockResolvedValue([completedIteration]);
+		store.backlogItems = [
+			{ id: 1, title: "Closed", iteration_id: 10, completed_at: "2026-08-01" },
+			{ id: 2, title: "Unassigned" },
+		];
+		render(CollectionBacklog, { workspaceId: 1 });
+		expect(await screen.findByTestId("backlog-iteration-section-unassigned")).toHaveTextContent("Backlog (1)");
+		expect(screen.queryByTestId("backlog-row-1")).not.toBeInTheDocument();
+	});
+
+	it("orders cross-workspace sections by iteration start date rather than item order or ID", async () => {
+		store.backlogItems = [
+			{ id: 1, workspace_id: 1, iteration_id: 15, iteration_status: "planned", iteration_start_date: "2027-04-01" },
+			{ id: 2, workspace_id: 2, iteration_id: 21, iteration_status: "planned", iteration_start_date: "2027-02-01" },
+		];
+		render(CollectionBacklog, { workspaceId: null, collectionId: 7 });
+		const sections = await screen.findAllByTestId(/^backlog-iteration-section-\d+$/);
+		expect(sections.map(section => section.dataset.testid)).toEqual([
+			"backlog-iteration-section-21", "backlog-iteration-section-15",
+		]);
+	});
+
+	it("separates unfinished work from cancelled iterations even without a workspace directory", async () => {
+		collectionPreferences.viewState = {
+			"collection-7": { backlog: { show_open_from_completed_iterations: true } },
+		};
+		const cancelled = { iteration_id: 15, iteration_name: "Cancelled", iteration_status: "cancelled" };
+		store.backlogItems = [
+			{ ...cancelled, id: 1, title: "Carry over" },
+			{ ...cancelled, id: 2, title: "Done", completed_at: "2026-08-01" },
+			{ id: 3, title: "Unassigned" },
+		];
+		render(CollectionBacklog, { workspaceId: null, collectionId: 7 });
+		expect(await screen.findByTestId("backlog-iteration-section-open-from-completed")).toHaveTextContent("(1)");
+		expect(screen.getByTestId("backlog-iteration-section-unassigned")).toHaveTextContent("Backlog (1)");
+		await toggleCompleted();
+		expect(screen.getByTestId("backlog-iteration-section-15")).toHaveTextContent("Cancelled (1)");
+		expect(screen.getByTestId("backlog-iteration-section-open-from-completed")).toHaveTextContent("(1)");
+	});
+
+	it("keeps pinned empty globals and globals with matching items, and discards cancelled edits", async () => {
+		iterations.getAll.mockResolvedValue([20, 21, 22].map(id => ({
+			id, name: `Global ${id}`, status: "active", is_global: true,
+		})));
+		collectionPreferences.viewState = { "workspace-1": { backlog: { global_iteration_ids: [20] } } };
+		store.backlogItems = [{ id: 1, title: "Shared", iteration_id: 21 }];
+		render(CollectionBacklog, { workspaceId: 1 });
+		expect(await screen.findByTestId("backlog-iteration-section-20")).toHaveTextContent("Global 20 (0)");
+		expect(screen.getByTestId("backlog-iteration-section-21")).toHaveTextContent("Global 21 (1)");
+		expect(screen.queryByTestId("backlog-iteration-section-22")).not.toBeInTheDocument();
+		await fireEvent.click(screen.getByTestId("backlog-configure-iterations"));
+		await fireEvent.click(screen.getByTestId("backlog-show-open-from-completed-input"));
+		await fireEvent.click(screen.getByTestId("backlog-iterations-cancel"));
+		await fireEvent.click(screen.getByTestId("backlog-configure-iterations"));
+		expect(screen.getByTestId("backlog-show-open-from-completed-input")).not.toBeChecked();
+	});
+});
+
+describe("configure fields menu", () => {
+	it("toggles a visible field immediately and persists it", async () => {
+		render(CollectionBacklog, { workspaceId: 1 });
+
+		await fireEvent.click(await screen.findByTestId("backlog-field-selector-trigger"));
+		await fireEvent.click(await screen.findByTestId("backlog-field-priority"));
+
+		expect(
+			collectionPreferences.viewStateValue(1, null, "backlog", "visible_fields"),
+		).toContain("priority");
 	});
 });
 

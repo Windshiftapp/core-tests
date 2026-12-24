@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"windshift/internal/models"
+	"windshift/internal/services"
 	"windshift/internal/testutils"
 )
 
@@ -82,14 +83,28 @@ func TestWorkspaceHandler_GetOrCreatePersonalWorkspace_CreatesOnFirstCall(t *tes
 	if !strings.Contains(ws.Name, "Todo List") {
 		t.Errorf("Expected workspace name to contain 'Todo List', got %q", ws.Name)
 	}
-	// Confirm the row actually landed in the DB.
+	if ws.Icon != services.DefaultWorkspaceIcon {
+		t.Errorf("Expected Icon=%q, got %q", services.DefaultWorkspaceIcon, ws.Icon)
+	}
+	if ws.Color != services.DefaultWorkspaceColor {
+		t.Errorf("Expected Color=%q, got %q", services.DefaultWorkspaceColor, ws.Color)
+	}
+	// Confirm the row actually landed in the DB with the appearance defaults.
 	var count int
+	var icon, color string
 	err := tdb.QueryRow(`SELECT COUNT(*) FROM workspaces WHERE is_personal = TRUE AND owner_id = 1`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count personal ws: %v", err)
 	}
 	if count != 1 {
 		t.Errorf("Expected exactly 1 personal workspace row, got %d", count)
+	}
+	err = tdb.QueryRow(`SELECT icon, color FROM workspaces WHERE is_personal = TRUE AND owner_id = 1`).Scan(&icon, &color)
+	if err != nil {
+		t.Fatalf("read personal ws appearance: %v", err)
+	}
+	if icon != services.DefaultWorkspaceIcon || color != services.DefaultWorkspaceColor {
+		t.Errorf("Persisted appearance = %q/%q, want %q/%q", icon, color, services.DefaultWorkspaceIcon, services.DefaultWorkspaceColor)
 	}
 }
 

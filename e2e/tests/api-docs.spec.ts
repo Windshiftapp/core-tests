@@ -105,9 +105,11 @@ test.describe("/api-docs page", () => {
 
 		await page.reload();
 
-		await expect(page.getByTestId("api-docs-sidebar-resize")).toHaveAttribute(
-			"aria-valuenow",
-			String(Math.round(resizedBox?.width ?? 0)),
+		const reloadedBox = await page
+			.getByTestId("api-docs-sidebar-pane")
+			.boundingBox();
+		expect(Math.round(reloadedBox?.width ?? 0)).toBe(
+			Math.round(resizedBox?.width ?? 0),
 		);
 	});
 
@@ -136,20 +138,26 @@ test.describe("/api-docs page", () => {
 		await expect(page.getByTestId("api-docs-version")).toHaveValue("v1");
 	});
 
-	test("reports and renders the viewport-aware maximum width", async ({
+	test("clamps the resized width to the viewport-aware maximum", async ({
 		page,
 	}) => {
 		await page.setViewportSize({ width: 800, height: 720 });
 		await page.goto("/api-docs");
+		const pane = page.getByTestId("api-docs-sidebar-pane");
 		const handle = page.getByTestId("api-docs-sidebar-resize");
 		await expect(handle).toBeVisible();
 
-		await handle.press("End");
+		const initialBox = await pane.boundingBox();
+		if (!initialBox) throw new Error("API navigation pane has no layout box");
 
-		await expect(handle).toHaveAttribute("aria-valuemax", "480");
-		await expect(handle).toHaveAttribute("aria-valuenow", "480");
-		expect(
-			(await page.getByTestId("api-docs-sidebar-pane").boundingBox())?.width,
-		).toBe(480);
+		await handle.hover();
+		await page.mouse.down();
+		await page.mouse.move(
+			initialBox.x + initialBox.width + 400,
+			initialBox.y + 40,
+		);
+		await page.mouse.up();
+
+		expect((await pane.boundingBox())?.width).toBe(480);
 	});
 });

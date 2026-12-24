@@ -19,7 +19,7 @@ import (
 // TestCrossSurface_TaskList_vs_ListItems verifies `ws task ls -w X` and
 // MCP `list_items workspace_id=X` return the same item-ID set.
 func TestCrossSurface_TaskList_vs_ListItems(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -49,7 +49,7 @@ func TestCrossSurface_TaskList_vs_ListItems(t *testing.T) {
 // TestCrossSurface_AssigneeFilter compares the assignee filter on both
 // surfaces. The CLI uses `--assignee=N`, MCP uses `assignee_id=N`.
 func TestCrossSurface_AssigneeFilter(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -82,7 +82,7 @@ func TestCrossSurface_AssigneeFilter(t *testing.T) {
 // TestCrossSurface_StatusFilter compares the status filter. CLI uses
 // `-s ID`, MCP uses `status_id=N`.
 func TestCrossSurface_StatusFilter(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -120,7 +120,7 @@ func TestCrossSurface_StatusFilter(t *testing.T) {
 // paginated envelope, MCP returns `{workspaces: [...]}` — both should agree
 // on the set of accessible workspace IDs.
 func TestCrossSurface_Workspaces(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	_ = SeedWorld(t, ts)
 

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   addRequestAttachment: vi.fn(),
   addRequestComment: vi.fn(),
   closeProfileMenu: vi.fn(),
+  getApproval: vi.fn(),
   getMyApprovals: vi.fn(),
   getMyRequests: vi.fn(),
   getRequestAttachments: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('../api/portal.js', () => ({
   portal: {
         addRequestAttachment: mocks.addRequestAttachment,
         addRequestComment: mocks.addRequestComment,
+        getApproval: mocks.getApproval,
         getMyApprovals: mocks.getMyApprovals,
         getMyRequests: mocks.getMyRequests,
         getRequestAttachments: mocks.getRequestAttachments,
@@ -67,6 +69,28 @@ beforeEach(() => {
 });
 
 describe('portal activity stores', () => {
+  it('discards an approval draft when history selects another approval', async () => {
+    mocks.getApproval.mockResolvedValueOnce({ id: 3 }).mockResolvedValueOnce({ id: 4 });
+    await portalApprovalsStore.view({ id: 3 });
+    portalApprovalsStore.comment = 'only for approval 3';
+    await portalApprovalsStore.loadAndView('4');
+    expect(portalApprovalsStore.selected.id).toBe(4);
+    expect(portalApprovalsStore.comment).toBe('');
+    expect(mocks.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears unsent comments when leaving through the requests header', async () => {
+    await portalRequestsStore.toggle();
+    await portalRequestsStore.view({ id: 3 });
+    portalRequestsStore.newComment = 'private draft for 3';
+    await portalRequestsStore.toggle();
+    await portalRequestsStore.toggle();
+    await portalRequestsStore.view({ id: 4 });
+    expect(portalRequestsStore.newComment).toBe('');
+    await portalRequestsStore.addComment();
+    expect(mocks.addRequestComment).not.toHaveBeenCalled();
+  });
+
   it('keeps request, draft, and approval views mutually exclusive', () => {
     portalRequestsStore.setVisible(true);
     expect(portalRequestsStore.visible).toBe(true);
@@ -127,7 +151,10 @@ describe('portal activity stores', () => {
       .mockResolvedValueOnce([{ id: 'b', filename: 'b.txt' }]);
 
     const first = portalRequestsStore.loadAndView(1);
-    await Promise.resolve();
+    // The detail generation check may drop a superseded load before it starts
+    // its attachment read, so wait until request 1's read is actually in
+    // flight before switching.
+    await vi.waitFor(() => expect(mocks.getRequestAttachments).toHaveBeenCalledTimes(1));
     await portalRequestsStore.loadAndView(2);
     delayedAttachments.resolve([{ id: 'a', filename: 'a.txt' }]);
     await first;
@@ -278,4 +305,121 @@ describe('portal activity stores', () => {
 
     expect(portalRequestsStore.attachments).toEqual([]);
   });
+
+  it('starts the list load from setVisible so callers do not fetch again (WI-2336)', async () => {
+    mocks.getMyRequests.mockResolvedValue([{ id: 1 }]);
+
+    portalRequestsStore.setVisible(true);
+
+    await vi.waitFor(() => expect(portalRequestsStore.requests).toEqual([{ id: 1 }]));
+    expect(mocks.getMyRequests).toHaveBeenCalledTimes(1);
+    expect(mocks.getMyRequests).toHaveBeenCalledWith('support');
+  });
+
+  it('ignores a detail response that resolves after switching requests (WI-2337)', async () => {
+    const firstDetail = deferred();
+    // Reset the shared mock so no once-value queued by an earlier test can
+    // stand in for this scenario's responses.
+    mocks.getRequestDetail.mockReset();
+    mocks.getRequestDetail.mockImplementation((_slug, id) =>
+      id === 1 ? firstDetail.promise : Promise.resolve({ id, title: 'Second' })
+    );
+    mocks.getRequestComments.mockResolvedValue([]);
+    mocks.getRequestAttachments.mockResolvedValue([]);
+
+    const pendingFirst = portalRequestsStore.loadAndView(1);
+    await Promise.resolve();
+    await portalRequestsStore.loadAndView(2);
+    firstDetail.resolve({ id: 1, title: 'First' });
+    await pendingFirst;
+
+    expect(portalRequestsStore.selected).toMatchObject({ id: 2, title: 'Second' });
+  });
+
+  it('does not commit comments that resolve after the detail closes (WI-2337)', async () => {
+    const commentLoad = deferred();
+    mocks.getRequestDetail.mockResolvedValue({ id: 1 });
+    mocks.getRequestComments.mockReturnValue(commentLoad.promise);
+    mocks.getRequestAttachments.mockResolvedValue([]);
+
+    const pending = portalRequestsStore.loadAndView(1);
+    await Promise.resolve();
+    portalRequestsStore.closeDetail();
+    commentLoad.resolve([{ id: 5, content: 'late comment' }]);
+    await pending;
+
+    expect(portalRequestsStore.comments).toEqual([]);
+  });
+
+  it('does not commit attachments that resolve after reset (WI-2337)', async () => {
+    const attachmentLoad = deferred();
+    mocks.getRequestComments.mockResolvedValue([]);
+    mocks.getRequestAttachments.mockReturnValue(attachmentLoad.promise);
+
+    const pending = portalRequestsStore.view({ id: 1 });
+    await Promise.resolve();
+    portalActivityStore.reset();
+    attachmentLoad.resolve([{ id: 9 }]);
+    await pending;
+
+    expect(portalRequestsStore.attachments).toEqual([]);
+  });
+
+  it('ignores a related item that resolves after switching approvals (WI-2337)', async () => {
+    const firstRequest = deferred();
+    mocks.getApproval.mockReset();
+    mocks.getRequestDetail.mockReset();
+    mocks.getApproval.mockImplementation((_slug, id) =>
+      Promise.resolve(id === 1 ? { id: 1, item_id: 10 } : { id: 2, item_id: 20 })
+    );
+    mocks.getRequestDetail.mockImplementation((_slug, id) =>
+      id === 10 ? firstRequest.promise : Promise.resolve({ id, title: 'Second' })
+    );
+
+    const pendingFirst = portalApprovalsStore.loadAndView(1);
+    await Promise.resolve();
+    await portalApprovalsStore.loadAndView(2);
+    firstRequest.resolve({ id: 10, title: 'First' });
+    await pendingFirst;
+
+    expect(portalApprovalsStore.selected).toMatchObject({ id: 2 });
+    expect(portalApprovalsStore.selectedRequest).toMatchObject({ id: 20, title: 'Second' });
+  });
 });
+
+  it('does not restore a detail that resolves after leaving the requests view (WI-2337)', async () => {
+    const firstDetail = deferred();
+    mocks.getRequestDetail.mockReset();
+    mocks.getRequestDetail.mockImplementation((_slug, id) =>
+      id === 1 ? firstDetail.promise : Promise.resolve({ id })
+    );
+    mocks.getRequestComments.mockResolvedValue([]);
+    mocks.getRequestAttachments.mockResolvedValue([]);
+
+    const pending = portalRequestsStore.loadAndView(1);
+    await Promise.resolve();
+    // Navigating Home clears the selection.
+    portalRequestsStore.setVisible(false);
+    firstDetail.resolve({ id: 1, title: 'Stale' });
+    await pending;
+
+    expect(portalRequestsStore.selected).toBeNull();
+  });
+
+  it('does not restore a detail that resolves after switching modules (WI-2337)', async () => {
+    const firstDetail = deferred();
+    mocks.getRequestDetail.mockReset();
+    mocks.getRequestDetail.mockImplementation((_slug, id) =>
+      id === 1 ? firstDetail.promise : Promise.resolve({ id })
+    );
+    mocks.getRequestComments.mockResolvedValue([]);
+    mocks.getRequestAttachments.mockResolvedValue([]);
+
+    const pending = portalRequestsStore.loadAndView(1);
+    await Promise.resolve();
+    portalDraftsStore.setVisible(true);
+    firstDetail.resolve({ id: 1, title: 'Stale' });
+    await pending;
+
+    expect(portalRequestsStore.selected).toBeNull();
+  });

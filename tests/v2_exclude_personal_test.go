@@ -12,7 +12,7 @@ import (
 )
 
 func TestV2ExcludePersonal(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	workspace, workspaceKey := CreateTestWorkspace(t, server, "Shared integration items", shortKey("EPI"))
 	sharedID := CreateTestItem(t, server, workspace, "Exclusion contract shared")
@@ -109,7 +109,7 @@ func TestV2ExcludePersonal(t *testing.T) {
 // WI-1380: exclude_personal must also hold on batch, backlog, changes, and
 // detail-summary — the surfaces that gained plumbing with the 0.8.9 fix.
 func TestV2ExcludePersonalNewSurfaces(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 
 	CreateBearerToken(t, server)

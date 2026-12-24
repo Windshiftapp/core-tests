@@ -1,6 +1,7 @@
 import { createCustomerOrgViaAPI, createTimeProjectViaAPI } from '../fixtures/api-helpers';
 import { expect, test } from '../fixtures/context-path';
 import { TimeTrackingPage } from '../pages/time-tracking.page';
+import { chooseCalendarDate, expectCalendarDate } from '../helpers/calendar';
 
 /**
  * Overnight worklog flow (WI-1282): a 23:00-01:00 entry saves as one
@@ -67,16 +68,21 @@ test.describe('Time Tracking overnight worklogs', () => {
     await expect(dialog.locator('#time-log-start-time')).toHaveValue('23:00');
     await expect(dialog.locator('#time-log-end-time')).toHaveValue('01:00');
     await expect(dialog.locator('#time-log-duration')).toHaveValue('2h');
-    await expect(dialog.locator('#time-log-date')).toHaveValue(todayKey());
+    await expectCalendarDate(page, 'time-log-date', todayKey());
 
     // Moving the selected date preserves the clocks and the day difference.
-    await dialog.locator('#time-log-date').fill(tomorrowKey());
+    await dialog.locator('#time-log-date').click();
+    await chooseCalendarDate(page, 'time-log-date', tomorrowKey());
     await dialog.getByTestId('dialog-confirm').click();
     await dialog.waitFor({ state: 'detached', timeout: 10_000 });
 
+    const nextDayLabel = new Intl.DateTimeFormat('en', {
+      day: 'numeric', month: 'short', timeZone: 'UTC',
+    }).format(new Date(`${tomorrowKey()}T00:00:00Z`));
+    await expect(worklogButton).toContainText(nextDayLabel);
     await worklogButton.click();
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('#time-log-date')).toHaveValue(tomorrowKey());
+    await expectCalendarDate(page, 'time-log-date', tomorrowKey());
     await expect(dialog.locator('#time-log-start-time')).toHaveValue('23:00');
     await expect(dialog.locator('#time-log-end-time')).toHaveValue('01:00');
 
@@ -91,7 +97,7 @@ test.describe('Time Tracking overnight worklogs', () => {
     await expect(renamedButton).toBeVisible({ timeout: 10_000 });
     await renamedButton.click();
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('#time-log-date')).toHaveValue(tomorrowKey());
+    await expectCalendarDate(page, 'time-log-date', tomorrowKey());
     await expect(dialog.locator('#time-log-start-time')).toHaveValue('23:00');
     await expect(dialog.locator('#time-log-end-time')).toHaveValue('01:00');
     await expect(dialog.locator('#time-log-duration')).toHaveValue('2h');

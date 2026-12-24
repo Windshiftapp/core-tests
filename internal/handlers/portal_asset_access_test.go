@@ -275,3 +275,30 @@ func TestExecuteAssetReportWithPortalGrantReturnsReportAssets(t *testing.T) {
 		t.Fatalf("assets = %+v, want only asset %d", response.Assets, f.inCQLID)
 	}
 }
+
+// WI-2335: the no-field-ID fallback search belongs to the asset-reports
+// workflow and enumerates assets through the portal's configured reports.
+func TestSearchPortalAssetsReportFallbackReturnsReportScopedAssets(t *testing.T) {
+	f := seedPortalAssetFixture(t, `asset_tag = "MATCH-1"`)
+	f.grantPortalAccess(t)
+
+	search := func() []map[string]any {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		f.handler.SearchPortalAssets(recorder, f.request(t, http.MethodGet, "/api/portal/asset-portal/assets/search?q=device", "", 0))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+		}
+		var body struct {
+			Assets []map[string]any `json:"assets"`
+		}
+		if err := json.NewDecoder(recorder.Body).Decode(&body); err != nil {
+			t.Fatalf("decode search response: %v", err)
+		}
+		return body.Assets
+	}
+
+	if assets := search(); len(assets) == 0 {
+		t.Fatal("expected report-scoped assets")
+	}
+}

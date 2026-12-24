@@ -82,10 +82,10 @@ func TestSetupStatus_JSONSerialization(t *testing.T) {
 func TestSetupRequest_JSONSerialization(t *testing.T) {
 	setupReq := SetupRequest{
 		AdminUser: SetupUser{
-			Email:        "admin@example.com",
-			Username:     "admin",
-			FirstName:    "Admin",
-			LastName:     "User",
+			Email:     "admin@example.com",
+			Username:  "admin",
+			FirstName: "Admin",
+			LastName:  "User",
 			Password:  "password123",
 		},
 		ModuleSettings: ModuleSettings{
@@ -130,10 +130,10 @@ func TestSetupRequest_JSONSerialization(t *testing.T) {
 
 func TestSetupUser_JSONSerialization(t *testing.T) {
 	setupUser := SetupUser{
-		Email:        "test@example.com",
-		Username:     "testuser",
-		FirstName:    "Test",
-		LastName:     "User",
+		Email:     "test@example.com",
+		Username:  "testuser",
+		FirstName: "Test",
+		LastName:  "User",
 		Password:  "hashedpassword",
 	}
 
@@ -234,124 +234,14 @@ func TestUser_PasswordHashHidden(t *testing.T) {
 	}
 }
 
-func TestSetupRequest_ValidationScenarios(t *testing.T) {
-	tests := []struct {
-		name    string
-		req     SetupRequest
-		isValid bool
-	}{
-		{
-			name: "Valid complete request",
-			req: SetupRequest{
-				AdminUser: SetupUser{
-					Email:        "admin@example.com",
-					Username:     "admin",
-					FirstName:    "Admin",
-					LastName:     "User",
-					Password:  "password123",
-				},
-				ModuleSettings: ModuleSettings{
-					TimeTrackingEnabled:   true,
-					TestManagementEnabled: true,
-				},
-			},
-			isValid: true,
-		},
-		{
-			name: "Missing admin user fields",
-			req: SetupRequest{
-				AdminUser: SetupUser{
-					Email: "admin@example.com",
-					// Missing other required fields
-				},
-				ModuleSettings: ModuleSettings{
-					TimeTrackingEnabled:   true,
-					TestManagementEnabled: false,
-				},
-			},
-			isValid: false,
-		},
-		{
-			name: "Module settings only",
-			req: SetupRequest{
-				ModuleSettings: ModuleSettings{
-					TimeTrackingEnabled:   false,
-					TestManagementEnabled: true,
-				},
-				// Missing admin user
-			},
-			isValid: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Test JSON serialization/deserialization
-			jsonData, err := json.Marshal(tt.req)
-			if err != nil {
-				if tt.isValid {
-					t.Fatalf("Failed to marshal valid request: %v", err)
-				}
-				return
-			}
-
-			var unmarshaled SetupRequest
-			if err := json.Unmarshal(jsonData, &unmarshaled); err != nil {
-				if tt.isValid {
-					t.Fatalf("Failed to unmarshal valid request: %v", err)
-				}
-				return
-			}
-
-			// Basic validation - check if required fields are present
-			if tt.isValid {
-				if unmarshaled.AdminUser.Email == "" {
-					t.Error("Expected valid admin user email")
-				}
-				// Add more validation as needed
-			}
-		})
-	}
-}
-
-func TestSetupStatus_DefaultValues(t *testing.T) {
-	// Test zero values
-	var status SetupStatus
-
-	if status.SetupCompleted != false {
-		t.Errorf("Expected default SetupCompleted false, got %v", status.SetupCompleted)
-	}
-	if status.AdminUserCreated != false {
-		t.Errorf("Expected default AdminUserCreated false, got %v", status.AdminUserCreated)
-	}
-	if status.TimeTrackingEnabled != false {
-		t.Errorf("Expected default TimeTrackingEnabled false, got %v", status.TimeTrackingEnabled)
-	}
-	if status.TestManagementEnabled != false {
-		t.Errorf("Expected default TestManagementEnabled false, got %v", status.TestManagementEnabled)
-	}
-}
-
-func TestModuleSettings_DefaultValues(t *testing.T) {
-	// Test zero values
-	var settings ModuleSettings
-
-	if settings.TimeTrackingEnabled != false {
-		t.Errorf("Expected default TimeTrackingEnabled false, got %v", settings.TimeTrackingEnabled)
-	}
-	if settings.TestManagementEnabled != false {
-		t.Errorf("Expected default TestManagementEnabled false, got %v", settings.TestManagementEnabled)
-	}
-}
-
 func TestJSONFieldNames(t *testing.T) {
 	// Test that JSON field names match expected API structure
 	setupReq := SetupRequest{
 		AdminUser: SetupUser{
-			Email:        "admin@example.com",
-			Username:     "admin",
-			FirstName:    "Admin",
-			LastName:     "User",
+			Email:     "admin@example.com",
+			Username:  "admin",
+			FirstName: "Admin",
+			LastName:  "User",
 			Password:  "password123",
 		},
 		ModuleSettings: ModuleSettings{

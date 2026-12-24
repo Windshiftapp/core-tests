@@ -1,11 +1,13 @@
 import { expect, type Page, type Response } from "../fixtures/context-path";
 
-/** Browser interactions for the three-step first-install assistant. */
+/** Browser interactions for the five-step first-install assistant. */
 export class SetupPage {
 	private readonly page: Page;
 	readonly setupModal;
 	readonly adminHeading;
 	readonly modulesHeading;
+	readonly sourceControlHeading;
+	readonly workspaceHeading;
 	readonly validationError;
 	readonly testManagementToggle;
 
@@ -14,6 +16,8 @@ export class SetupPage {
 		this.setupModal = page.getByTestId("setup-modal");
 		this.adminHeading = page.getByTestId("setup-admin-heading");
 		this.modulesHeading = page.getByTestId("setup-modules-heading");
+		this.sourceControlHeading = page.getByTestId("setup-source-control-heading");
+		this.workspaceHeading = page.getByTestId("setup-workspace-heading");
 		this.validationError = page.getByTestId("setup-validation-error");
 		this.testManagementToggle = page.getByTestId("setup-test-management");
 	}
@@ -58,17 +62,21 @@ export class SetupPage {
 		if (checked !== enabled) await this.testManagementToggle.click();
 	}
 
+	/**
+	 * Completes the initial setup call, then skips the post-auth source-control
+	 * and workspace steps. Those steps are covered separately; this keeps the
+	 * first-install contract focused on admin creation and session handoff.
+	 */
 	async completeSetup(): Promise<Response> {
 		const responsePromise = this.page.waitForResponse((response) =>
 			response.url().includes("/api/setup/complete"),
 		);
-		const reloadPromise = this.page.waitForEvent(
-			"framenavigated",
-			(frame) => frame === this.page.mainFrame(),
-		);
-		await this.page.getByTestId("setup-complete").click();
+		await this.page.getByTestId("setup-next").click();
 		const response = await responsePromise;
-		await reloadPromise;
+		await this.sourceControlHeading.waitFor({ state: "visible", timeout: 10000 });
+		await this.page.getByTestId("setup-skip-source-control").click();
+		await this.workspaceHeading.waitFor({ state: "visible", timeout: 10000 });
+		await this.page.getByTestId("setup-skip-workspace").click();
 		await this.page.waitForLoadState("domcontentloaded");
 		return response;
 	}

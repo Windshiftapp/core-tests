@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"windshift/internal/models"
@@ -324,6 +326,155 @@ func TestItemHandler_GetScheduledItems_HonoursDateRange(t *testing.T) {
 	}
 	if _, lateIncluded := result["2026-04-20"]; !lateIncluded {
 		t.Error("Schedule inside the date range was missing from the result")
+	}
+}
+
+func TestItemHandler_ScheduleItem_ConcurrentUsersPreserveEntries(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	handler, data := newItemHandlerWithSeed(t, tdb)
+	itemID := seedScheduleableItem(t, tdb, data, 1)
+
+	// Eight users with edit rights on the item, all scheduling at once. A
+	// non-atomic read-modify-write loses all but the last writer's entry.
+	const userCount = 8
+	f := factory.NewTestFactory(tdb.GetDatabase())
+	var adminRoleID int
+	if err := tdb.QueryRow(`SELECT id FROM workspace_roles WHERE name = 'Administrator'`).Scan(&adminRoleID); err != nil {
+		t.Fatalf("look up Administrator role: %v", err)
+	}
+	userIDs := []int{data.UserID}
+	for i := 1; i < userCount; i++ {
+		uid, err := f.CreateUser(nil)
+		if err != nil {
+			t.Fatalf("create user %d: %v", i, err)
+		}
+		if _, err := tdb.Exec(`INSERT INTO user_workspace_roles (user_id, workspace_id, role_id, granted_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, uid, data.WorkspaceID, adminRoleID); err != nil {
+			t.Fatalf("grant role to user %d: %v", uid, err)
+		}
+		userIDs = append(userIDs, uid)
+	}
+
+	// Build requests up front so the goroutines only run the handler.
+	recs := make([]*httptest.ResponseRecorder, len(userIDs))
+	reqs := make([]*http.Request, len(userIDs))
+	for i, uid := range userIDs {
+		body := ScheduleCalendarRequest{
+			UserID:        uid,
+			WorkspaceID:   data.WorkspaceID,
+			ScheduledDate: fmt.Sprintf("2026-06-%02d", 10+i),
+		}
+		req := testutils.CreateJSONRequest(t, "POST", fmt.Sprintf("/api/items/%d/schedule", itemID), body)
+		req.SetPathValue("id", testutils.IntToString(itemID))
+		reqs[i] = testutils.WithAuthContext(req, testutils.TestUserWithID(uid))
+		recs[i] = httptest.NewRecorder()
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range reqs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			handler.ScheduleItem(recs[i], reqs[i])
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, rec := range recs {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("user %d schedule status = %d, body %s", userIDs[i], rec.Code, rec.Body.String())
+		}
+	}
+
+	var stored string
+	if err := tdb.QueryRow("SELECT calendar_data FROM items WHERE id = ?", itemID).Scan(&stored); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	var entries []models.CalendarScheduleEntry
+	if err := json.Unmarshal([]byte(stored), &entries); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(entries) != userCount {
+		t.Fatalf("expected %d surviving schedules, got %d: %+v", userCount, len(entries), entries)
+	}
+	seen := make(map[int]bool, len(entries))
+	for _, entry := range entries {
+		seen[entry.UserID] = true
+	}
+	for _, uid := range userIDs {
+		if !seen[uid] {
+			t.Errorf("schedule for user %d was lost: %+v", uid, entries)
+		}
+	}
+}
+
+func TestItemHandler_UnscheduleItem_ConcurrentScheduleKeepsBothOutcomes(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+
+	handler, data := newItemHandlerWithSeed(t, tdb)
+	itemID := seedScheduleableItem(t, tdb, data, 1)
+
+	f := factory.NewTestFactory(tdb.GetDatabase())
+	secondUserID, err := f.CreateUser(nil)
+	if err != nil {
+		t.Fatalf("create second user: %v", err)
+	}
+	var adminRoleID int
+	if err := tdb.QueryRow(`SELECT id FROM workspace_roles WHERE name = 'Administrator'`).Scan(&adminRoleID); err != nil {
+		t.Fatalf("look up Administrator role: %v", err)
+	}
+	if _, err := tdb.Exec(`INSERT INTO user_workspace_roles (user_id, workspace_id, role_id, granted_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, secondUserID, data.WorkspaceID, adminRoleID); err != nil {
+		t.Fatalf("grant role to second user: %v", err)
+	}
+
+	// User 1 already has a schedule; user 2 schedules while user 1 unschedules.
+	seed := []models.CalendarScheduleEntry{{UserID: data.UserID, WorkspaceID: data.WorkspaceID, ScheduledDate: "2026-04-20", CreatedAt: "2026-04-19T00:00:00Z"}}
+	blob, _ := json.Marshal(seed)
+	if _, err := tdb.Exec("UPDATE items SET calendar_data = ? WHERE id = ?", string(blob), itemID); err != nil {
+		t.Fatalf("seed schedule: %v", err)
+	}
+
+	unscheduleReq := testutils.CreateJSONRequest(t, "DELETE", fmt.Sprintf("/api/items/%d/schedule?user_id=%d", itemID, data.UserID), nil)
+	unscheduleReq.SetPathValue("id", testutils.IntToString(itemID))
+	unscheduleReq = testutils.WithAuthContext(unscheduleReq, testutils.TestUserWithID(data.UserID))
+	unscheduleRec := httptest.NewRecorder()
+
+	scheduleBody := ScheduleCalendarRequest{UserID: secondUserID, WorkspaceID: data.WorkspaceID, ScheduledDate: "2026-04-21"}
+	scheduleReq := testutils.CreateJSONRequest(t, "POST", fmt.Sprintf("/api/items/%d/schedule", itemID), scheduleBody)
+	scheduleReq.SetPathValue("id", testutils.IntToString(itemID))
+	scheduleReq = testutils.WithAuthContext(scheduleReq, testutils.TestUserWithID(secondUserID))
+	scheduleRec := httptest.NewRecorder()
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); <-start; handler.UnscheduleItem(unscheduleRec, unscheduleReq) }()
+	go func() { defer wg.Done(); <-start; handler.ScheduleItem(scheduleRec, scheduleReq) }()
+	close(start)
+	wg.Wait()
+
+	if unscheduleRec.Code != http.StatusOK {
+		t.Fatalf("unschedule status = %d, body %s", unscheduleRec.Code, unscheduleRec.Body.String())
+	}
+	if scheduleRec.Code != http.StatusOK {
+		t.Fatalf("schedule status = %d, body %s", scheduleRec.Code, scheduleRec.Body.String())
+	}
+
+	var stored string
+	if err := tdb.QueryRow("SELECT calendar_data FROM items WHERE id = ?", itemID).Scan(&stored); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	var entries []models.CalendarScheduleEntry
+	if err := json.Unmarshal([]byte(stored), &entries); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(entries) != 1 || entries[0].UserID != secondUserID {
+		t.Fatalf("expected only user %d's schedule, got %+v", secondUserID, entries)
 	}
 }
 

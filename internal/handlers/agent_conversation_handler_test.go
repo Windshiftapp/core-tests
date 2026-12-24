@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
+
 	"windshift/internal/contextkeys"
 	"windshift/internal/database"
 	"windshift/internal/llm"
@@ -449,5 +451,165 @@ func TestDailyBriefingHidesSnapshotAfterSourceWorkspaceRevocation(t *testing.T) 
 	}
 	if recorder := request(); recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "Private workspace briefing") {
 		t.Fatalf("briefing after revocation status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// validateAgentStudioResponse checks a handler body against the Agent Studio
+// contract clients receive from GET /api/agent-studio/openapi.yaml.
+func validateAgentStudioResponse(t *testing.T, schemaName string, body []byte) {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	AgentStudioOpenAPIYAML(recorder, httptest.NewRequest(http.MethodGet, "/api/agent-studio/openapi.yaml", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("Agent Studio OpenAPI status = %d", recorder.Code)
+	}
+	doc, err := openapi3.NewLoader().LoadFromData(recorder.Body.Bytes())
+	if err != nil {
+		t.Fatalf("parse Agent Studio OpenAPI: %v", err)
+	}
+	ref, ok := doc.Components.Schemas[schemaName]
+	if !ok || ref == nil || ref.Value == nil {
+		t.Fatalf("Agent Studio schema %q is missing", schemaName)
+	}
+	var payload any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatalf("decode %s response: %v", schemaName, err)
+	}
+	if err := ref.Value.VisitJSON(payload); err != nil {
+		t.Fatalf("%s response does not match its schema: %v\n%s", schemaName, err, body)
+	}
+}
+
+func TestAgentSessionGeneralDraftAndResetEndpoints(t *testing.T) {
+	handler, user, db, _ := newConversationHandler(t)
+	conversations := repository.NewAgentConversationRepository(db)
+	session, err := conversations.EnsureGeneralSession(t.Context(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, body string, id int, endpoint http.HandlerFunc) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if id > 0 {
+			req.SetPathValue("id", strconv.Itoa(id))
+		}
+		req = req.WithContext(context.WithValue(req.Context(), contextkeys.User, user))
+		recorder := httptest.NewRecorder()
+		endpoint(recorder, req)
+		return recorder
+	}
+	type generalSessionBody struct {
+		ID          int    `json:"id"`
+		SessionType string `json:"session_type"`
+		Draft       string `json:"draft"`
+	}
+	readGeneral := func(t *testing.T) (generalSessionBody, *httptest.ResponseRecorder) {
+		t.Helper()
+		recorder := call(http.MethodGet, "/api/ai/sessions/general", "", 0, handler.GetGeneralSession)
+		var body generalSessionBody
+		if recorder.Code == http.StatusOK {
+			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return body, recorder
+	}
+
+	body, recorder := readGeneral(t)
+	if recorder.Code != http.StatusOK || body.ID != session.ID || body.SessionType != "general" || body.Draft != "" {
+		t.Fatalf("initial General session status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("General session Cache-Control = %q, want no-store", got)
+	}
+	validateAgentStudioResponse(t, "GeneralAgentSession", recorder.Body.Bytes())
+
+	recorder = call(http.MethodPut, "/api/ai/sessions/general/"+strconv.Itoa(session.ID)+"/draft",
+		`{"draft":"  unsent <b>draft</b>  "}`, session.ID, handler.SaveGeneralDraft)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("save draft status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	body, _ = readGeneral(t)
+	if body.Draft != "  unsent <b>draft</b>  " {
+		t.Fatalf("round-tripped draft = %q", body.Draft)
+	}
+	for name, payload := range map[string]string{
+		"missing draft": `{}`,
+		"null draft":    `{"draft":null}`,
+		"oversized":     `{"draft":"` + strings.Repeat("a", 256*1024+1) + `"}`,
+	} {
+		if recorder := call(http.MethodPut, "/api/ai/sessions/general/1/draft", payload, session.ID, handler.SaveGeneralDraft); recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s, want 400", name, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	var otherID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO users(email, username, first_name, last_name, is_active)
+		VALUES ('draft-other@example.test', 'draft-other', 'Draft', 'Other', true) RETURNING id
+	`).Scan(&otherID); err != nil {
+		t.Fatal(err)
+	}
+	otherRequest := func(method, body string, id int, endpoint http.HandlerFunc) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/ai/sessions/general", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetPathValue("id", strconv.Itoa(id))
+		req = req.WithContext(context.WithValue(req.Context(), contextkeys.User, &models.User{ID: otherID, Username: "draft-other"}))
+		recorder := httptest.NewRecorder()
+		endpoint(recorder, req)
+		return recorder
+	}
+	if recorder := otherRequest(http.MethodPut, `{"draft":"stolen"}`, session.ID, handler.SaveGeneralDraft); recorder.Code != http.StatusNotFound {
+		t.Fatalf("cross-user draft status=%d body=%s, want 404", recorder.Code, recorder.Body.String())
+	}
+	if recorder := otherRequest(http.MethodPost, "", session.ID, handler.ResetGeneralSession); recorder.Code != http.StatusNotFound {
+		t.Fatalf("cross-user reset status=%d body=%s, want 404", recorder.Code, recorder.Body.String())
+	}
+	if recorder := call(http.MethodPost, "/api/ai/sessions/general/999999/reset", "", 999999, handler.ResetGeneralSession); recorder.Code != http.StatusNotFound {
+		t.Fatalf("unknown reset status=%d body=%s, want 404", recorder.Code, recorder.Body.String())
+	}
+
+	recorder = call(http.MethodPost, "/api/ai/sessions/general/"+strconv.Itoa(session.ID)+"/reset", "", session.ID, handler.ResetGeneralSession)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("reset status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("reset Cache-Control = %q, want no-store", got)
+	}
+	var reset generalSessionBody
+	if err := json.Unmarshal(recorder.Body.Bytes(), &reset); err != nil {
+		t.Fatal(err)
+	}
+	if reset.ID == session.ID || reset.ID == 0 || reset.Draft != "" {
+		t.Fatalf("reset response = %#v", reset)
+	}
+	validateAgentStudioResponse(t, "GeneralAgentSession", recorder.Body.Bytes())
+	if body, _ := readGeneral(t); body.ID != reset.ID {
+		t.Fatalf("General session after reset id=%d, want %d", body.ID, reset.ID)
+	}
+	if recorder := call(http.MethodGet, "/api/ai/sessions/"+strconv.Itoa(session.ID)+"/messages", "", session.ID, handler.ListAgentMessages); recorder.Code != http.StatusNotFound {
+		t.Fatalf("replaced transcript status=%d body=%s, want 404", recorder.Code, recorder.Body.String())
+	}
+	recorder = call(http.MethodPost, "/api/ai/sessions/general/"+strconv.Itoa(session.ID)+"/reset", "", session.ID, handler.ResetGeneralSession)
+	var repeated generalSessionBody
+	if err := json.Unmarshal(recorder.Body.Bytes(), &repeated); err != nil || recorder.Code != http.StatusOK || repeated.ID != reset.ID {
+		t.Fatalf("repeated reset status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+
+	if _, err := conversations.BeginTurn(t.Context(), repository.BeginAgentTurnInput{
+		SessionID:      reset.ID,
+		SenderUserID:   user.ID,
+		SenderUsername: user.Username,
+		ActingUserID:   user.ID,
+		WorkspaceID:    1,
+		JobKind:        models.JobKindGeneralAgent,
+		Content:        "running turn",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if recorder := call(http.MethodPost, "/api/ai/sessions/general/"+strconv.Itoa(reset.ID)+"/reset", "", reset.ID, handler.ResetGeneralSession); recorder.Code != http.StatusConflict {
+		t.Fatalf("reset during turn status=%d body=%s, want 409", recorder.Code, recorder.Body.String())
 	}
 }

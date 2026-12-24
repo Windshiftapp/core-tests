@@ -22,7 +22,7 @@ import (
 // Failures here mean the refactor or fixtures need attention before we trust
 // any of the per-command tests.
 func TestWSCLI_Smoke_SeedAndListItems(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 
 	w := SeedWorld(t, ts)
@@ -70,7 +70,7 @@ func TestWSCLI_Smoke_SeedAndListItems(t *testing.T) {
 // those filters via the MCP `list_items` tool (which speaks CQL) and the
 // dedicated `milestone get --progress` / `iteration` endpoints.
 func TestWSCLI_Smoke_FilterByAssignee(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 
@@ -117,7 +117,7 @@ func intersectInts(a, b []int) []int {
 // is the easiest filter the CLI exposes natively (--status ~done). Every
 // item not in the Done status should appear in the result.
 func TestWSCLI_Smoke_StatusFilter(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 

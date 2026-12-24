@@ -8,7 +8,7 @@ import (
 )
 
 func TestWSCLI_PageCreateAndEdit_AcceptUTF8AtMarkdownChunkBoundary(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	_, workspaceKey := CreateTestWorkspace(t, ts, "Page Markdown", shortKey("PMD"))
 	content := "*" + strings.Repeat("a", 2046) + "é\n**bold text**\nlast italic line*"

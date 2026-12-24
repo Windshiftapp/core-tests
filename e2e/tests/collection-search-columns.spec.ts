@@ -38,7 +38,7 @@ test.describe('Collection search list columns', () => {
     await expect
       .poll(() => resultHeaders(page))
       .toEqual(
-        expect.arrayContaining(['Key', 'Title', 'Workspace', 'Status', 'Priority', 'Created'])
+        expect.arrayContaining(['Key', 'Title', 'Workspace', 'Status', 'Priority', 'Created At'])
       );
 
     await page.getByTestId('collection-column-selector-trigger').click();

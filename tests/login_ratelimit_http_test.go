@@ -66,3 +66,56 @@ func TestLoginLockoutNotBypassedByClientControlledXForwardedFor(t *testing.T) {
 		})
 	}
 }
+
+// TestAccountLockoutNotBypassedByRotatingXForwardedFor covers the 0.9.7
+// per-account backstop: a distributed password attempt that rotates the
+// resolved client IP still locks the targeted account, while another account
+// from another address can sign in.
+func TestAccountLockoutNotBypassedByRotatingXForwardedFor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	testServer, cleanup := StartTestServerWithConfig(t, GetDBType(), func(cfg *server.Config) {
+		cfg.UseProxy = true
+	})
+	defer cleanup()
+	CreateBearerToken(t, testServer)
+	_, otherUsername, otherPassword := CreateTestUserWithCredentials(t, testServer, "other-lockout", "other-lockout@example.test")
+
+	const attempts = 5
+	for i := 0; i < attempts; i++ {
+		response := makeRequest(t, http.MethodPost, testServer.APIBase+"/auth/login", "", map[string]string{
+			"email_or_username": "admin",
+			"password":          fmt.Sprintf("wrong-%d", i),
+		}, map[string]string{"X-Forwarded-For": fmt.Sprintf("198.51.100.%d", i+1)})
+		status := response.StatusCode
+		response.Body.Close()
+		if status != http.StatusUnauthorized {
+			t.Fatalf("failure %d status = %d, want 401", i+1, status)
+		}
+	}
+
+	// The correct password is still rejected while the account cooldown is
+	// active. Without the account tracker this request would return 200.
+	response := makeRequest(t, http.MethodPost, testServer.APIBase+"/auth/login", "", map[string]string{
+		"email_or_username": "admin",
+		"password":          "testpass123",
+	}, map[string]string{"X-Forwarded-For": "198.51.100.50"})
+	status := response.StatusCode
+	response.Body.Close()
+	if status != http.StatusUnauthorized {
+		t.Fatalf("rotating X-Forwarded-For bypassed the account lockout; correct password status = %d", status)
+	}
+
+	// A different account from a different address is unaffected.
+	response = makeRequest(t, http.MethodPost, testServer.APIBase+"/auth/login", "", map[string]string{
+		"email_or_username": otherUsername,
+		"password":          otherPassword,
+	}, map[string]string{"X-Forwarded-For": "198.51.100.51"})
+	status = response.StatusCode
+	response.Body.Close()
+	if status != http.StatusOK {
+		t.Fatalf("unrelated account status = %d, want 200", status)
+	}
+}

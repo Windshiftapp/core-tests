@@ -125,7 +125,7 @@ test.describe('Board status-partitioned fetch', () => {
     await expect(openColumn.getByTestId(/^board-item-/)).toHaveCount(UNBOUNDED_OPEN_ITEMS);
 
     const doneColumn = boardColumn(page, doneStatus.id);
-    await expect(doneColumn).toContainText(`100 of ${UNBOUNDED_DONE_ITEMS} Item`);
+    await expect(doneColumn).toContainText(`100 of ${UNBOUNDED_DONE_ITEMS} items`);
     await expect(doneColumn.getByTestId(/^board-item-/)).toHaveCount(100);
 
     const nextCompletedPage = page.waitForRequest(

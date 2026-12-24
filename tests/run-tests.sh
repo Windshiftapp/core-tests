@@ -73,6 +73,7 @@ rsync -a \
   --exclude='ethereal' \
   --exclude='.DS_Store' \
   --exclude='node_modules/' \
+  --exclude='/.e2e-*' \
   --exclude='/data/' \
   --exclude='releases/' \
   --exclude='frontend/' \
@@ -97,10 +98,14 @@ cd "$WORK_DIR"
 TESTREPORT_BIN="$WORK_DIR/.testreport"
 go build -o "$TESTREPORT_BIN" ./tests/cmd/testreport
 
+# ./tests boots a full server per test and exceeds the go test 10m default;
+# match overlay.sh's per-invocation ceiling (overridable for slower engines).
+GO_TEST_TIMEOUT="${GO_TEST_TIMEOUT:-25m}"
+
 echo "==> Running tests: ${TEST_ARGS[*]}"
 echo ""
 set +e
-go test -tags=test -json "${TEST_ARGS[@]}" 2>&1 | tee "$JSON_OUTPUT" | "$TESTREPORT_BIN" > "$REPORT_FILE"
+go test -tags=test -timeout="$GO_TEST_TIMEOUT" -json "${TEST_ARGS[@]}" 2>&1 | tee "$JSON_OUTPUT" | "$TESTREPORT_BIN" > "$REPORT_FILE"
 TEST_EXIT_CODE=${PIPESTATUS[0]}
 set -e
 

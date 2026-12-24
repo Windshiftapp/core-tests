@@ -11,7 +11,7 @@ import (
 // validation added for the bug hunt: a template that cannot render must be
 // rejected with 400 and must not overwrite the stored row.
 func TestEmailTemplateUpdateRejectsUnrenderableTemplate(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	type templateDoc struct {
@@ -84,7 +84,7 @@ func TestEmailTemplateUpdateRejectsUnrenderableTemplate(t *testing.T) {
 // The intake receipt template is seeded and previewable with sample data,
 // including the optional portal request link.
 func TestIntakeConfirmationTemplateSeededAndPreviewable(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	type templateDoc struct {
@@ -138,7 +138,7 @@ func TestIntakeConfirmationTemplateSeededAndPreviewable(t *testing.T) {
 // The dedicated mention template is seeded and previewable with sample data,
 // including the actor, item key, message body, and deep link.
 func TestMentionTemplateSeededAndPreviewable(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	type templateDoc struct {

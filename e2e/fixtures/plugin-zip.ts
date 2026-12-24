@@ -253,13 +253,14 @@ export async function installAssetPlugin(
 	name: string,
 	policies: Array<{ path: string; auth: string }>,
 	assets: Record<string, string>,
+	extensions: Record<string, unknown>[] = [],
 ): Promise<void> {
 	const encoder = new TextEncoder();
 	const entries: ZipEntry[] = [
 		{
 			name: "manifest.json",
 			data: encoder.encode(
-				JSON.stringify({ name, version: "1.0.0", entryPoint: "plugin.wasm", assets: policies }),
+				JSON.stringify({ name, version: "1.0.0", entryPoint: "plugin.wasm", assets: policies, extensions }),
 			),
 		},
 		{ name: "plugin.wasm", data: stubWasm() },

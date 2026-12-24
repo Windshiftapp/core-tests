@@ -197,6 +197,7 @@ describe('authStore', () => {
       auth.login.mockResolvedValueOnce({
         success: false,
         passkey_required: true,
+        passkey_timeout_seconds: 120,
         policy_message: 'Verify your passkey',
       });
 
@@ -205,6 +206,7 @@ describe('authStore', () => {
       expect(result).toEqual({
         success: false,
         passkey_required: true,
+        passkey_timeout_seconds: 120,
         policy_message: 'Verify your passkey',
       });
       expect(get(authStore).isAuthenticated).toBe(false);

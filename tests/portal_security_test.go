@@ -59,8 +59,4 @@ func TestPortalSecurity(t *testing.T) {
 			t.Errorf("Customer B could access Customer A's request! Expected 404, got %d", resp.StatusCode)
 		}
 	})
-
-	t.Run("PortalCustomerCanEditOwnRequest", func(t *testing.T) {
-		t.Skip("Feature not yet implemented - portal request edit endpoint doesn't exist")
-	})
 }

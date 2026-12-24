@@ -47,7 +47,7 @@ func createTimeProjectFixture(t *testing.T, ts *TestServer, name string) int {
 }
 
 func TestMCP_ListTimeProjects(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	_ = SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -76,7 +76,7 @@ func TestMCP_ListTimeProjects(t *testing.T) {
 }
 
 func TestMCP_LogTime_AndList(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -186,7 +186,7 @@ func TestRESTAndMCPWorklogsUseExplicitCivilTimezoneWithoutPreOffset(t *testing.T
 }
 
 func TestRESTAndMCPWorklogsResolveTokenUserTimezoneWhenRequestOmitsIt(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	pid := createTimeProjectFixture(t, ts, "Stored Timezone Worklogs")
 
@@ -224,7 +224,7 @@ func TestRESTAndMCPWorklogsResolveTokenUserTimezoneWhenRequestOmitsIt(t *testing
 }
 
 func TestMCP_Timer_StartStop(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

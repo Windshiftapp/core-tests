@@ -1,15 +1,16 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { selectCalendarDate } from '../test-support/calendar.js';
 
-vi.mock('../api/milestones.js', () => ({
+vi.mock('../api/planning.js', () => ({
   milestones: { getAll: vi.fn().mockResolvedValue([]) },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
 
 vi.mock('../api/assets.js', () => ({
   assets: {
-        getAll: vi.fn().mockResolvedValue({ assets: [], total: 0 }),
-      },
+    getAll: vi.fn().mockResolvedValue({ assets: [], total: 0 }),
+  },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
@@ -27,9 +28,6 @@ vi.mock('../utils/serverClock.js', () => ({
 }));
 
 import WorkItemForm from './WorkItemForm.svelte';
-import { milestones } from '../api/milestones.js';
-import { assets } from '../api/assets.js';
-
 
 afterEach(() => {
   cleanup();
@@ -73,7 +71,6 @@ function createStore(overrides = {}) {
     selectedTemplateId: null,
     configSetLoadedForWorkspace: null,
     screenFieldsLoadedForKey: null,
-    customFieldsLoaded: false,
     storedWorkspaceId: null,
     lastPersistedItemTypeId: null,
     nonRequiredFullSystemFields: [],
@@ -137,7 +134,8 @@ describe('date chips', () => {
         start_date: '2026-09-11T00:00:00.000Z',
         end_date: '2026-09-11T00:00:00.000Z',
       },
-      isFieldConfigured: (identifier) => ['due_date', 'start_date', 'end_date'].includes(identifier),
+      isFieldConfigured: (identifier) =>
+        ['due_date', 'start_date', 'end_date'].includes(identifier),
     });
 
     render(WorkItemForm, { props: { formStore: store } });
@@ -153,18 +151,18 @@ describe('date chips', () => {
     ['due date', 'create-due-date-chip', 'create-due-date-input'],
     ['start date', 'create-start-date-chip', 'create-start-date-input'],
     ['end date', 'create-end-date-chip', 'create-end-date-input'],
-  ])('keeps the %s popover open while the native input changes', async (_label, triggerTestId, inputTestId) => {
+  ])('selects the %s through the inline calendar', async (_label, triggerTestId, inputTestId) => {
     const store = createStore({
-      isFieldConfigured: (identifier) => ['due_date', 'start_date', 'end_date'].includes(identifier),
+      isFieldConfigured: (identifier) =>
+        ['due_date', 'start_date', 'end_date'].includes(identifier),
     });
 
     render(WorkItemForm, { props: { formStore: store } });
 
     await fireEvent.click(screen.getByTestId(triggerTestId));
-    const input = screen.getByTestId(inputTestId);
-    await fireEvent.change(input, { target: { value: '2026-09-15' } });
-
-    expect(input).toBeVisible();
+    await selectCalendarDate(inputTestId, '2026-09-15');
+    const field = inputTestId.replace('create-', '').replace('-input', '').replaceAll('-', '_');
+    expect(store.formData[field]).toBe('2026-09-15');
   });
 });
 

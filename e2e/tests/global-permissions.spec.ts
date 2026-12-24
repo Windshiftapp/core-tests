@@ -538,16 +538,23 @@ test.describe('Global permissions for non-admin users', () => {
       await user.page.getByTestId('public-board-slug').fill(slug);
       const saved = user.page.waitForResponse(
         (response) =>
-          response.request().method() === 'PATCH' &&
-          new URL(response.url()).pathname.endsWith(`/api/v2/collections/${ownCollection.id}`)
+          response.request().method() === 'PUT' &&
+          new URL(response.url()).pathname.endsWith(`/api/v2/board-publications/${ownCollection.id}`)
+      );
+      const savedScope = user.page.waitForResponse(response =>
+        response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname.endsWith(`/api/v2/collections/${ownCollection.id}`)
       );
       await user.page.getByTestId('public-board-save').click();
+      const scopeResponse = await savedScope;
+      expect(scopeResponse.status()).toBe(200);
+      expect(scopeResponse.request().postDataJSON()).toMatchObject({ ql_query: liveQuery });
       const savedResponse = await saved;
       expect(savedResponse.status()).toBe(200);
       expect(savedResponse.request().postDataJSON()).toMatchObject({
-        ql_query: liveQuery,
-        is_public: true,
-        public_slug: slug,
+        enabled: true,
+        standalone_enabled: true,
+        slug,
       });
       await expect(user.page.getByTestId('public-board-dialog')).toBeHidden();
 

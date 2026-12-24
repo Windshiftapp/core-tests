@@ -36,6 +36,12 @@ async function dragBacklogRow(page: Page, source: Locator, target: Locator) {
   await page.mouse.up();
 }
 
+async function toggleShowCompletedIterations(page: Page) {
+  await page.getByTestId('backlog-configure-iterations').click();
+  await page.getByTestId('backlog-show-completed-iterations').click();
+  await page.getByTestId('backlog-iterations-save').click();
+}
+
 /**
  * Iteration management e2e coverage:
  *   - Workspace-scoped and global iteration creation via UI.
@@ -190,7 +196,31 @@ test.describe('Iteration Management', () => {
     const iterationSection = page.getByTestId(
       `backlog-iteration-section-${createdIteration.id}`,
     );
-    await expect(iterationSection.getByTestId(`backlog-item-menu-${target.id}`)).toBeVisible();
+    await expect(iterationSection).toBeVisible();
+    const assignedRow = page.getByTestId('backlog-item').filter({ has: page.getByTestId(`backlog-row-${target.id}`) });
+    await expect(assignedRow).toHaveAttribute('data-section-id', String(createdIteration.id));
+    await expect(assignedRow.getByTestId(`backlog-item-menu-${target.id}`)).toBeVisible();
+  });
+
+  test('shows upcoming iterations soonest first in both the iterations table and backlog', async ({ page, request }) => {
+    const createPlanned = (start: string) => createIterationViaAPI(request, {
+      ...generateIteration(`planned-${start}`),
+      workspace_id: workspaceId,
+      type_id: iterationTypeId,
+      status: 'planned',
+      start_date: start,
+      end_date: '2027-06-30',
+    });
+    const later = await createPlanned('2027-06-01');
+    const sooner = await createPlanned('2027-03-01');
+    await iterationPage.gotoWorkspace(workspaceId);
+    await expect(page.getByTestId(`iteration-name-${later.id}`).or(
+      page.getByTestId(`iteration-name-${sooner.id}`),
+    )).toHaveText([sooner.name, later.name]);
+    await itemPage.gotoWorkspaceBacklog(String(workspaceId));
+    await expect(page.getByTestId(`backlog-iteration-section-${later.id}`).or(
+      page.getByTestId(`backlog-iteration-section-${sooner.id}`),
+    )).toContainText([sooner.name, later.name]);
   });
 
   test('hides completed iterations in the backlog until the show-completed toggle is on', async ({ page, request }) => {
@@ -219,7 +249,7 @@ test.describe('Iteration Management', () => {
     ).toBeVisible();
     await expect(completedSection).toHaveCount(0);
 
-    await page.getByTestId('backlog-show-completed-iterations').click();
+    await toggleShowCompletedIterations(page);
     await expect(completedSection).toBeVisible();
 
     // The preference write is debounced, so wait for it before reloading.
@@ -239,9 +269,143 @@ test.describe('Iteration Management', () => {
         response.request().method() === 'PATCH' &&
         response.ok(),
     );
-    await page.getByTestId('backlog-show-completed-iterations').click();
+    await toggleShowCompletedIterations(page);
     await expect(completedSection).toHaveCount(0);
     await clearedPreference;
+  });
+
+  test('pins and unpins an empty global iteration in the backlog', async ({ page, request }) => {
+    const global = await createIterationViaAPI(request, {
+      ...generateIteration('pin-global'),
+      workspace_id: null,
+      type_id: iterationTypeId,
+    });
+    try {
+      await itemPage.gotoWorkspaceBacklog(String(workspaceId));
+      await expect(page.getByTestId('backlog-configure-iterations')).toBeVisible();
+      const section = page.getByTestId(`backlog-iteration-section-${global.id}`);
+      await expect(section).toHaveCount(0);
+      const togglePin = async () => {
+        await page.getByTestId('backlog-configure-iterations').click();
+        const picker = page.getByTestId('backlog-iterations-dialog').getByTestId('item-picker-trigger');
+        await picker.click();
+        await page.getByTestId('backlog-global-iteration-search').fill(global.name);
+        await page.getByTestId(`backlog-global-iteration-${global.id}`).click();
+        await picker.click();
+        await page.getByTestId('backlog-iterations-save').click();
+      };
+      await togglePin();
+      await expect(section).toContainText(global.name);
+      await togglePin();
+      await expect(section).toHaveCount(0);
+    } finally {
+      expect((await request.delete(`/api/v2/iterations/${global.id}`, {
+        headers: { 'Sec-Fetch-Site': 'same-origin' },
+      })).status()).toBe(204);
+    }
+  });
+
+  test('warns before completing the entire iteration from backlog search', async ({ page, request }) => {
+    const iteration = await createIterationViaAPI(request, {
+      ...generateIteration('complete-search'),
+      workspace_id: workspaceId,
+      type_id: iterationTypeId,
+      status: 'active',
+    });
+    const done = await createItemViaAPI(request, workspaceId, { title: 'Login button' });
+    const open = await createItemViaAPI(request, workspaceId, { title: 'Notifications' });
+    await updateItemViaAPI(request, done.id, { iteration_id: iteration.id });
+    await updateItemViaAPI(request, open.id, { iteration_id: iteration.id });
+    const statuses = await (await request.get(`/api/v2/workspaces/${workspaceId}/statuses`)).json();
+    const configuration = await request.put(`/api/v2/workspaces/${workspaceId}/board-configuration`, {
+      data: {
+        columns: [],
+        backlog_status_ids: statuses.data.map((s: { id: number }) => s.id),
+      },
+    });
+    expect(configuration.ok(), await configuration.text()).toBeTruthy();
+    for (const key of ['in_progress', 'done']) {
+      const status = statuses.data.find(
+        (s: { category: { builtin_key: string } }) => s.category.builtin_key === key,
+      );
+      const response = await request.post(`/api/v2/items/${done.id}/transition`, {
+        data: { to_status_id: status.id },
+      });
+      expect(response.ok(), await response.text()).toBeTruthy();
+    }
+
+    await itemPage.gotoWorkspaceBacklog(String(workspaceId));
+    const search = page.getByTestId('backlog-search-input');
+    const complete = page.getByTestId(`backlog-complete-iteration-${iteration.id}`);
+    const dialog = page.getByTestId('iteration-completion');
+    const hiddenRow = page.getByTestId(`backlog-row-${open.id}`);
+    await expect(hiddenRow).toBeVisible();
+    await search.fill('Login');
+    await expect(hiddenRow).toHaveCount(0);
+    await expect(page.getByTestId(`backlog-row-${done.id}`)).toBeVisible();
+    await complete.click();
+    await expect(dialog).toContainText('including those hidden by the search');
+    await expect(dialog).not.toContainText('All items are done');
+    await expect(page.getByTestId('iteration-completion-backlog')).toBeChecked();
+    const confirm = page.getByTestId('iteration-completion-confirm');
+    await expect(confirm).toBeEnabled();
+    await page.getByTestId('iteration-completion-iteration').check();
+    await expect(confirm).toBeDisabled();
+    await page.getByTestId('iteration-completion-cancel').click();
+
+    await search.clear();
+    await expect(hiddenRow).toBeVisible();
+    await complete.click();
+    await expect(dialog).not.toContainText('hidden by the search');
+    await expect(dialog).toContainText('1 incomplete');
+    await page.getByTestId('iteration-completion-cancel').click();
+
+    await search.fill('Login');
+    await expect(hiddenRow).toHaveCount(0);
+    await complete.click();
+    const completed = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/v2/iterations/${iteration.id}/complete`),
+    );
+    await confirm.click();
+    expect((await completed).ok()).toBeTruthy();
+    await page.reload();
+    const moved = page.getByTestId('backlog-item').filter({ has: hiddenRow });
+    await expect(moved).toHaveAttribute('data-section-id', 'unassigned');
+  });
+
+  test('rescues unfinished work from hidden iterations during backlog search', async ({ page, request }) => {
+    const iteration = await createIterationViaAPI(request, {
+      ...generateIteration('closed-search'),
+      workspace_id: workspaceId,
+      type_id: iterationTypeId,
+      status: 'completed',
+    });
+    const open = await createItemViaAPI(request, workspaceId, { title: 'Carryover work' });
+    await updateItemViaAPI(request, open.id, { iteration_id: iteration.id });
+    const loose = await createItemViaAPI(request, workspaceId, { title: 'Carryover unassigned' });
+    await itemPage.gotoWorkspaceBacklog(String(workspaceId));
+    const row = page.getByTestId('backlog-item').filter({ has: page.getByTestId(`backlog-row-${open.id}`) });
+    await expect(page.getByTestId(`backlog-row-${loose.id}`)).toBeVisible();
+    await expect(row).toHaveCount(0);
+    await page.getByTestId('backlog-search-input').fill('Carryover');
+    await expect(page.getByTestId(`backlog-row-${loose.id}`)).toBeVisible();
+    await expect(row).toHaveCount(0);
+    await page.getByTestId('backlog-configure-iterations').click();
+    await page.getByTestId('backlog-show-open-from-completed').click();
+    const saved = page.waitForResponse(response =>
+      response.url().includes('/api/v2/users/me/preferences') &&
+      response.request().method() === 'PATCH' && response.ok());
+    await page.getByTestId('backlog-iterations-save').click();
+    await expect(row).toHaveAttribute('data-section-id', 'open-from-completed');
+    await expect(page.getByTestId('backlog-search-input')).toHaveValue('Carryover');
+    await saved;
+    await page.reload();
+    await expect(row).toHaveAttribute('data-section-id', 'open-from-completed');
+    await expect(page.getByTestId(`backlog-iteration-section-${iteration.id}`)).toHaveCount(0);
+    const backlog = page.getByTestId('backlog-iteration-section-unassigned');
+    await dragBacklogRow(page, row, backlog);
+    await expect(row).toHaveAttribute('data-section-id', 'unassigned');
+    await expect(page.getByTestId('backlog-iteration-section-open-from-completed')).toHaveCount(0);
   });
 
   test('does not offer a completed iteration when assigning from the backlog menu', async ({ page, request }) => {
@@ -286,16 +450,16 @@ test.describe('Iteration Management', () => {
     const item = await createItemViaAPI(request, workspaceId, { title: itemData.title });
 
     await itemPage.gotoWorkspaceBacklog(String(workspaceId));
-    await page.getByTestId('backlog-show-completed-iterations').click();
+    await toggleShowCompletedIterations(page);
 
     const completedSection = page.getByTestId(
       `backlog-iteration-section-${completedIteration.id}`,
     );
     await expect(completedSection).toBeVisible();
 
-    const source = page.getByTestId('backlog-item').filter({ hasText: itemData.title });
+    const source = page.getByTestId('backlog-item').filter({ has: page.getByTestId(`backlog-row-${item.id}`) });
     await expect(source).toHaveAttribute('data-section-id', 'unassigned');
-    const target = completedSection.locator('[data-section-drop-zone]');
+    const target = page.getByTestId(`backlog-empty-section-${completedIteration.id}`);
     await expect(target).toBeVisible();
 
     await dragBacklogRow(page, source, target);

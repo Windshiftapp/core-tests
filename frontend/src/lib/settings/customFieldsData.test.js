@@ -9,6 +9,24 @@ import { customFields, screens } from '../api/configuration.js';
 import { customFieldFormData, customFieldUpdatePayload, linkingFieldOptions, loadCustomFieldsOverview } from './customFieldsData.js';
 
 describe('custom field editor form data', () => {
+  it.each(['text', 'textarea'])('saves, reloads and clears the %s length limit', (field_type) => {
+    const form = customFieldFormData();
+    form.field_type = field_type;
+    form.field_config.max_length = '12';
+    const saved = customFieldUpdatePayload(form);
+    expect(saved.options).toEqual({ max_length: 12 });
+    const edit = customFieldFormData(saved);
+    expect(edit.field_config.max_length).toBe(12);
+    edit.field_config.max_length = undefined;
+    expect(customFieldUpdatePayload(edit, saved).options).toEqual({});
+  });
+
+  it.each([0, -1, 1.5, 'invalid'])('rejects invalid maximum length %s', (limit) => {
+    const form = customFieldFormData();
+    form.field_config.max_length = limit;
+    expect(() => customFieldUpdatePayload(form)).toThrow(/positive integer/);
+  });
+
   it('preserves hidden metadata when editing an existing field', () => {
     expect(
       customFieldFormData({

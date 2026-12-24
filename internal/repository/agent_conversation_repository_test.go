@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -257,4 +258,216 @@ func (r *AgentConversationRepository) ListMessagesForParticipant(ctx context.Con
 		return nil, err
 	}
 	return r.listMessages(ctx, sessionID, 0, beforeID, limit)
+}
+
+func TestAgentConversationRepositoryGeneralDraftIsOwnerScoped(t *testing.T) {
+	ctx := context.Background()
+	fx := newConversationFixture(t)
+	session, err := fx.repo.EnsureGeneralSession(ctx, fx.humanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.DraftText != "" {
+		t.Fatalf("new General draft = %q, want empty", session.DraftText)
+	}
+	const unsent = "half-written <b>question</b> & notes"
+	if err := fx.repo.SaveGeneralDraft(ctx, session.ID, fx.humanID, unsent); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := fx.repo.Get(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.DraftText != unsent {
+		t.Fatalf("stored draft = %q, want %q", stored.DraftText, unsent)
+	}
+
+	if err := fx.repo.SaveGeneralDraft(ctx, session.ID, fx.otherID, "stolen"); !errors.Is(err, ErrAgentSessionNotFound) {
+		t.Fatalf("cross-user draft write error = %v, want not found", err)
+	}
+	profile := &models.WorkspaceAgentBinding{
+		ID:           72,
+		WorkspaceID:  1,
+		ActingUserID: fx.agentID,
+		ProfileType:  models.AgentProfileStandard,
+		Lifecycle:    models.AgentLifecycleReady,
+		DisplayName:  "Draft Agent",
+	}
+	standard, err := fx.repo.CreateStandardSession(ctx, fx.humanID, 1, profile, "Draft")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.repo.SaveGeneralDraft(ctx, standard.ID, fx.humanID, "not a general chat"); !errors.Is(err, ErrAgentSessionNotFound) {
+		t.Fatalf("Standard draft write error = %v, want not found", err)
+	}
+
+	if begun, err := fx.repo.BeginTurn(ctx, BeginAgentTurnInput{
+		SessionID:      session.ID,
+		SenderUserID:   fx.humanID,
+		SenderUsername: "human",
+		ActingUserID:   fx.humanID,
+		WorkspaceID:    1,
+		JobKind:        models.JobKindGeneralAgent,
+		Content:        unsent,
+	}); err != nil {
+		t.Fatalf("begin turn: %v", err)
+	} else if begun.MessageID == 0 {
+		t.Fatal("turn did not persist a message")
+	}
+	afterTurn, err := fx.repo.Get(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterTurn.DraftText != "" {
+		t.Fatalf("draft after sending the same text = %q, want empty", afterTurn.DraftText)
+	}
+}
+
+func TestAgentConversationRepositoryResetGeneralSessionStartsFreshAndKeepsTranscript(t *testing.T) {
+	ctx := context.Background()
+	fx := newConversationFixture(t)
+	session, err := fx.repo.EnsureGeneralSession(ctx, fx.humanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.repo.SaveGeneralDraft(ctx, session.ID, fx.humanID, "discard me"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.db.Exec(`
+		INSERT INTO agent_messages(session_id, role, author_user_id, content)
+		VALUES (?, 'user', ?, 'older turn')
+	`, session.ID, fx.humanID); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement, err := fx.repo.ResetGeneralSession(ctx, session.ID, fx.humanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement.ID == session.ID || replacement.SessionType != models.AgentSessionGeneral {
+		t.Fatalf("replacement session = %#v", replacement)
+	}
+	if replacement.DraftText != "" {
+		t.Fatalf("replacement draft = %q, want empty", replacement.DraftText)
+	}
+	if len(replacement.Participants) != 1 || replacement.Participants[0].UserID != fx.humanID {
+		t.Fatalf("replacement participants = %#v", replacement.Participants)
+	}
+
+	archived, err := fx.repo.Get(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if archived.ArchivedAt == nil {
+		t.Fatal("reset did not archive the replaced General session")
+	}
+	if archived.DraftText != "" {
+		t.Fatalf("archived draft = %q, want empty", archived.DraftText)
+	}
+	messages, err := fx.repo.ListMessages(ctx, session.ID, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].Content != "older turn" {
+		t.Fatalf("archived transcript = %#v", messages)
+	}
+
+	if ensured, err := fx.repo.EnsureGeneralSession(ctx, fx.humanID); err != nil || ensured.ID != replacement.ID {
+		t.Fatalf("EnsureGeneralSession after reset id=%v err=%v, want %d", ensured, err, replacement.ID)
+	}
+	if repeated, err := fx.repo.ResetGeneralSession(ctx, session.ID, fx.humanID); err != nil || repeated.ID != replacement.ID {
+		t.Fatalf("repeated reset id=%v err=%v, want %d", repeated, err, replacement.ID)
+	}
+	_, err = fx.repo.BeginTurn(ctx, BeginAgentTurnInput{
+		SessionID:      session.ID,
+		SenderUserID:   fx.humanID,
+		SenderUsername: "human",
+		ActingUserID:   fx.humanID,
+		WorkspaceID:    1,
+		JobKind:        models.JobKindGeneralAgent,
+		Content:        "must not continue the old chat",
+	})
+	if !errors.Is(err, ErrAgentSessionArchived) {
+		t.Fatalf("turn on replaced session error = %v, want archived", err)
+	}
+}
+
+func TestAgentConversationRepositoryResetGeneralSessionRejectsActiveTurn(t *testing.T) {
+	ctx := context.Background()
+	fx := newConversationFixture(t)
+	session, err := fx.repo.EnsureGeneralSession(ctx, fx.humanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.BeginTurn(ctx, BeginAgentTurnInput{
+		SessionID:      session.ID,
+		SenderUserID:   fx.humanID,
+		SenderUsername: "human",
+		ActingUserID:   fx.humanID,
+		WorkspaceID:    1,
+		JobKind:        models.JobKindGeneralAgent,
+		Content:        "still running",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.ResetGeneralSession(ctx, session.ID, fx.humanID); !errors.Is(err, ErrAgentSessionBusy) {
+		t.Fatalf("reset during a turn error = %v, want busy", err)
+	}
+	current, err := fx.repo.Get(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.ArchivedAt != nil {
+		t.Fatal("busy reset archived the active session")
+	}
+	if _, err := fx.repo.ResetGeneralSession(ctx, session.ID+999, fx.humanID); !errors.Is(err, ErrAgentSessionNotFound) {
+		t.Fatalf("reset of unknown session error = %v, want not found", err)
+	}
+}
+
+func TestAgentConversationRepositoryListForParticipantKeepsOnlyTheActiveGeneralChat(t *testing.T) {
+	ctx := context.Background()
+	fx := newConversationFixture(t)
+	session, err := fx.repo.EnsureGeneralSession(ctx, fx.humanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := fx.repo.ResetGeneralSession(ctx, session.ID, fx.humanID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := &models.WorkspaceAgentBinding{
+		ID:           73,
+		WorkspaceID:  1,
+		ActingUserID: fx.agentID,
+		ProfileType:  models.AgentProfileStandard,
+		Lifecycle:    models.AgentLifecycleReady,
+		DisplayName:  "Archive Agent",
+	}
+	standard, err := fx.repo.CreateStandardSession(ctx, fx.humanID, 1, profile, "Archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if archived, err := fx.repo.ArchiveOwnedStandard(ctx, standard.ID, fx.humanID); err != nil || !archived {
+		t.Fatalf("archive Standard: archived=%v err=%v", archived, err)
+	}
+	for _, includeArchived := range []bool{false, true} {
+		sessions, err := fx.repo.ListForParticipant(ctx, fx.humanID, includeArchived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int
+		for _, listed := range sessions {
+			ids = append(ids, listed.ID)
+		}
+		want := []int{replacement.ID}
+		if includeArchived {
+			// Archived Standard chats stay selectable; a replaced General
+			// transcript is audit-only and never returns to the picker.
+			want = append([]int{standard.ID}, want...)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("includeArchived=%t session ids = %v, want %v", includeArchived, ids, want)
+		}
+	}
 }

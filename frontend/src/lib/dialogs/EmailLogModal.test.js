@@ -1,7 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { getEmailLog, requeueRateLimitedEmail, getEmailReplies, retryEmailReply, discardEmailReply, discardEmailReplyById, discardPendingEmailReplies } = vi.hoisted(() => ({
+const {
+  getEmailLog,
+  requeueRateLimitedEmail,
+  getEmailReplies,
+  retryEmailReply,
+  discardEmailReply,
+  discardEmailReplyById,
+  discardPendingEmailReplies,
+} = vi.hoisted(() => ({
   getEmailLog: vi.fn(),
   requeueRateLimitedEmail: vi.fn(),
   getEmailReplies: vi.fn(),
@@ -13,14 +21,14 @@ const { getEmailLog, requeueRateLimitedEmail, getEmailReplies, retryEmailReply, 
 
 vi.mock('../api/channels.js', () => ({
   channels: {
-        getEmailLog,
-        requeueRateLimitedEmail,
-        getEmailReplies,
-        retryEmailReply,
-        discardEmailReply,
-        discardEmailReplyById,
-        discardPendingEmailReplies,
-      },
+    getEmailLog,
+    requeueRateLimitedEmail,
+    getEmailReplies,
+    retryEmailReply,
+    discardEmailReply,
+    discardEmailReplyById,
+    discardPendingEmailReplies,
+  },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
@@ -29,12 +37,17 @@ vi.mock('../stores/i18n.svelte.js', () => ({
 }));
 
 import EmailLogModal from './EmailLogModal.svelte';
-import { channels } from '../api/channels.js';
 
-const channel = { id: 7, name: 'Support', config: '{}' };
+const channel = { id: 7, name: 'Support', type: 'email', config: '{}' };
 
 const rateLimitedLog = {
-  state: { last_checked_at: null, last_uid: 2, error_count: 0, last_error: '', rate_limited_count: 1 },
+  state: {
+    last_checked_at: null,
+    last_uid: 2,
+    error_count: 0,
+    last_error: '',
+    rate_limited_count: 1,
+  },
   messages: [
     {
       id: 11,
@@ -82,7 +95,9 @@ describe('EmailLogModal', () => {
     requeueRateLimitedEmail.mockResolvedValue({ requeued: true, from_uid: 2 });
     renderModal();
 
-    await waitFor(() => expect(screen.getByTestId('email-log-rate-limited-badge')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('email-log-rate-limited-badge')).toBeInTheDocument()
+    );
     const banner = screen.getByTestId('email-log-rate-limited-banner');
     expect(banner).toBeInTheDocument();
     expect(banner).toHaveTextContent('1');
@@ -298,8 +313,12 @@ describe('EmailLogModal', () => {
     await fireEvent.click(await screen.findByTestId('email-outbox-discard-pending-dialog-confirm'));
 
     await waitFor(() => expect(discardPendingEmailReplies).toHaveBeenCalledWith(7));
-    await waitFor(() => expect(getEmailReplies.mock.calls.length).toBeGreaterThanOrEqual(loadsBefore + 1));
-    expect(await screen.findByTestId('email-outbox-notice')).toHaveTextContent('channel.emailLog.outboxDiscardedCount 2');
+    await waitFor(() =>
+      expect(getEmailReplies.mock.calls.length).toBeGreaterThanOrEqual(loadsBefore + 1)
+    );
+    expect(await screen.findByTestId('email-outbox-notice')).toHaveTextContent(
+      'channel.emailLog.outboxDiscardedCount 2'
+    );
   });
 
   it('hides the bulk-discard control when nothing is discardable', async () => {

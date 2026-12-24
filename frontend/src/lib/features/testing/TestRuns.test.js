@@ -10,18 +10,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api/users.js', () => ({
   getUsers: mocks.getUsers,
   getAssignableUsers: mocks.getAssignableUsers,
-}))
+}));
 
-vi.mock('../../api/milestones.js', () => ({
+vi.mock('../../api/planning.js', () => ({
   milestones: { getAll: vi.fn().mockResolvedValue([]) },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../../api/tests/index.js', () => ({
   tests: {
-        testPlans: { getAll: vi.fn().mockResolvedValue([]) },
-        testRuns: { getAll: vi.fn().mockResolvedValue([{ id: 8, name: 'Visible workspace run' }]) },
-      },
+    testPlans: { getAll: vi.fn().mockResolvedValue([]) },
+    testRuns: { getAll: vi.fn().mockResolvedValue([{ id: 8, name: 'Visible workspace run' }]) },
+  },
 }));
 vi.mock('../../stores/toasts.svelte.js', () => ({
   surfaceError: vi.fn(),
@@ -31,10 +31,6 @@ vi.mock('../../stores/toasts.svelte.js', () => ({
 vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key }));
 
 import TestRuns from './TestRuns.svelte';
-import { getAssignableUsers, getUsers, tests } from '../../api/users.js';
-import { milestones } from '../../api/milestones.js';
-
-
 
 afterEach(() => {
   cleanup();
@@ -44,7 +40,7 @@ afterEach(() => {
 test('loads runs using workspace users when the global directory is forbidden', async () => {
   render(TestRuns, { workspaceId: 7 });
   expect(await screen.findByText('Visible workspace run')).toBeInTheDocument();
-  expect(mocks.getAssignableUsers).toHaveBeenCalledWith(7);
+  expect(mocks.getAssignableUsers).toHaveBeenCalledWith(7, { signal: expect.any(AbortSignal) });
   expect(mocks.getUsers).not.toHaveBeenCalled();
   expect(mocks.errorToast).not.toHaveBeenCalled();
 });

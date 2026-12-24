@@ -3,8 +3,6 @@ import { assetReports, channels, requestTypes } from '../api/channels.js';
 import { assetSets } from '../api/assets.js';
 import { portal } from '../api/portal.js';
 
-
-
 const mocks = vi.hoisted(() => ({
   auth: {
     internal: false,
@@ -34,11 +32,11 @@ vi.mock('../api/channels.js', () => ({
   assetReports: mocks.assetReports,
   channels: mocks.channels,
   requestTypes: mocks.requestTypes,
-}))
+}));
 
 vi.mock('../api/assets.js', () => ({
   assetSets: mocks.assetSets,
-}))
+}));
 
 vi.mock('../api/portal.js', () => ({
   portal: mocks.portal,
@@ -50,10 +48,10 @@ vi.mock('../router.js', () => ({
 
 vi.mock('../stores/auth.svelte.js', () => ({
   authStore: {
-      get isAuthenticated() {
-        return mocks.auth.internal;
-      },
+    get isAuthenticated() {
+      return mocks.auth.internal;
     },
+  },
 }));
 
 vi.mock('./portalAuth.svelte.js', () => ({
@@ -124,6 +122,23 @@ describe('portal asset-report loading', () => {
     mocks.assetReports.getForPortal.mockResolvedValue(publicReports);
     mocks.assetReports.getForChannel.mockResolvedValue(managerReports);
     mocks.assetSets.getAll.mockResolvedValue([{ id: 11 }]);
+  });
+
+  it('discards an old bootstrap after teardown instead of restoring previous customer data', async () => {
+    const old = deferred();
+    mocks.portal.getBootstrap.mockReturnValueOnce(old.promise);
+    const pending = portalStore.loadPortal('old-portal');
+    portalStore.reset();
+    await portalStore.loadPortal('support');
+    old.resolve({
+      portal: { slug: 'old-portal', title: 'Previous customer portal' },
+      request_types: [{ id: 99, name: 'Previous form' }],
+      asset_reports: [],
+    });
+    await pending;
+    expect(portalStore.currentSlug).toBe('support');
+    expect(portalStore.portalData.title).toBe('Support');
+    expect(portalStore.requestTypes).toEqual([]);
   });
 
   it('hydrates only the branded sign-in shell for a guest', async () => {

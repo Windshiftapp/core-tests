@@ -99,6 +99,9 @@ var anonymousBaselineExemptions = []struct {
 	// Auth flows are by definition reachable without an existing session:
 	// login, SSO callbacks, magic-link consumption, password reset.
 	{"*", "/api/auth/"},
+	// Staff passkey challenges are public; assertions establish the session.
+	{"POST", "/api/v2/auth/passkey/start"},
+	{"POST", "/api/v2/auth/passkey/complete"},
 	{"*", "/api/sso/"},
 	{"*", "/api/webauthn/"},
 	{"*", "/api/passkey/"},

@@ -74,8 +74,8 @@ func TestItemIncidentLifecycleAuthorization(t *testing.T) {
 	var incident map[string]interface{}
 	DecodeJSON(t, triggerResp, &incident)
 	triggerResp.Body.Close()
-	if incident["status"] != "triggered" {
-		t.Fatalf("triggered incident status = %v, want triggered", incident["status"])
+	if incident["status"] != "triggered" || incident["can_respond"] != true {
+		t.Errorf("manager trigger response = %v, want triggered with can_respond=true", incident)
 	}
 	if incident["escalation_policy_id"] == nil || int(incident["escalation_policy_id"].(float64)) != policyID {
 		t.Fatalf("incident policy = %v, want %d", incident["escalation_policy_id"], policyID)
@@ -86,13 +86,28 @@ func TestItemIncidentLifecycleAuthorization(t *testing.T) {
 	AssertStatusCode(t, duplicate, http.StatusConflict)
 	duplicate.Body.Close()
 
-	// The workspace viewer can read the incident but cannot acknowledge it.
-	getResp := MakeAuthRequestWithToken(t, server, viewerToken, http.MethodGet, fmt.Sprintf("/items/%d/incident", itemID), nil)
-	AssertStatusCode(t, getResp, http.StatusOK)
-	getResp.Body.Close()
-	ackDenied := MakeAuthRequestWithToken(t, server, viewerToken, http.MethodPost, fmt.Sprintf("/items/%d/incident/acknowledge", itemID), nil)
-	AssertStatusCode(t, ackDenied, http.StatusForbidden)
-	ackDenied.Body.Close()
+	incidentPath := fmt.Sprintf("/items/%d/incident", itemID)
+	checkIncident := func(token, status string, canRespond bool) {
+		t.Helper()
+		resp := MakeAuthRequestWithToken(t, server, token, http.MethodGet, incidentPath, nil)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusOK)
+		var current map[string]any
+		DecodeJSON(t, resp, &current)
+		if current["id"] != incident["id"] || current["status"] != status || current["can_respond"] != canRespond {
+			t.Errorf("incident = %v, want id=%v status=%s can_respond=%t", current, incident["id"], status, canRespond)
+		}
+	}
+	denyViewerAction := func(action, status string) {
+		t.Helper()
+		resp := MakeAuthRequestWithToken(t, server, viewerToken, http.MethodPost, incidentPath+"/"+action, nil)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusForbidden)
+		checkIncident(viewerToken, status, false)
+	}
+	denyViewerAction("acknowledge", "triggered")
+	denyViewerAction("resolve", "triggered")
+	checkIncident(responderToken, "triggered", true)
 
 	// The on-team responder can acknowledge without any workspace role.
 	ackResp := MakeAuthRequestWithToken(t, server, responderToken, http.MethodPost, fmt.Sprintf("/items/%d/incident/acknowledge", itemID), nil)
@@ -100,17 +115,19 @@ func TestItemIncidentLifecycleAuthorization(t *testing.T) {
 	var acked map[string]interface{}
 	DecodeJSON(t, ackResp, &acked)
 	ackResp.Body.Close()
-	if acked["status"] != "acknowledged" || acked["acknowledged_by"] == nil || int(acked["acknowledged_by"].(float64)) != responderID {
+	if acked["status"] != "acknowledged" || acked["can_respond"] != true || acked["acknowledged_by"] != float64(responderID) {
 		t.Fatalf("acked incident = %v, want acknowledged by %d", acked, responderID)
 	}
+	denyViewerAction("unacknowledge", "acknowledged")
+	denyViewerAction("resolve", "acknowledged")
 
 	unackResp := MakeAuthRequestWithToken(t, server, responderToken, http.MethodPost, fmt.Sprintf("/items/%d/incident/unacknowledge", itemID), nil)
 	AssertStatusCode(t, unackResp, http.StatusOK)
 	var unacked map[string]interface{}
 	DecodeJSON(t, unackResp, &unacked)
 	unackResp.Body.Close()
-	if unacked["status"] != "triggered" {
-		t.Fatalf("unacked incident status = %v, want triggered", unacked["status"])
+	if unacked["status"] != "triggered" || unacked["can_respond"] != true {
+		t.Fatalf("unacked incident = %v, want triggered with can_respond=true", unacked)
 	}
 
 	resolveResp := MakeAuthRequestWithToken(t, server, responderToken, http.MethodPost, fmt.Sprintf("/items/%d/incident/resolve", itemID), nil)
@@ -118,8 +135,8 @@ func TestItemIncidentLifecycleAuthorization(t *testing.T) {
 	var resolved map[string]interface{}
 	DecodeJSON(t, resolveResp, &resolved)
 	resolveResp.Body.Close()
-	if resolved["status"] != "resolved" {
-		t.Fatalf("resolved incident status = %v, want resolved", resolved["status"])
+	if resolved["status"] != "resolved" || resolved["can_respond"] != false {
+		t.Fatalf("resolved incident = %v, want resolved with can_respond=false", resolved)
 	}
 
 	// Re-triggering after resolve creates a new incident on the same item.

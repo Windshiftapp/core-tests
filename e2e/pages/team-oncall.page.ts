@@ -1,5 +1,6 @@
 import { expect, type Page } from '../fixtures/context-path';
 import { pickUser } from './teams.page';
+import { chooseCalendarDate } from '../helpers/calendar';
 
 /**
  * Page Object for the on-call section of a team detail page at
@@ -23,8 +24,6 @@ export class TeamOnCallPage {
     if (data.description !== undefined) {
       await this.page.fill('#schedule-description', data.description);
     }
-    // The timezone combobox keeps the auto-detected browser zone unless a
-    // caller explicitly sets one, so leave it untouched here.
     await this.page.locator('[data-testid="schedule-save"]').click();
     await this.page.locator('div[role="dialog"]').waitFor({ state: 'detached', timeout: 10000 });
   }
@@ -54,7 +53,8 @@ export class TeamOnCallPage {
       await this.page.fill('#layer-handoff', data.handoffTime);
     }
     if (data.startDate) {
-      await this.page.fill('#layer-start', data.startDate);
+      await this.page.locator('#layer-start').click();
+      await chooseCalendarDate(this.page, 'layer-start', data.startDate);
     }
   }
 
@@ -101,8 +101,12 @@ export class TeamOnCallPage {
     await pickUser(this.page, triggers.nth(0), data.replacedUserId, data.replacedSearchTerm);
     await pickUser(this.page, triggers.nth(1), data.replacementUserId, data.replacementSearchTerm);
 
-    await this.page.fill('#override-start', data.startTime);
-    await this.page.fill('#override-end', data.endTime);
+    for (const [id, value] of [['override-start', data.startTime], ['override-end', data.endTime]]) {
+      const [date, time] = value.split('T');
+      await this.page.locator(`#${id}`).click();
+      await chooseCalendarDate(this.page, id, date);
+      await this.page.getByTestId(`${id}-time`).fill(time);
+    }
 
     await this.page.locator('[data-testid="override-save"]').click();
     await this.page.locator('div[role="dialog"]').waitFor({ state: 'detached', timeout: 10000 });

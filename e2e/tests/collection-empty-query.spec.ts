@@ -12,12 +12,20 @@ test('empty collections can page past fifty items and keep items when completion
   request,
   allowConsoleError,
 }) => {
-  // On a shared server another worker's test can delete a collection this
-  // browser surface still live-reloads; the store degrades gracefully on the
-  // 404 (returns null), but Chromium always logs the failed resource itself.
+  // This test deletes its own collection while the page is still subscribed,
+  // and on a shared server another worker can delete one this browser surface
+  // still live-reloads. The store degrades gracefully on the 404 (returns
+  // null), but Chromium logs the failed resource and the store logs the
+  // delta-refresh failure before giving up.
   allowConsoleError(
     /\/api\/v2\/collections\/\d+\/board-configuration\/bootstrap.*404/,
   );
+  allowConsoleError(/\/api\/v2\/items\/changes\?.*404/);
+  allowConsoleError(
+    /\[collectionStore\] Delta refresh failed: Error: Collection was not found/,
+  );
+  allowConsoleError(/\[collectionStore\] Refresh failed: Error: Collection was not found/);
+  allowConsoleError(/\/api\/v2\/items\?.*collection_id=\d+.*404/);
   const stamp = randomUUID().slice(0, 8);
   const workspace = await createWorkspaceViaAPI(request, {
     name: `Empty query ${stamp}`,

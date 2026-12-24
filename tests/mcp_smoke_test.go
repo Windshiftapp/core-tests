@@ -37,6 +37,9 @@ func TestMCP_Smoke_ListTools(t *testing.T) {
 			t.Fatalf("expected tool %q in registry, got %v", must, mapKeys(have))
 		}
 	}
+	if have["get_agent_skill"] {
+		t.Fatal("MCP must not advertise a Standard-run-only tool")
+	}
 }
 
 func mapKeys(m map[string]bool) []string {

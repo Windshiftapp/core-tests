@@ -13,7 +13,7 @@ import (
 // permissions, returns normalized rows without heavy fields, and rejects an
 // unknown widget.
 func TestCustomWidgetDataHTTP(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	workspaceID, _ := CreateTestWorkspace(t, server, "Custom widget data "+ts(), shortKey("CWD"))

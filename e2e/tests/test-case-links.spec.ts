@@ -41,7 +41,6 @@ test.describe('Item ↔ test case linking', () => {
 		linksPage = new ItemLinksPage(page);
 		itemPage = new ItemPage(page);
 
-		const stamp = `tcl-${Date.now().toString(36)}`;
 		const testWorkspace = generateWorkspace();
 		const workspace = await createWorkspaceViaAPI(request, {
 			name: testWorkspace.name,
@@ -54,7 +53,7 @@ test.describe('Item ↔ test case linking', () => {
 		const source = generateItem(0, 'src');
 		item = { id: (await createItemViaAPI(request, workspaceNumericId, { title: source.title })).id, title: source.title };
 
-			testCase = await createTestCaseViaAPI(request, workspaceNumericId, `${stamp} checkout flow`);
+		testCase = await createTestCaseViaAPI(request, workspaceNumericId, `tcl-${workspaceNumericId} checkout flow`);
 	});
 
 	async function createTestCaseViaAPI(
@@ -88,6 +87,7 @@ test.describe('Item ↔ test case linking', () => {
 		const links = await listLinksForItemViaAPI(request, item.id);
 		expect(links.outgoing).toHaveLength(1);
 		expect(links.outgoing[0].target_type).toBe('test_case');
+		expect(links.outgoing[0].target_id).toBe(testCase.id);
 		expect(links.outgoing[0].target_title).toBe(testCase.title);
 
 		// Reverse surface: the test case lists the item as incoming.

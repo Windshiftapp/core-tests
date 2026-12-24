@@ -33,7 +33,7 @@ vi.mock('../api/users.js', () => ({
 }))
 
 vi.mock('../api/workspaces.js', () => ({
-  workspaces: { getAll: vi.fn().mockResolvedValue([]) },
+  workspaces: { getAll: vi.fn().mockResolvedValue([]), getPage: vi.fn().mockResolvedValue({ data: [], pagination: { total: 0 } }) },
 }));
 
 vi.mock('../stores/i18n.svelte.js', async (importOriginal) => {
@@ -59,6 +59,7 @@ vi.mock('../stores/toasts.svelte.js', () => ({
 import SecuritySettings from './SecuritySettings.svelte';
 import { getUsers } from '../api/users.js';
 import { workspaces } from '../api/workspaces.js';
+import { capabilitiesStore } from '../stores/capabilities.svelte.js';
 
 
 function authPolicyConfig(ssoConfigured) {
@@ -73,9 +74,21 @@ function authPolicyConfig(ssoConfigured) {
 
 describe('SecuritySettings authentication policy labels', () => {
   beforeEach(() => {
+    capabilitiesStore.reset();
     mocks.getAuthPolicy.mockResolvedValue(authPolicyConfig(false));
     mocks.getSecuritySettings.mockResolvedValue({});
     mocks.updateSecuritySettings.mockResolvedValue({});
+  });
+
+  it('disables plugin execution when operator policy overrides a restored preference', async () => {
+    capabilitiesStore.hydrate({ operator_controls: { deny: ['plugin_exec'] } });
+    mocks.getSecuritySettings.mockResolvedValue({ plugin_cli_exec_enabled: false });
+    render(SecuritySettings);
+    const toggle = await screen.findByTestId('security-plugin-execution-toggle');
+    expect(toggle).toBeDisabled();
+    await fireEvent.click(toggle);
+    expect(mocks.updateSecuritySettings).not.toHaveBeenCalled();
+    capabilitiesStore.reset();
   });
 
   it('keeps external Markdown images off by default and persists an explicit opt-in', async () => {

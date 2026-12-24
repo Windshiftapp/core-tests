@@ -21,6 +21,7 @@ type assetCFSanitizeFixture struct {
 	assetTypeID int
 	textFieldID string
 	areaFieldID string
+	richFieldID string
 }
 
 func newAssetCFSanitizeFixture(t *testing.T, tdb *testutils.TestDB) assetCFSanitizeFixture {
@@ -64,6 +65,7 @@ func newAssetCFSanitizeFixture(t *testing.T, tdb *testutils.TestDB) assetCFSanit
 		assetTypeID: typeID,
 		textFieldID: insertField("Notes", "text"),
 		areaFieldID: insertField("Details", "textarea"),
+		richFieldID: insertField("Release notes", "richtext"),
 	}
 }
 
@@ -78,6 +80,7 @@ func TestValidateCustomFieldsSchema_SanitizesTextValues(t *testing.T) {
 	values := map[string]interface{}{
 		fx.textFieldID: "<script>alert(1)</script>" + long,
 		fx.areaFieldID: "line one\nline two\n[click](javascript:alert(1))",
+		fx.richFieldID: "<script>alert(1)</script>\n\n[click](javascript:alert(1))",
 	}
 	if err := fx.svc.ValidateCustomFieldsSchema(fx.assetTypeID, values, CustomFieldsValidationOpts{}); err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -97,6 +100,14 @@ func TestValidateCustomFieldsSchema_SanitizesTextValues(t *testing.T) {
 	}
 	if !strings.Contains(area, "line one\nline two") {
 		t.Errorf("newlines should be preserved in textarea, got: %q", area)
+	}
+
+	rich := values[fx.richFieldID].(string)
+	if strings.Contains(rich, "<script>") {
+		t.Errorf("HTML tag survived richtext sanitization: %q", rich)
+	}
+	if strings.Contains(rich, "javascript:") {
+		t.Errorf("dangerous markdown URL survived richtext sanitization: %q", rich)
 	}
 }
 

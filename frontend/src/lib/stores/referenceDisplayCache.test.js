@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { derived, get } from 'svelte/internal/client';
 
 vi.mock('../api/users.js', () => ({
   getUsers: vi.fn(),
@@ -8,8 +9,15 @@ vi.mock('../api/assets.js', () => ({
   assets: { getSummaries: vi.fn() },
 }));
 
+vi.mock('../api/configuration.js', () => ({
+  itemTypes: { getAll: vi.fn() },
+  priorities: { getAll: vi.fn() },
+  screens: { getAll: vi.fn() },
+}));
+
 import { getUsers } from '../api/users.js';
 import { assets } from '../api/assets.js';
+import { itemTypes } from '../api/configuration.js';
 import { referenceDisplayCache } from './referenceDisplayCache.svelte.js';
 
 beforeEach(() => {
@@ -18,6 +26,22 @@ beforeEach(() => {
 });
 
 describe('reference display cache', () => {
+  test('expired group labels can be read in a derived and rehydrated without mutating during render', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      assets.getSummaries.mockResolvedValueOnce([{ id: 8, title: 'Bearing' }])
+        .mockResolvedValueOnce([{ id: 8, title: 'New bearing' }]);
+      await referenceDisplayCache.loadAssets([8]);
+      vi.advanceTimersByTime(300001);
+      const title = derived(() => referenceDisplayCache.getAsset(8)?.title);
+      expect(get(title)).toBeUndefined();
+      await referenceDisplayCache.loadAssets([8]);
+      expect(get(title)).toBe('New bearing');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('single-flights the full user list across renderers', async () => {
     getUsers.mockResolvedValue([{ id: 1, first_name: 'Ada' }]);
 
@@ -75,5 +99,26 @@ describe('reference display cache', () => {
     await oldLoad;
 
     expect(referenceDisplayCache.users).toEqual([]);
+  });
+
+  test('drops a catalog prefetch cancelled by the document unloading', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const load = Promise.withResolvers();
+    itemTypes.getAll.mockReturnValueOnce(load.promise);
+    try {
+      referenceDisplayCache.enableCatalogs();
+      referenceDisplayCache.getItemType(1);
+      await vi.waitFor(() => expect(itemTypes.getAll).toHaveBeenCalledTimes(1));
+      const [, { signal }] = itemTypes.getAll.mock.lastCall;
+      expect(signal.aborted).toBe(false);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(signal.aborted).toBe(true);
+      load.reject(new TypeError('Failed to fetch'));
+      await expect(load.promise).rejects.toThrow('Failed to fetch');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      referenceDisplayCache.disableCatalogs();
+      errors.mockRestore();
+    }
   });
 });

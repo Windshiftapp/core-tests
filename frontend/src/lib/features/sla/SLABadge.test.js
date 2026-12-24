@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../api/sla.js', () => ({
   sla: {
-        getItemSLA: vi.fn(),
-        getWarningThresholds: vi.fn(),
-      },
+    getItemSLA: vi.fn(),
+    getWarningThresholds: vi.fn(),
+  },
 }));
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
@@ -17,8 +17,8 @@ vi.mock('../../utils/dateFormatter.js', () => ({
 }));
 
 import { sla } from '../../api/sla.js';
-import { invalidateSLAState, invalidateSLAThresholds, resetSLAState } from './slaState.js';
 import SLABadge from './SLABadge.svelte';
+import { invalidateSLAState, invalidateSLAThresholds, resetSLAState } from './slaState.js';
 
 function cycle(overrides = {}) {
   return {
@@ -43,7 +43,7 @@ describe('SLABadge', () => {
   const itemId = () => nextItemId++;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     resetSLAState();
     sla.getWarningThresholds.mockResolvedValue([]);
   });
@@ -132,6 +132,28 @@ describe('SLABadge', () => {
     expect(sla.getItemSLA).toHaveBeenCalledTimes(2);
   });
 
+  it('ignores a burst that names another workspace', async () => {
+    sla.getItemSLA.mockResolvedValue([cycle()]);
+    const id = itemId();
+    render(SLABadge, { itemId: id, workspaceId: 5 });
+    await screen.findByText('60m');
+
+    sla.getItemSLA.mockClear();
+    vi.useFakeTimers();
+    try {
+      window.dispatchEvent(
+        new CustomEvent('refresh-work-items', {
+          detail: { itemId: id, item: { id, workspace_id: 99 } },
+        })
+      );
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect(sla.getItemSLA).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reloads when the board invalidates and bumps the refresh token', async () => {
     sla.getItemSLA
       .mockResolvedValueOnce([cycle()])
@@ -154,13 +176,13 @@ describe('SLABadge', () => {
       .mockResolvedValueOnce([cycle({ breached: true })]);
     const id = itemId();
     render(SLABadge, { itemId: id, workspaceId: 5 });
+    await waitFor(() => expect(sla.getItemSLA).toHaveBeenCalledTimes(1));
     window.dispatchEvent(new CustomEvent('refresh-work-items'));
-    expect(await screen.findByText('items.sla.breached')).toBeTruthy();
-
     resolveOldRequest([cycle()]);
+    expect(await screen.findByText('items.sla.breached')).toBeTruthy();
     render(SLABadge, { itemId: id, workspaceId: 5 });
 
-    expect(screen.getByText('items.sla.breached')).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText('items.sla.breached')).toHaveLength(2));
     expect(sla.getItemSLA).toHaveBeenCalledTimes(2);
   });
 

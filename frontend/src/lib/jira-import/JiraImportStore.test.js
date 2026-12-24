@@ -2,26 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api/misc.js', () => ({
   jiraImport: {
-        analyzeProjects: vi.fn(),
-        testConnection: vi.fn(),
-        startImport: vi.fn(),
-        getJobStatus: vi.fn(),
-        getConnections: vi.fn().mockResolvedValue([]),
-        updateConnection: vi.fn(),
-        getImportJobs: vi.fn().mockResolvedValue([]),
-        hideImportJob: vi.fn(),
-        deleteImportedData: vi.fn(),
-        getProjectCounts: vi.fn().mockResolvedValue({ APP: 2 }),
-        getProjects: vi
-          .fn()
-          .mockResolvedValue([{ id: '1', key: 'APP', name: 'Application', is_team_managed: false }]),
-      },
+    analyzeProjects: vi.fn(),
+    testConnection: vi.fn(),
+    startImport: vi.fn(),
+    getJobStatus: vi.fn(),
+    getConnections: vi.fn().mockResolvedValue([]),
+    updateConnection: vi.fn(),
+    getImportJobs: vi.fn().mockResolvedValue([]),
+    hideImportJob: vi.fn(),
+    deleteImportedData: vi.fn(),
+    getProjectCounts: vi.fn().mockResolvedValue({ APP: 2 }),
+    getProjects: vi
+      .fn()
+      .mockResolvedValue([{ id: '1', key: 'APP', name: 'Application', is_team_managed: false }]),
+  },
 }));
 
 import { jiraImport as jiraImportApi } from '../api/misc.js';
 import { jiraImport } from './JiraImportStore.svelte.js';
-import { statuses } from '../api/workflows.js';
-
 
 const baseAnalysis = {
   projects: [{ key: 'APP', name: 'Application', issue_count: 2 }],
@@ -102,9 +100,7 @@ describe('Jira saved connection credentials', () => {
   });
 
   it('surfaces the backend error without reloading the list', async () => {
-    jiraImportApi.updateConnection.mockRejectedValue(
-      new Error('Jira connection test failed')
-    );
+    jiraImportApi.updateConnection.mockRejectedValue(new Error('Jira connection test failed'));
 
     const result = await jiraImport.updateSavedConnection('connection-1', {
       email: 'new@example.com',
@@ -409,7 +405,9 @@ const interactiveAnalysis = {
   mapping_targets: {
     workspaces: [{ id: 7, key: 'EXST', name: 'Existing target' }],
     item_types: [{ id: 11, name: 'Existing type', hierarchy_level: 0 }],
-    statuses: [{ id: 12, name: 'Existing status', category_id: 1, category_name: 'To Do', color: '#ccc' }],
+    statuses: [
+      { id: 12, name: 'Existing status', category_id: 1, category_name: 'To Do', color: '#ccc' },
+    ],
     custom_fields: [{ id: 13, name: 'Existing field', field_type: 'text' }],
   },
   xray: { detection_status: 'not_detected', total_tests: 0 },
@@ -503,6 +501,84 @@ describe('Jira import interactive mapping', () => {
     expect(jiraImport.mappingTargets).toEqual(interactiveAnalysis.mapping_targets);
   });
 
+  const matchingTargets = {
+    workspaces: [{ id: 7, key: 'APP', name: 'Application' }],
+    item_types: [
+      { id: 11, name: 'Story', hierarchy_level: 2 },
+      { id: 12, name: 'Story', hierarchy_level: -1 },
+      { id: 13, name: 'Sub-task', hierarchy_level: -1 },
+    ],
+    statuses: [{ id: 14, name: 'In Progress', category_id: 2 }],
+    custom_fields: [{ id: 15, name: 'Environment', field_type: 'text' }],
+  };
+
+  it('preselects compatible names but leaves workspace reuse to the operator', async () => {
+    jiraImportApi.analyzeProjects.mockResolvedValue({
+      ...interactiveAnalysis,
+      issue_types: [
+        ...interactiveAnalysis.issue_types,
+        { id: '10002', name: 'Sub-task', subtask: true, hierarchy_level: 0 },
+      ],
+      mapping_targets: matchingTargets,
+    });
+    await prepareSelectedProject();
+    expect(await jiraImport.analyzeProjects()).toEqual({ success: true });
+    await jiraImport.startImport();
+
+    expect(jiraImportApi.startImport.mock.calls[0][0].mappings).toMatchObject({
+      workspaces: [{ jiraKey: 'APP', createNew: true, windshiftId: null }],
+      issueTypes: [
+        { jiraName: 'Story', createNew: false, windshiftId: 11 },
+        { jiraName: 'Sub-task', createNew: false, windshiftId: 13 },
+      ],
+      statuses: [{ createNew: false, windshiftId: 14 }],
+      customFields: [{ action: 'map', windshiftId: 15 }],
+    });
+  });
+
+  it('flags ambiguous types and incompatible statuses and fields for review', async () => {
+    jiraImportApi.analyzeProjects.mockResolvedValue({
+      ...interactiveAnalysis,
+      mapping_targets: {
+        item_types: [...matchingTargets.item_types, { id: 16, name: 'Story', hierarchy_level: 3 }],
+        statuses: [{ id: 17, name: 'In Progress', category_id: 3 }],
+        custom_fields: [{ id: 18, name: 'Environment', field_type: 'date' }],
+      },
+    });
+    await prepareSelectedProject();
+    expect(await jiraImport.analyzeProjects()).toEqual({ success: true });
+
+    expect(jiraImport.mappings).toMatchObject({
+      issueTypes: [{ createNew: true, windshiftId: null, needsReview: true }],
+      statuses: [{ createNew: true, windshiftId: null, needsReview: true }],
+      customFields: [{ action: 'create', windshiftId: null, needsReview: true }],
+    });
+  });
+
+  it('restores saved choices on repeat without inferring newly discovered rows', async () => {
+    jiraImportApi.analyzeProjects.mockResolvedValue({
+      ...interactiveAnalysis,
+      mapping_targets: matchingTargets,
+    });
+    await prepareSelectedProject();
+    await jiraImport.prepareRepeat({
+      project_keys: ['APP'],
+      open_issues_only: false,
+      choices: {
+        workspace: { APP: { windshift_id: 7 } },
+        custom_field: { customfield_1: { skip: true } },
+      },
+    });
+    expect(await jiraImport.analyzeProjects()).toEqual({ success: true });
+
+    expect(jiraImport.mappings).toMatchObject({
+      workspaces: [{ createNew: false, windshiftId: 7 }],
+      issueTypes: [{ createNew: true, windshiftId: null, needsReview: true }],
+      statuses: [{ createNew: true, windshiftId: null, needsReview: true }],
+      customFields: [{ action: 'skip', windshiftId: null }],
+    });
+  });
+
   it('emits reuse choices for workspace, issue type, status, and custom field', async () => {
     await prepareSelectedProject();
     await jiraImport.analyzeProjects();
@@ -518,9 +594,7 @@ describe('Jira import interactive mapping', () => {
     await jiraImport.startImport();
 
     expect(jiraImportApi.startImport.mock.calls[0][0].mappings).toMatchObject({
-      workspaces: [
-        { jiraKey: 'APP', createNew: false, windshiftId: 7 },
-      ],
+      workspaces: [{ jiraKey: 'APP', createNew: false, windshiftId: 7 }],
       issueTypes: [{ jiraName: 'Story', createNew: false, windshiftId: 11 }],
       statuses: [{ jiraName: 'In Progress', createNew: false, windshiftId: 12 }],
       customFields: [{ jiraId: 'customfield_1', action: 'map', windshiftId: 13 }],

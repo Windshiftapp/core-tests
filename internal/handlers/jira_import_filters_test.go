@@ -23,6 +23,7 @@ type fakeJiraBoardFilterClient struct {
 	filters     *jira.FilterSearchResult
 	boards      []jira.JiraBoard
 	configs     map[int]*jira.JiraBoardConfiguration
+	configErr   error
 	filtersByID map[string]*jira.JiraFilter
 }
 
@@ -35,6 +36,9 @@ func (f *fakeJiraBoardFilterClient) ListBoards(context.Context, string) (*jira.B
 }
 
 func (f *fakeJiraBoardFilterClient) GetBoardConfiguration(_ context.Context, boardID int) (*jira.JiraBoardConfiguration, error) {
+	if f.configErr != nil {
+		return nil, f.configErr
+	}
 	return f.configs[boardID], nil
 }
 
@@ -305,5 +309,49 @@ func TestImportJiraBoardsReuseImportedFilterCollection(t *testing.T) {
 	}
 	if mappingExists(t, db, "job-jsm", "collection", "board:7") {
 		t.Fatal("board must not create a second collection when its filter was already imported")
+	}
+}
+
+// TestImportJiraBoardsConfigReadFailureIsEmptyForReview proves an unreadable
+// board configuration is unknown membership, not project-wide: the board is
+// imported empty for review and the failure is distinguishable from a failed
+// filter read.
+func TestImportJiraBoardsConfigReadFailureIsEmptyForReview(t *testing.T) {
+	h, db := newJiraFilterScopeHandler(t)
+	workspace := createFilterScopeWorkspace(t, db, "Workspace A", "WSA")
+
+	client := filterClientWith()
+	client.boards = []jira.JiraBoard{{ID: 9, Name: "Unreadable Board", Type: "scrum"}}
+	client.configErr = errors.New("500 board configuration unavailable")
+
+	h.importJiraBoards(context.Background(), "job-jsm", "A", workspace, []string{"A"}, map[string]int{}, client, 0)
+
+	if got := countWorkspaceCollections(t, db, workspace); got != 1 {
+		t.Fatalf("collections = %d, want 1 empty board for review", got)
+	}
+	ql := workspaceCollectionQL(t, db, workspace)
+	if !strings.Contains(ql, "1 = 0") {
+		t.Fatalf("ql = %q, want a non-matching selector for unknown membership", ql)
+	}
+	if mappingExists(t, db, "job-jsm", "collection", "board:9") == false {
+		t.Fatal("board collection mapping missing")
+	}
+	findingID := fmt.Sprintf("board-filter:9:ws%d", workspace)
+	if !mappingExists(t, db, "job-jsm", "fidelity_finding", findingID) {
+		t.Fatalf("expected fidelity finding %q", findingID)
+	}
+	var metadataJSON string
+	if err := db.QueryRow(`
+		SELECT metadata_json FROM jira_import_id_mappings
+		WHERE job_id = 'job-jsm' AND entity_type = 'fidelity_finding' AND jira_id = ?
+	`, findingID).Scan(&metadataJSON); err != nil {
+		t.Fatalf("load finding: %v", err)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(metadataJSON), &metadata); err != nil {
+		t.Fatalf("decode finding metadata: %v", err)
+	}
+	if metadata["code"] != "jira_board_configuration_unavailable" {
+		t.Fatalf("finding metadata = %#v, want jira_board_configuration_unavailable", metadata)
 	}
 }

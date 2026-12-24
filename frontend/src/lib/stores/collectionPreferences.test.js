@@ -128,6 +128,37 @@ describe('collectionPreferences store', () => {
     });
   });
 
+  it('discards an in-flight save from a previous session instead of reconstructing a delete', async () => {
+    await collectionPreferences.ensureLoaded(1);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    let rejectSave;
+    mocks.update.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectSave = reject;
+        })
+    );
+
+    collectionPreferences.setSavedFilters(1, 5, [{ id: 'a', name: 'Mine', ql: 'id > 0' }]);
+    const saving = collectionPreferences.flush();
+
+    // Account switch while A's save is still in flight.
+    collectionPreferences.reset();
+
+    rejectSave(new Error('offline'));
+    await saving;
+
+    // B has no edits, so the rejected A save must not be replayed against B.
+    await collectionPreferences.flush();
+    warn.mockRestore();
+
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    expect(mocks.update).toHaveBeenCalledWith({
+      saved_filters: { 'collection-5': [{ id: 'a', name: 'Mine', ql: 'id > 0' }] },
+    });
+  });
+
   it('builds scope ids for collections, workspaces and the global scope', () => {
     expect(collectionScopeId(7, 5)).toBe('collection-5');
     expect(collectionScopeId(7, null)).toBe('workspace-7');

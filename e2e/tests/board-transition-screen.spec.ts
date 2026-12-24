@@ -2,6 +2,7 @@ import {
 	authenticateAdminRequest,
 	createItemViaAPI,
 	createWorkspaceViaAPI,
+	listItemTypesViaAPI,
 } from "../fixtures/api-helpers";
 import {
 	type APIRequestContext,
@@ -38,7 +39,26 @@ interface Transition {
 	id: number;
 	from?: { id: number };
 	to: { id: number };
+	from_all_statuses?: boolean;
 }
+
+const fixtureResources = new Map<string, { workspaceId: number; workflowId?: number; configurationId?: number; screenIds: number[] }>();
+
+test.afterEach(async ({ request }, testInfo) => {
+	const resources = fixtureResources.get(testInfo.testId);
+	fixtureResources.delete(testInfo.testId);
+	if (!resources) return;
+	const paths = [
+		`/api/v2/workspaces/${resources.workspaceId}`,
+		...(resources.configurationId ? [`/api/configuration-sets/${resources.configurationId}`] : []),
+		...(resources.workflowId ? [`/api/v2/workflows/${resources.workflowId}`] : []),
+		...resources.screenIds.map(id => `/api/v2/screens/${id}`),
+	];
+	for (const path of paths) {
+		const response = await request.delete(path, { headers: SEC_FETCH });
+		expect(response.ok(), `cleanup ${path}: ${response.status()} ${await response.text()}`).toBeTruthy();
+	}
+});
 
 function unwrap<T>(body: unknown): T {
 	const envelope = body as { data?: T } | undefined;
@@ -87,6 +107,36 @@ async function listWorkflowTransitions(
 	return unwrap<Transition[]>(await resp.json());
 }
 
+async function createIsolatedWorkspaceWorkflow(request: APIRequestContext, workspaceId: number): Promise<Workflow> {
+	const resources = { workspaceId, screenIds: [] } as { workspaceId: number; workflowId?: number; configurationId?: number; screenIds: number[] };
+	fixtureResources.set(test.info().testId, resources);
+	const [source] = await listWorkspaceWorkflows(request, workspaceId);
+	expect(source, 'fresh workspace has no workflow').toBeDefined();
+	const transitions = await listWorkflowTransitions(request, source.id);
+	const name = `Isolated transition screen ${workspaceId}`;
+	const created = await request.post('/api/v2/workflows', { headers: SEC_FETCH, data: { name } });
+	expect(created.ok(), await created.text()).toBeTruthy();
+	const workflow = unwrap<Workflow>(await created.json());
+	resources.workflowId = workflow.id;
+	const configured = await request.put(`/api/v2/workflows/${workflow.id}/transitions`, {
+		headers: SEC_FETCH,
+		data: { transitions: transitions.map(transition => ({
+			from_status_id: transition.from?.id ?? null,
+			to_status_id: transition.to.id,
+			from_all_statuses: transition.from_all_statuses ?? false,
+		})) },
+	});
+	expect(configured.ok(), await configured.text()).toBeTruthy();
+	const itemTypes = await listItemTypesViaAPI(request);
+	const bound = await request.post('/api/configuration-sets', {
+		headers: SEC_FETCH,
+		data: { name, workflow_id: workflow.id, workspace_ids: [workspaceId], item_type_configs: itemTypes.map(type => ({ item_type_id: type.id })) },
+	});
+	expect(bound.ok(), await bound.text()).toBeTruthy();
+	resources.configurationId = (await bound.json()).id;
+	return workflow;
+}
+
 async function bindTransitionScreen(
 	request: APIRequestContext,
 	transitionId: number,
@@ -115,6 +165,7 @@ async function createTransitionScreen(
 		`create screen failed (${createResp.status()}): ${await createResp.text()}`,
 	).toBeTruthy();
 	const screen = unwrap<{ id: number }>(await createResp.json());
+	fixtureResources.get(test.info().testId)?.screenIds.push(screen.id);
 
 	const fieldsResp = await request.put(`/api/v2/screens/${screen.id}/fields`, {
 		headers: SEC_FETCH,
@@ -190,7 +241,7 @@ test("item detail modal status change opens the transition screen above the moda
 	const statuses = await listWorkspaceStatuses(request, ws.id);
 	expect(statuses.length).toBeGreaterThanOrEqual(2);
 
-	const [workflow] = await listWorkspaceWorkflows(request, ws.id);
+	const workflow = await createIsolatedWorkspaceWorkflow(request, ws.id);
 	expect(workflow, "fresh workspace has no workflow").toBeDefined();
 	const transitions = await listWorkflowTransitions(request, workflow.id);
 
@@ -256,7 +307,7 @@ test("keyboard shortcuts submit and cancel the transition screen", async ({
 	const statuses = await listWorkspaceStatuses(request, ws.id);
 	expect(statuses.length).toBeGreaterThanOrEqual(2);
 
-	const [workflow] = await listWorkspaceWorkflows(request, ws.id);
+	const workflow = await createIsolatedWorkspaceWorkflow(request, ws.id);
 	expect(workflow, "fresh workspace has no workflow").toBeDefined();
 	const transitions = await listWorkflowTransitions(request, workflow.id);
 
@@ -291,6 +342,11 @@ test("keyboard shortcuts submit and cancel the transition screen", async ({
 		await page.getByTestId(`item-detail-status-option-${toStatus.id}`).click();
 		const modal = page.getByTestId("transition-screen-modal");
 		await expect(modal).toBeVisible({ timeout: 10_000 });
+		// The footer stays disabled until the screen's fields arrive, and the
+		// modal only owns the keyboard once it holds focus; wait for both so a
+		// shortcut pressed right after opening is not swallowed during loading.
+		await expect(modal.getByTestId("dialog-confirm")).toBeEnabled({ timeout: 10_000 });
+		await expect(modal.getByTestId("transition-field-title")).toBeVisible();
 		return modal;
 	};
 
@@ -314,6 +370,65 @@ test("keyboard shortcuts submit and cancel the transition screen", async ({
 		.toBe(toStatus.id);
 });
 
+test("inline list status picker opens the transition screen before moving", async ({
+	page,
+	request,
+}) => {
+	test.setTimeout(90_000);
+	await authenticateAdminRequest(request);
+
+	const suffix = `lst${Date.now()}`;
+	const ws = await createWorkspaceViaAPI(request, generateWorkspace(suffix));
+	const statuses = await listWorkspaceStatuses(request, ws.id);
+	expect(statuses.length).toBeGreaterThanOrEqual(2);
+
+	const workflow = await createIsolatedWorkspaceWorkflow(request, ws.id);
+	const transitions = await listWorkflowTransitions(request, workflow.id);
+
+	const itemData = generateItem(ws.id, suffix);
+	const item = await createItemViaAPI(request, ws.id, {
+		title: itemData.title,
+		description: MARKDOWN_DESCRIPTION,
+	});
+
+	// The item's own default status anchors the move; any workflow may differ.
+	const fromStatusId = await getItemStatus(request, item.id);
+	expect(fromStatusId).not.toBeNull();
+	const transition = transitions.find(
+		(candidate) => candidate.from?.id === fromStatusId,
+	);
+	expect(transition, `no transition from status ${fromStatusId}`).toBeDefined();
+	const toStatusId = transition!.to.id;
+
+	const screen = await createTransitionScreen(request, `List inline screen ${suffix}`);
+	await bindTransitionScreen(request, transition!.id, screen.id);
+
+	await page.goto(`/workspaces/${ws.id}/list`);
+	await expect(page.getByTestId("list-view")).toBeVisible({ timeout: 15_000 });
+
+	const row = page.getByTestId(`workspace-item-row-${item.id}`);
+	await expect(row).toBeVisible({ timeout: 15_000 });
+
+	// The status column is the row's first picker; selecting a screen-bearing
+	// transition must pause on the modal instead of calling the endpoint.
+	await row.getByTestId("item-status-picker-trigger").click();
+	await page.getByTestId(`item-status-option-${toStatusId}`).click();
+
+	const modal = page.getByTestId("transition-screen-modal");
+	await expect(modal).toBeVisible({ timeout: 10_000 });
+	await expect(modal.getByTestId("transition-field-title")).toHaveValue(itemData.title);
+	expect(await getItemStatus(request, item.id)).toBe(fromStatusId);
+
+	await modal.getByTestId("dialog-confirm").click();
+	await expect(modal).toBeHidden({ timeout: 10_000 });
+	await expect
+		.poll(async () => getItemStatus(request, item.id), {
+			message: `item ${item.id} did not transition to ${toStatusId}`,
+			timeout: 15_000,
+		})
+		.toBe(toStatusId);
+});
+
 test("board drop opens the transition screen pre-filled from the item", async ({
 	page,
 	request,
@@ -326,7 +441,7 @@ test("board drop opens the transition screen pre-filled from the item", async ({
 	const statuses = await listWorkspaceStatuses(request, ws.id);
 	expect(statuses.length).toBeGreaterThanOrEqual(2);
 
-	const [workflow] = await listWorkspaceWorkflows(request, ws.id);
+	const workflow = await createIsolatedWorkspaceWorkflow(request, ws.id);
 	expect(workflow, "fresh workspace has no workflow").toBeDefined();
 	const transitions = await listWorkflowTransitions(request, workflow.id);
 

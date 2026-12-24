@@ -105,6 +105,9 @@ func TestPasswordLoginCreatesOnlyRestrictedSessionsUnderPasskeyPolicies(t *testi
 		t.Fatalf("password+passkey response = status %d, %+v", response.Code, pending)
 	}
 	assertRestrictedSessionCookie(t, sessionManager, cookies, auth.AuthPendingPasskeyVerification)
+	if pending.PasskeyTimeoutSeconds != 300 {
+		t.Fatalf("missing pending verification timeout: %s", response.Body.String())
+	}
 
 	if err := policyHandler.upsertSetting("auth_policy_preview", "true", "boolean", "test", "auth"); err != nil {
 		t.Fatalf("enable preview mode: %v", err)

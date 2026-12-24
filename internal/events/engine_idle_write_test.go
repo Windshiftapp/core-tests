@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"windshift/internal/database"
 	"windshift/internal/testutils"
@@ -62,5 +63,42 @@ func TestIdleEngineWorkersDoNotTouchTheWriteConnection(t *testing.T) {
 	}
 	if got := counting.writes.Load(); got != before {
 		t.Fatalf("idle workers opened %d write transactions, want 0", got-before)
+	}
+}
+
+// TestSafetyReconcileSkipsRetiredConsumers covers the prune-before-scan
+// ordering: a consumer that goes inactive must leave the engine's cursors
+// before the safety scan unions them into its targets, so reconcile does not
+// open a writer transaction that inserts nothing for it.
+func TestSafetyReconcileSkipsRetiredConsumers(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	ctx := context.Background()
+	counting := &writeCountingDB{Database: tdb.DB}
+	engine := NewEngine(counting, DefaultConfig())
+	configureConsumer(t, engine.Store(), "projection", "item.changed")
+	appendEvent(t, engine.Store(), NewEvent{
+		AggregateType: "item", AggregateID: "1", Type: "item.changed",
+		PayloadVersion: 1, OccurredAt: time.Now().UTC(),
+		ActorKind: "user", SourceKind: "test", Payload: []byte(`{}`),
+	})
+
+	// The first tick records a cursor for the active consumer.
+	if _, err := engine.tick(ctx); err != nil {
+		t.Fatalf("initial tick() error = %v", err)
+	}
+	if err := engine.Store().SetConsumerActive(ctx, "projection", false); err != nil {
+		t.Fatalf("SetConsumerActive() error = %v", err)
+	}
+
+	// Force a safety scan, the path that unions the engine's known cursors into
+	// the reconcile targets.
+	engine.lastSafetyReconcile = time.Now().Add(-2 * engine.config.SafetyReconcileInterval)
+	before := counting.writes.Load()
+	if _, err := engine.tick(ctx); err != nil {
+		t.Fatalf("safety tick() error = %v", err)
+	}
+	if got := counting.writes.Load(); got != before {
+		t.Fatalf("safety tick opened %d writes for a retired consumer, want 0", got-before)
 	}
 }

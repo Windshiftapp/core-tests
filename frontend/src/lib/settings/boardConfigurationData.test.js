@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api/collections.js', () => ({
-  collections: { getBoardConfigurationBootstrap: vi.fn(), get: vi.fn(), getBoardConfiguration: vi.fn() },
+  collections: {
+    getBoardConfigurationBootstrap: vi.fn(),
+    get: vi.fn(),
+    getBoardConfiguration: vi.fn(),
+  },
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
 
@@ -15,13 +19,20 @@ describe('Board Configuration request graph', () => {
 
   it('uses one route bootstrap and reuses shell reference data', async () => {
     collections.getBoardConfigurationBootstrap.mockResolvedValue({
-      collection: { id: 9, name: 'Delivery', is_public: true, public_slug: 'delivery' },
+      collection: {
+        id: 9,
+        workspace_id: 4,
+        name: 'Delivery',
+        is_public: true,
+        public_slug: 'delivery',
+      },
       board_configuration: { id: 12, columns: [] },
       statuses: [{ id: 30, name: 'Open' }],
     });
     const referenceStore = {
       workspace: { id: 4, name: 'Workspace' },
       statuses: [{ id: 99 }],
+      itemTypes: [{ id: 10, name: 'Task' }],
       customFieldDefinitions: [{ id: 40, name: 'Impact' }],
       initialize: vi.fn().mockResolvedValue(undefined),
       initializeGlobal: vi.fn(),
@@ -37,7 +48,14 @@ describe('Board Configuration request graph', () => {
     expect(collections.getBoardConfiguration).not.toHaveBeenCalled();
     expect(data).toEqual({
       workspace: { id: 4, name: 'Workspace' },
-      collection: { id: 9, name: 'Delivery', is_public: true, public_slug: 'delivery' },
+      collection: {
+        id: 9,
+        workspace_id: 4,
+        name: 'Delivery',
+        is_public: true,
+        public_slug: 'delivery',
+      },
+      itemTypes: [{ id: 10, name: 'Task' }],
       boardConfiguration: { id: 12, columns: [] },
       statuses: [{ id: 30, name: 'Open' }],
       customFieldDefinitions: [{ id: 40, name: 'Impact' }],
@@ -46,6 +64,7 @@ describe('Board Configuration request graph', () => {
 
   it('hides custom field layout references left by older deletions', async () => {
     collections.getBoardConfigurationBootstrap.mockResolvedValue({
+      collection: { id: 9, workspace_id: 4 },
       board_configuration: {
         id: 12,
         list_columns: [

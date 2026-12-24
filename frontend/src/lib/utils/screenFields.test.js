@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { buildDetailScreenFieldConfig, canSystemFieldBeRequiredOnCreate, dedupeScreenFields, isAlwaysVisibleSystemField, isCreateSystemFieldAutoManaged, isCreateSystemFieldRenderable, isSystemFieldAvailableInEffectiveConfig, isSystemFieldConfigured, normalizeSystemFieldIdentifier, splitScreenFields } from './screenFields.js';
+import { buildDetailScreenFieldConfig, canSystemFieldBeRequiredOnCreate, dedupeScreenFields, isAlwaysVisibleSystemField, isCreateSystemFieldAutoManaged, isCreateSystemFieldRenderable, isMainColumnScreenField, isSystemFieldAvailableInEffectiveConfig, isSystemFieldConfigured, normalizeSystemFieldIdentifier, screenFieldHint, splitScreenFields } from './screenFields.js';
 
 describe('screenFields utilities', () => {
+  it('treats only custom fields placed in the main column as main-column fields', () => {
+    expect(isMainColumnScreenField({ field_type: 'custom', placement: 'main' })).toBe(true);
+    expect(isMainColumnScreenField({ field_type: 'custom', placement: 'sidebar' })).toBe(false);
+    // Missing placement predates the column and reads as the sidebar default.
+    expect(isMainColumnScreenField({ field_type: 'custom' })).toBe(false);
+    // The server only stores main for custom fields; a system field cannot
+    // legitimately carry it, so it must not render in the main column.
+    expect(isMainColumnScreenField({ field_type: 'system', placement: 'main' })).toBe(false);
+    expect(isMainColumnScreenField(null)).toBe(false);
+  });
   it('resolves system-field availability from the effective config edit screen', () => {
     expect(
       isSystemFieldAvailableInEffectiveConfig(
@@ -131,6 +141,50 @@ describe('screenFields utilities', () => {
     ]);
   });
 
+  it('reads the description hint from the edit screen', () => {
+    const editScreen = {
+      id: 10,
+      fields: [
+        {
+          field_type: 'system',
+          field_identifier: 'description',
+          hint: '  Describe the bug: steps, expected, actual.\nInclude logs.  ',
+        },
+      ],
+    };
+
+    // The single-screen path uses the edit screen for guidance too.
+    expect(buildDetailScreenFieldConfig(editScreen, null).descriptionHint).toBe(
+      'Describe the bug: steps, expected, actual.\nInclude logs.'
+    );
+
+    // With a separate view screen, guidance still comes from the edit screen.
+    const viewScreen = {
+      id: 20,
+      fields: [{ field_type: 'system', field_identifier: 'description', hint: 'View hint' }],
+    };
+    expect(buildDetailScreenFieldConfig(editScreen, viewScreen).descriptionHint).toBe(
+      'Describe the bug: steps, expected, actual.\nInclude logs.'
+    );
+  });
+
+  it('resolves per-screen hints for system and custom fields', () => {
+    const fields = [
+      { field_type: 'system', field_identifier: 'description', hint: '  Description hint  ' },
+      { field_type: 'system', field_identifier: 'title', hint: 'Title hint' },
+      { field_type: 'custom', field_identifier: '42', hint: 'Risk guidance' },
+    ];
+
+    expect(screenFieldHint(fields, { system: 'description' })).toBe('Description hint');
+    // System identifiers are compared through the shared normal form.
+    expect(screenFieldHint(fields, { system: 'priority_id' })).toBe('');
+    // Custom fields match by definition id, string or number.
+    expect(screenFieldHint(fields, { customFieldId: 42 })).toBe('Risk guidance');
+    expect(screenFieldHint(fields, { customFieldId: '42' })).toBe('Risk guidance');
+    expect(screenFieldHint(fields, { customFieldId: 7 })).toBe('');
+    expect(screenFieldHint(null, { system: 'description' })).toBe('');
+  });
+
   it('treats a single detail screen as legacy all-visible editable mode', () => {
     const screen = {
       id: 10,
@@ -145,6 +199,7 @@ describe('screenFields utilities', () => {
       visibleSystemFields: ['title', 'description', 'status', 'priority'],
       editableCustomFieldIds: null,
       editableSystemFields: null,
+      descriptionHint: '',
     });
   });
 });

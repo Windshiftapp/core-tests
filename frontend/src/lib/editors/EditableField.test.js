@@ -67,6 +67,28 @@ describe('EditableField', () => {
     expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
   });
 
+  it('does not restore the starting text on blur after another writer updates it', async () => {
+    const oncommit = vi.fn();
+    const { rerender } = render(Harness, { value: 'original', oncommit });
+    const editor = await openEditor();
+    await rerender({ value: 'remote' });
+    await fireEvent.blur(editor);
+
+    expect(oncommit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('display')).toHaveTextContent('remote');
+  });
+
+  it('keeps a changed draft on refresh and commits the visible text', async () => {
+    const oncommit = vi.fn();
+    const { rerender } = render(Harness, { value: 'original', oncommit });
+    const editor = await openEditor();
+    await fireEvent.input(editor, { target: { value: 'local' } });
+    await rerender({ value: 'remote' });
+    expect(editor).toHaveValue('local');
+    await fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(oncommit).toHaveBeenCalledExactlyOnceWith('local');
+  });
+
   it('keeps the editor open with the error when the commit rejects', async () => {
     const oncommit = vi.fn().mockRejectedValue(new Error('nope'));
     render(Harness, { props: { value: 'original', oncommit } });

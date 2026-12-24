@@ -10,11 +10,58 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
 	"windshift/internal/testutils"
 )
+
+func TestDynamicRegistrationRejectsFullCapacity(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	handler := NewOAuthHandler(tdb.DB, nil, nil, nil, nil, OAuthServerConfig{
+		IssuerURL: "https://windshift.example", MCPEnabled: true,
+	})
+	register := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/oauth/register", strings.NewReader(`{"client_name":"Capacity client","redirect_uris":["https://client.example/callback"]}`))
+		response := httptest.NewRecorder()
+		handler.RegisterDynamicClient(response, request)
+		return response
+	}
+	for i := range 1000 {
+		response := register()
+		if response.Code != http.StatusCreated {
+			t.Fatalf("registration %d status = %d, body=%s", i+1, response.Code, response.Body.String())
+		}
+	}
+
+	response := register()
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("full capacity status = %d, want 429; body=%s", response.Code, response.Body.String())
+	}
+	var got map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"error":             "temporarily_unavailable",
+		"error_description": "OAuth client registration capacity reached; contact an administrator",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("capacity error = %#v, want %#v", got, want)
+	}
+	if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("capacity response headers = %v", response.Header())
+	}
+	var count int
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM oauth_clients`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1000 {
+		t.Fatalf("persisted registrations = %d, want 1000", count)
+	}
+}
 
 func TestDynamicRegistrationDoesNotImplicitlyBindMCPResource(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)

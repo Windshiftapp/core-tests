@@ -42,8 +42,10 @@ export class ItemPage {
 	 * Click create item button
 	 */
 	async clickCreate() {
-		await this.page.click(this.createItemButton);
-		await this.page.waitForSelector(this.itemModal, { timeout: 5000 });
+		// The shell mounts the global create button after its bootstrap; under
+		// full-suite load that can outlast the default action timeout.
+		await this.page.click(this.createItemButton, { timeout: 15000 });
+		await this.page.waitForSelector(this.itemModal, { timeout: 10000 });
 	}
 
 	/**

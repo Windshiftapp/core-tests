@@ -3,6 +3,8 @@
 package sso
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -500,5 +502,327 @@ func TestFindOrCreateUser_SyncsNames(t *testing.T) {
 				t.Errorf("persisted names = (%q, %q), want (%q, %q)", first, last, tt.wantFirst, tt.wantLast)
 			}
 		})
+	}
+}
+
+// Users created without a password (admin-created, invited before activation,
+// and SCIM-provisioned) store NULL in password_hash. The email lookup must
+// still find them so SSO links the external account instead of refusing the
+// login or, with auto-provisioning on, colliding on the unique email.
+func TestFindOrCreateUser_LinksExistingUserWithoutPassword(t *testing.T) {
+	for _, autoProvision := range []bool{false, true} {
+		name := "auto-provision disabled"
+		if autoProvision {
+			name = "auto-provision enabled"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			tdb := testutils.CreateTestDB(t, true)
+			defer tdb.Close()
+
+			var existingID int
+			if err := tdb.QueryRowWrite(`
+				INSERT INTO users (email, username, first_name, last_name, is_active, email_verified, password_hash)
+				VALUES ('nopassword@example.com', 'nopassword', 'No', 'Password', true, true, NULL)
+				RETURNING id
+			`).Scan(&existingID); err != nil {
+				t.Fatalf("Create passwordless user: %v", err)
+			}
+
+			if _, err := tdb.Exec(`
+				INSERT INTO sso_providers (id, slug, name, provider_type, enabled, is_default, auto_provision_users, require_verified_email)
+				VALUES (1, 'test-nopassword', 'Test NoPassword', 'oidc', true, true, ?, true)
+			`, autoProvision); err != nil {
+				t.Fatalf("Create SSO provider: %v", err)
+			}
+
+			userStore := NewUserStore(tdb.GetDatabase())
+			provider := &SSOProvider{ID: 1, AutoProvisionUsers: autoProvision, RequireVerifiedEmail: true}
+			claims := &OIDCClaims{
+				Subject:               "external-nopassword",
+				Email:                 "nopassword@example.com",
+				EmailVerified:         true,
+				EmailVerifiedProvided: true,
+			}
+
+			result, err := userStore.FindOrCreateUser(provider, claims)
+			if err != nil {
+				t.Fatalf("Expected passwordless user to link, got: %v", err)
+			}
+			if result.User.ID != existingID {
+				t.Errorf("Linked user id = %d, want existing user %d", result.User.ID, existingID)
+			}
+			if result.IsNewUser {
+				t.Error("Expected the existing user to be reused, not provisioned")
+			}
+			if result.User.PasswordHash != "" {
+				t.Errorf("Expected empty password hash for passwordless user, got %q", result.User.PasswordHash)
+			}
+
+			var links int
+			if err := tdb.QueryRow(`
+				SELECT COUNT(*) FROM user_external_accounts WHERE external_id = ? AND user_id = ?
+			`, claims.Subject, existingID).Scan(&links); err != nil {
+				t.Fatalf("Count external accounts: %v", err)
+			}
+			if links != 1 {
+				t.Errorf("Expected one external account linked to user %d, got %d", existingID, links)
+			}
+
+			var usersWithEmail int
+			if err := tdb.QueryRow(`SELECT COUNT(*) FROM users WHERE email = ?`, claims.Email).Scan(&usersWithEmail); err != nil {
+				t.Fatalf("Count users by email: %v", err)
+			}
+			if usersWithEmail != 1 {
+				t.Errorf("Expected one user with email %q, got %d", claims.Email, usersWithEmail)
+			}
+		})
+	}
+}
+
+// An unexpected lookup failure must surface as itself instead of falling
+// through to provisioning (which refused with ErrAutoProvisionDisabled and hid
+// the real cause) or creating a second user for an existing email.
+func TestFindOrCreateUser_PropagatesUnexpectedLookupErrors(t *testing.T) {
+	tests := []struct {
+		name         string
+		hideTable    string
+		wantContains string
+	}{
+		{name: "external account lookup", hideTable: "user_external_accounts", wantContains: "look up linked external account"},
+		{name: "email lookup", hideTable: "users", wantContains: "look up SSO user by email"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tdb := testutils.CreateTestDB(t, true)
+			defer tdb.Close()
+
+			if _, err := tdb.Exec(`
+				INSERT INTO sso_providers (id, slug, name, provider_type, enabled, is_default, auto_provision_users, require_verified_email)
+				VALUES (1, 'test-lookup-error', 'Test Lookup Error', 'oidc', true, true, false, true)
+			`); err != nil {
+				t.Fatalf("Create SSO provider: %v", err)
+			}
+
+			// Break the lookup under test without touching the others.
+			if _, err := tdb.Exec(fmt.Sprintf("ALTER TABLE %s RENAME TO %s_hidden", tt.hideTable, tt.hideTable)); err != nil {
+				t.Fatalf("Hide %s: %v", tt.hideTable, err)
+			}
+
+			userStore := NewUserStore(tdb.GetDatabase())
+			provider := &SSOProvider{ID: 1, AutoProvisionUsers: false, RequireVerifiedEmail: true}
+			claims := &OIDCClaims{
+				Subject:               "external-lookup-error",
+				Email:                 "lookuperror@example.com",
+				EmailVerified:         true,
+				EmailVerifiedProvided: true,
+			}
+
+			_, err := userStore.FindOrCreateUser(provider, claims)
+			if err == nil {
+				t.Fatal("Expected lookup failure to be returned")
+			}
+			if errors.Is(err, ErrAutoProvisionDisabled) {
+				t.Errorf("Expected the real lookup failure, got ErrAutoProvisionDisabled")
+			}
+			if !strings.Contains(err.Error(), tt.wantContains) {
+				t.Errorf("Expected error containing %q, got: %v", tt.wantContains, err)
+			}
+		})
+	}
+}
+
+// Agent accounts are API-only and may carry a caller-supplied email. An SSO
+// identity matching that email must not be able to link it or sign in through
+// an existing link.
+func TestFindOrCreateUser_RejectsAgentAccounts(t *testing.T) {
+	for _, alreadyLinked := range []bool{false, true} {
+		for _, autoProvision := range []bool{false, true} {
+			name := "email match"
+			if alreadyLinked {
+				name = "already linked"
+			}
+			if autoProvision {
+				name += ", auto-provision enabled"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				tdb := testutils.CreateTestDB(t, true)
+				defer tdb.Close()
+
+				var agentID int
+				if err := tdb.QueryRowWrite(`
+					INSERT INTO users (email, username, first_name, last_name, is_active, email_verified, password_hash, is_agent)
+					VALUES ('agent@example.com', 'agent', 'Agent', 'Account', true, true, NULL, true)
+					RETURNING id
+				`).Scan(&agentID); err != nil {
+					t.Fatalf("Create agent user: %v", err)
+				}
+
+				if _, err := tdb.Exec(`
+					INSERT INTO sso_providers (id, slug, name, provider_type, enabled, is_default, auto_provision_users, require_verified_email)
+					VALUES (1, 'test-agent', 'Test Agent', 'oidc', true, true, ?, true)
+				`, autoProvision); err != nil {
+					t.Fatalf("Create SSO provider: %v", err)
+				}
+
+				if alreadyLinked {
+					if _, err := tdb.Exec(`
+						INSERT INTO user_external_accounts (user_id, provider_id, external_id, email, linked_at)
+						VALUES (?, 1, 'external-agent', 'agent@example.com', CURRENT_TIMESTAMP)
+					`, agentID); err != nil {
+						t.Fatalf("Create external account: %v", err)
+					}
+				}
+
+				userStore := NewUserStore(tdb.GetDatabase())
+				provider := &SSOProvider{ID: 1, AutoProvisionUsers: autoProvision, RequireVerifiedEmail: true}
+				claims := &OIDCClaims{
+					Subject:               "external-agent",
+					Email:                 "agent@example.com",
+					EmailVerified:         true,
+					EmailVerifiedProvided: true,
+				}
+
+				if _, err := userStore.FindOrCreateUser(provider, claims); !errors.Is(err, ErrAgentAccountNotAllowed) {
+					t.Fatalf("Expected ErrAgentAccountNotAllowed, got: %v", err)
+				}
+
+				var users int
+				if err := tdb.QueryRow(`SELECT COUNT(*) FROM users WHERE email = ?`, claims.Email).Scan(&users); err != nil {
+					t.Fatalf("Count users by email: %v", err)
+				}
+				if users != 1 {
+					t.Errorf("Expected only the agent user to exist, got %d users", users)
+				}
+
+				wantLinks := 0
+				if alreadyLinked {
+					wantLinks = 1
+				}
+				var links int
+				if err := tdb.QueryRow(`SELECT COUNT(*) FROM user_external_accounts WHERE external_id = ?`, claims.Subject).Scan(&links); err != nil {
+					t.Fatalf("Count external accounts: %v", err)
+				}
+				if links != wantLinks {
+					t.Errorf("External account links = %d, want %d", links, wantLinks)
+				}
+
+				if alreadyLinked {
+					var lastLogin sql.NullTime
+					if err := tdb.QueryRow(`
+						SELECT last_login_at FROM user_external_accounts WHERE external_id = ?
+					`, claims.Subject).Scan(&lastLogin); err != nil {
+						t.Fatalf("Load external account: %v", err)
+					}
+					if lastLogin.Valid {
+						t.Errorf("Expected the refused login not to touch last_login_at, got %v", lastLogin.Time)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A disabled account (including a deactivated SCIM user) must not have an SSO
+// login persist anything: no external link, no last_login_at, no name sync.
+// The callbacks map ErrAccountDisabled to their "Account is disabled" response.
+func TestFindOrCreateUser_LeavesDisabledAccountsUntouched(t *testing.T) {
+	for _, alreadyLinked := range []bool{false, true} {
+		for _, autoProvision := range []bool{false, true} {
+			name := "email match"
+			if alreadyLinked {
+				name = "already linked"
+			}
+			if autoProvision {
+				name += ", auto-provision enabled"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				tdb := testutils.CreateTestDB(t, true)
+				defer tdb.Close()
+
+				var userID int
+				if err := tdb.QueryRowWrite(`
+					INSERT INTO users (email, username, first_name, last_name, is_active, email_verified, password_hash)
+					VALUES ('disabled@example.com', 'disabled', 'Disabled', 'User', false, true, NULL)
+					RETURNING id
+				`).Scan(&userID); err != nil {
+					t.Fatalf("Create disabled user: %v", err)
+				}
+
+				if _, err := tdb.Exec(`
+					INSERT INTO sso_providers (id, slug, name, provider_type, enabled, is_default, auto_provision_users, require_verified_email)
+					VALUES (1, 'test-disabled', 'Test Disabled', 'oidc', true, true, ?, true)
+				`, autoProvision); err != nil {
+					t.Fatalf("Create SSO provider: %v", err)
+				}
+
+				if alreadyLinked {
+					if _, err := tdb.Exec(`
+						INSERT INTO user_external_accounts (user_id, provider_id, external_id, email, linked_at)
+						VALUES (?, 1, 'external-disabled', 'disabled@example.com', CURRENT_TIMESTAMP)
+					`, userID); err != nil {
+						t.Fatalf("Create external account: %v", err)
+					}
+				}
+
+				userStore := NewUserStore(tdb.GetDatabase())
+				provider := &SSOProvider{ID: 1, AutoProvisionUsers: autoProvision, RequireVerifiedEmail: true}
+				claims := &OIDCClaims{
+					Subject:               "external-disabled",
+					Email:                 "disabled@example.com",
+					EmailVerified:         true,
+					EmailVerifiedProvided: true,
+					GivenName:             "Provider",
+					FamilyName:            "Name",
+				}
+
+				if _, err := userStore.FindOrCreateUser(provider, claims); !errors.Is(err, ErrAccountDisabled) {
+					t.Fatalf("Expected ErrAccountDisabled, got: %v", err)
+				}
+
+				wantLinks := 0
+				if alreadyLinked {
+					wantLinks = 1
+				}
+				var links int
+				if err := tdb.QueryRow(`SELECT COUNT(*) FROM user_external_accounts WHERE external_id = ?`, claims.Subject).Scan(&links); err != nil {
+					t.Fatalf("Count external accounts: %v", err)
+				}
+				if links != wantLinks {
+					t.Errorf("External account links = %d, want %d", links, wantLinks)
+				}
+
+				if alreadyLinked {
+					var lastLogin sql.NullTime
+					if err := tdb.QueryRow(`
+						SELECT last_login_at FROM user_external_accounts WHERE external_id = ?
+					`, claims.Subject).Scan(&lastLogin); err != nil {
+						t.Fatalf("Load external account: %v", err)
+					}
+					if lastLogin.Valid {
+						t.Errorf("Expected the refused login not to touch last_login_at, got %v", lastLogin.Time)
+					}
+				}
+
+				var first, last string
+				if err := tdb.QueryRow(`SELECT first_name, last_name FROM users WHERE id = ?`, userID).Scan(&first, &last); err != nil {
+					t.Fatalf("Load stored names: %v", err)
+				}
+				if first != "Disabled" || last != "User" {
+					t.Errorf("Stored names = (%q, %q), want the untouched (\"Disabled\", \"User\")", first, last)
+				}
+
+				var users int
+				if err := tdb.QueryRow(`SELECT COUNT(*) FROM users WHERE email = ?`, claims.Email).Scan(&users); err != nil {
+					t.Fatalf("Count users by email: %v", err)
+				}
+				if users != 1 {
+					t.Errorf("Expected no new user for the disabled account, got %d", users)
+				}
+			})
+		}
 	}
 }

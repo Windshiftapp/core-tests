@@ -26,8 +26,8 @@ Two complementary layers, both gated on `E2E_SCREENSHOTS=1`:
    (`01-`, `02-`, …) keep the directory listing in flow order.
 
 The helper waits for any open modal (`[role="dialog"][aria-modal="true"]`)
-to reach `opacity: 1` before snapping, so screenshots aren't taken
-mid-fade.
+to reach `opacity: 1` before snapping. ModalBackdrop itself has no fade;
+the guard supports custom animated dialogs as well.
 
 ## Regenerating
 

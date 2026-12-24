@@ -201,7 +201,7 @@ func TestSLAImportDefaultsMetricsInactive(t *testing.T) {
 // TestSLAImportNeedsAttentionKeepsGoalInactive asserts an untranslated JQL
 // clause is preserved and never silently widened.
 func TestSLAImportNeedsAttentionKeepsGoalInactive(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "SLA Import Attention", shortKey("SIA"))
 
@@ -235,7 +235,7 @@ func TestSLAImportNeedsAttentionKeepsGoalInactive(t *testing.T) {
 // TestSLAImportReplaceRemovesStaleImportedConfig asserts replace mode
 // reconciles imported metrics that no longer appear in the document.
 func TestSLAImportReplaceRemovesStaleImportedConfig(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "SLA Import Replace", shortKey("SIR"))
 
@@ -430,7 +430,7 @@ func TestSLAImportRejectsCycleItemFromAnotherWorkspace(t *testing.T) {
 }
 
 func TestSLAImportPreservesPausedCycleFactsAndRawPayloads(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "SLA Imported Facts", shortKey("SIF"))
 	itemID := CreateTestItem(t, server, workspaceID, "Imported paused item")

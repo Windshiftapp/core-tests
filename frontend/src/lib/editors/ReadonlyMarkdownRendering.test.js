@@ -33,7 +33,7 @@ async function renderReadonly(content) {
   return { container, host };
 }
 
-describe("readonly Milkdown rendering", () => {
+describe('readonly Milkdown rendering', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -62,7 +62,9 @@ describe("readonly Milkdown rendering", () => {
     expect(host.querySelector('.ProseMirror')?.getAttribute('contenteditable')).toBe('false');
   });
 
-  it('shows raw HTML as literal text without creating executable DOM', { timeout: 90_000 }, async () => {
+  it('shows raw HTML as literal text without creating executable DOM', {
+    timeout: 90_000,
+  }, async () => {
     scheduleIdleImmediately();
     const { host } = await renderReadonly(MARKDOWN);
 
@@ -76,12 +78,12 @@ describe("readonly Milkdown rendering", () => {
     expect(Reflect.has(window, '__readonlyXss')).toBe(false);
   });
 
-  it('renders nothing but the skeleton before the editor module loads', () => {
+  it('shows the loading state before the editor module loads', () => {
     const { container } = render(LazyMilkdownEditor, {
       props: { content: MARKDOWN, readonly: true, showToolbar: false },
     });
 
-    expect(container.querySelector('.animate-pulse')).not.toBeNull();
+    expect(container.querySelector('[data-testid="milkdown-loading"]')).not.toBeNull();
     expect(container.querySelector('.ProseMirror')).toBeNull();
   });
 });

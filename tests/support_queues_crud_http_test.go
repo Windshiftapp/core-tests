@@ -232,7 +232,7 @@ func TestSupportQueuesPermissionContract(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 
@@ -282,7 +282,7 @@ func TestSupportQueuesGlobalCollectionScope(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

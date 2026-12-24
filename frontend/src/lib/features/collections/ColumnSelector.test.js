@@ -13,6 +13,15 @@ const COLUMNS = [
   { field_identifier: 'status', field_type: 'system', display_order: 2, width: 2 },
 ];
 
+it('themes the trigger with the context surface and hover tokens', () => {
+  render(ColumnSelector, { props: { columns: COLUMNS } });
+
+  const className = screen.getByTestId('column-selector-trigger').className;
+  expect(className).toContain('bg-[var(--ctx-surface,var(--ds-background-neutral))]');
+  expect(className).toContain('hover:bg-[var(--ctx-hover-bg,var(--ds-surface-hovered))]');
+  expect(className).toContain('text-[var(--ds-text)]');
+});
+
 it('adds and removes columns and applies the new set', async () => {
   const onchange = vi.fn();
   render(ColumnSelector, { props: { columns: COLUMNS, onchange } });

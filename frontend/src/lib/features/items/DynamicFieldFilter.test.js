@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { customFields } from '../../api/configuration.js';
 import { queryLanguage } from '../../api/queryLanguage.js';
@@ -303,5 +303,168 @@ describe('DynamicFieldFilter value help', () => {
 
     expect(await screen.findByTestId('field-option-cfid_50')).toBeInTheDocument();
     expect(await screen.findByTestId('field-option-cfid_51')).toBeInTheDocument();
+  });
+});
+
+describe('DynamicFieldFilter catalog operators', () => {
+  const requestTypeField = {
+    id: 'requestType',
+    name: 'Request Type',
+    type: 'text',
+    completion: {
+      name: 'requestType',
+      operators: ['=', '!=', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+    },
+  };
+
+  test('keeps an unsupported saved operator visible for repair', async () => {
+    const onchange = vi.fn();
+    render(DynamicFieldFilter, {
+      props: {
+        filter: {
+          field: requestTypeField,
+          operator: '~',
+          value: 'Support',
+          values: [],
+          invalid: true,
+          invalidReason: 'operator_unsupported',
+        },
+        testIdPrefix: 'request-type-filter',
+        onchange,
+      },
+    });
+
+    const invalidNotice = await screen.findByTestId('request-type-filter-invalid');
+    expect(invalidNotice).toHaveTextContent('collections.savedFilterOperatorUnsupported');
+    expect(onchange).not.toHaveBeenCalled();
+  });
+
+  test('shows a missing saved field as unavailable for replacement', async () => {
+    render(DynamicFieldFilter, {
+      props: {
+        filter: {
+          field: { id: 'cfid_42', customFieldId: 42, name: 'Status', type: 'enum' },
+          operator: '=',
+          value: 'Ready',
+          values: [],
+          fieldUnavailable: true,
+          invalid: true,
+          invalidReason: 'field_unavailable',
+        },
+        testIdPrefix: 'missing-field-filter',
+      },
+    });
+
+    expect(await screen.findByTestId('missing-field-filter-invalid')).toHaveTextContent(
+      'collections.savedFilterFieldUnavailable'
+    );
+    expect(screen.getByTestId('field-selector-value')).toHaveTextContent(
+      'Status (collections.unavailable)'
+    );
+  });
+
+  test('keeps an operator the QL catalog supports', async () => {
+    const onchange = vi.fn();
+    render(DynamicFieldFilter, {
+      props: {
+        filter: {
+          field: {
+            id: 'title',
+            name: 'Title',
+            type: 'text',
+            completion: {
+              name: 'title',
+              operators: ['=', '!=', '~', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+            },
+          },
+          operator: '~',
+          value: 'login',
+          values: [],
+        },
+        onchange,
+      },
+    });
+
+    await Promise.resolve();
+    expect(onchange).not.toHaveBeenCalled();
+  });
+
+  test('re-picking the same operator does not certify a value that needs repair', async () => {
+    const onchange = vi.fn();
+    render(DynamicFieldFilter, {
+      props: {
+        filter: {
+          field: {
+            id: 'projectId',
+            name: 'Project ID',
+            type: 'enum',
+            valueType: 'number',
+            completion: { operators: ['=', '!='] },
+          },
+          operator: '=',
+          value: '7',
+          values: [],
+          needsValueRepair: true,
+          invalidReason: 'value_type_changed',
+          invalid: true,
+        },
+        testIdPrefix: 'project-filter',
+        onchange,
+      },
+    });
+
+    const operator = await screen.findByTestId('project-filter-operator');
+    await fireEvent.click(within(operator).getByRole('combobox'));
+    const options = await screen.findAllByText('equals');
+    await fireEvent.click(options[options.length - 1]);
+
+    await waitFor(() =>
+      expect(onchange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ invalid: true, invalidReason: 'value_type_changed' })
+      )
+    );
+  });
+
+  test('marks a freshly selected field incomplete until it has a value', async () => {
+    const onchange = vi.fn();
+    render(DynamicFieldFilter, {
+      props: {
+        filter: { field: null, operator: '=', value: '', values: [] },
+        testIdPrefix: 'incomplete-filter',
+        onchange,
+      },
+    });
+
+    await fireEvent.click(await screen.findByTestId('field-selector-trigger'));
+    await fireEvent.click(await screen.findByTestId('field-option-key'));
+
+    await waitFor(() =>
+      expect(onchange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          invalid: true,
+          invalidReason: 'value_required',
+          validationState: 'incomplete',
+        })
+      )
+    );
+  });
+
+  test('uses a text pattern for contains on a user field', async () => {
+    render(DynamicFieldFilter, {
+      props: {
+        filter: {
+          field: { id: 'assignee', name: 'Assignee', type: 'user' },
+          operator: '~',
+          value: '',
+          values: [],
+        },
+        testIdPrefix: 'assignee-contains',
+        onchange: vi.fn(),
+      },
+    });
+
+    await Promise.resolve();
+    expect(screen.queryByTestId('assignee-contains-value-search')).not.toBeInTheDocument();
+    expect(screen.getByText('Enter value...')).toBeInTheDocument();
   });
 });

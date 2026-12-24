@@ -102,8 +102,8 @@ export class WorkspaceSettingsPage {
    * Add member to workspace via the Add Workspace Member modal.
    *
    * The modal uses a portalled UserPicker (searched by username via the
-   * shared pickUser helper) and the custom Select combobox for the role —
-   * both render their menus outside the dialog element.
+   * shared pickUser helper) and the multi-select RolePicker — both render
+   * their menus outside the dialog element.
    */
   async addMember(userId: number, username: string, roleId: number) {
     await this.clickTab('Members');
@@ -118,16 +118,15 @@ export class WorkspaceSettingsPage {
       username
     );
 
-    // Custom Select combobox: options carry data-option-id (the role id) in a
-    // portalled listbox. Wait for the listbox to close after selection so it
-    // can't intercept the submit click (a stuck-open listbox here caught a
-    // real onchange bug in WorkspaceMembers.svelte).
-    await dialog.locator('button[role="combobox"]').click();
-    const listbox = this.page.locator('[role="listbox"][data-melt-popover-content]');
+    // The role picker is a multi-select: the trigger is the testid'd wrapper,
+    // and selecting a role closes the portalled listbox on its own. Wait for it
+    // to detach so a lingering menu cannot intercept the submit click.
+    await dialog.getByTestId('workspace-member-roles').click();
+    const listbox = this.page.getByTestId('picker-option-list');
     await listbox.locator(`[role="option"][data-option-id="${roleId}"]`).click();
     await listbox.waitFor({ state: 'detached', timeout: 5000 });
 
-    await dialog.getByRole('button', { name: 'Add Member' }).click();
+    await dialog.getByTestId('workspace-member-add').click();
     await dialog.waitFor({ state: 'detached', timeout: 10000 });
     // Expect the new member row to appear in the list. NB: `memberRow` is a
     // comma-separated selector union — an inline `:has-text()` suffix would

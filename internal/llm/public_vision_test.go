@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"windshift/internal/database"
+	"windshift/internal/testutils"
 )
 
 func TestListEnabledPublic_EmptyListMarshalsAsArray(t *testing.T) {
@@ -84,5 +85,45 @@ func TestListEnabledPublic_ResolvesVision(t *testing.T) {
 		if byName[name] != exp {
 			t.Errorf("connection %s supports_vision = %v, want %v", name, byName[name], exp)
 		}
+	}
+}
+
+// TestListEnabledPublic_OneReadConnection proves the list releases its cursor
+// before the database-backed model-cache read that resolves vision capability.
+// With a single read connection a held cursor would deadlock the request.
+func TestListEnabledPublic_OneReadConnection(t *testing.T) {
+	tdb := testutils.CreateTestDBWithReadConns(t, true, 1)
+	t.Cleanup(func() { _ = tdb.Close() })
+	db := &testutils.TransactionPoolGuard{Database: tdb.GetDatabase(), GuardReadCursors: true}
+
+	cache := NewModelCache(db)
+	if err := cache.SaveSuccess("openrouter", []ModelInfo{
+		{ID: "vendor/catalog-only-123", SupportsVision: true},
+	}, time.Unix(1700000000, 0)); err != nil {
+		t.Fatalf("seed cache: %v", err)
+	}
+	if _, err := db.ExecWrite(`INSERT INTO llm_connections(name, provider_type, model, is_enabled, provider_config) VALUES
+		('A', 'openrouter', 'vendor/catalog-only-123', TRUE, NULL)`); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+
+	m := NewConnectionManager(db, nil, nil)
+	m.SetModelCache(cache)
+
+	done := make(chan error, 1)
+	go func() {
+		list, err := m.ListEnabledPublic()
+		if err == nil && (len(list) != 1 || !list[0].SupportsVision) {
+			err = fmt.Errorf("list = %+v, want one vision-capable connection", list)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ListEnabledPublic: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("ListEnabledPublic deadlocked with a one-connection read pool")
 	}
 }

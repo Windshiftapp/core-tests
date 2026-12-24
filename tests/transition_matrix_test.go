@@ -14,7 +14,7 @@ import (
 // matrix entry for a real item against that item's per-item endpoint, so the
 // two stay consistent.
 func TestTransitionMatrixEndpoint(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

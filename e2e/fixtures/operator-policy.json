@@ -1,0 +1,3 @@
+{
+  "deny": ["instance_lifecycle", "maintenance", "runtime_diagnostics", "plugin_exec", "ldap", "server_scripts", "imports", "ai", "ai_connection_management"]
+}

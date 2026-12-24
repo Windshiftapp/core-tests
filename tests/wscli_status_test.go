@@ -20,7 +20,7 @@ func insertWSCLIStatusID(t *testing.T, db database.Database, query string, args 
 }
 
 func TestWSCLI_StatusListUsesWorkspaceWorkflows(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	world := SeedWorld(t, ts)
 	db := ts.DB()

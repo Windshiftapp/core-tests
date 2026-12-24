@@ -96,6 +96,16 @@ func TestItemEvents_503WhenHubDisabled(t *testing.T) {
 	rr.AssertStatusCode(http.StatusServiceUnavailable)
 }
 
+func assertEventStreamHeaders(t *testing.T, header http.Header) {
+	t.Helper()
+	if ct := header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("expected text/event-stream, got %q", ct)
+	}
+	if control := header.Get("Cache-Control"); control != "no-cache, no-transform" {
+		t.Errorf("expected non-cacheable, untransformed stream, got Cache-Control %q", control)
+	}
+}
+
 func TestItemEvents_StreamsConnectedEventAndCleansUp(t *testing.T) {
 	tdb := testutils.CreateTestDB(t, true)
 	defer tdb.Close()
@@ -125,9 +135,7 @@ func TestItemEvents_StreamsConnectedEventAndCleansUp(t *testing.T) {
 	waitForCond(t, "subscriber registered", func() bool {
 		return hub.SubscriberCount(itemID) == 1
 	})
-	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
-		t.Errorf("expected text/event-stream, got %q", ct)
-	}
+	assertEventStreamHeaders(t, w.Header())
 
 	// A publish (as any mutation chokepoint would emit) reaches the stream as a
 	// coarse change frame.

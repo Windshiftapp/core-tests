@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   getAllTeams: vi.fn(),
   getCollection: vi.fn(),
   getBoardConfiguration: vi.fn(async () => null),
-  createBoardConfiguration: vi.fn(async (_collectionId, _workspaceId, data) => ({ id: 99, ...data })),
+  createBoardConfiguration: vi.fn(async (_collectionId, _workspaceId, data) => ({
+    id: 99,
+    ...data,
+  })),
   updateBoardConfiguration: vi.fn(async (_collectionId, _configId, data) => ({ id: 99, ...data })),
   invalidateBoardConfiguration: vi.fn(),
   getCatalog: vi.fn(async () => ({ fields: [], logical_operators: [] })),
@@ -22,30 +25,30 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../api/items.js', () => ({
   items: {
-        getAll: mocks.getAll,
-        bulkUpdate: mocks.bulkUpdate,
-        bulkTransition: mocks.bulkTransition,
-        bulkDelete: mocks.bulkDelete,
-        update: vi.fn(async (id, values) => ({ id, ...values })),
-        transition: vi.fn(async (id, statusId) => ({ id, status_id: statusId })),
-        delete: vi.fn(),
-        links: { getForItems: vi.fn(async () => ({})) },
-      },
-}))
+    getAll: mocks.getAll,
+    bulkUpdate: mocks.bulkUpdate,
+    bulkTransition: mocks.bulkTransition,
+    bulkDelete: mocks.bulkDelete,
+    update: vi.fn(async (id, values) => ({ id, ...values })),
+    transition: vi.fn(async (id, statusId) => ({ id, status_id: statusId })),
+    delete: vi.fn(),
+    links: { getForItems: vi.fn(async () => ({})) },
+  },
+}));
 
 vi.mock('../../api/teams.js', () => ({
   teams: { getAll: mocks.getAllTeams },
-}))
+}));
 
 vi.mock('../../api/collections.js', () => ({
   collections: {
-        get: mocks.getCollection,
-        getBoardConfiguration: mocks.getBoardConfiguration,
-        createBoardConfiguration: mocks.createBoardConfiguration,
-        updateBoardConfiguration: mocks.updateBoardConfiguration,
-      },
+    get: mocks.getCollection,
+    getBoardConfiguration: mocks.getBoardConfiguration,
+    createBoardConfiguration: mocks.createBoardConfiguration,
+    updateBoardConfiguration: mocks.updateBoardConfiguration,
+  },
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../../api/queryLanguage.js', () => ({
   queryLanguage: { getCatalog: mocks.getCatalog, getValues: vi.fn(async () => []) },
@@ -72,7 +75,7 @@ vi.mock('../../stores/auth.svelte.js', () => ({
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
   t: (key) => key,
-  i18n: { locale: 'en-US' },
+  i18n: { locale: 'en-US', getLocale: () => 'en-US' },
 }));
 
 vi.mock('../../stores/toasts.svelte.js', () => ({
@@ -87,34 +90,34 @@ vi.mock('../../router.js', () => ({
 
 vi.mock('../../stores/auth.svelte.js', () => ({
   authStore: {
-      get currentUser() {
-        return mocks.currentUser;
-      },
+    get currentUser() {
+      return mocks.currentUser;
     },
-}))
+  },
+}));
 
 vi.mock('../../stores/collectionContext.js', () => ({
   collectionStore: {
-      invalidateBoardConfiguration: mocks.invalidateBoardConfiguration,
-    },
-}))
+    invalidateBoardConfiguration: mocks.invalidateBoardConfiguration,
+  },
+}));
 
 vi.mock('../../stores/workspaceDataStore.svelte.js', () => ({
   workspaceDataStore: {
-      initialized: true,
-      workspaceId: 1,
-      workspace: { id: 1, key: 'SQA', name: 'Queue WS' },
-      users: [{ id: 7, name: 'Agent' }],
-      statuses: [{ id: 2, name: 'In Progress', category_id: 2, is_completed: false }],
-      statusCategories: [{ id: 2, name: 'In Progress', color: '#2563eb' }],
-      priorities: [{ id: 3, name: 'High', color: '#dc2626' }],
-      milestones: [],
-      iterations: [],
-      projects: [],
-      itemTypes: [],
-      customFieldDefinitions: [],
-      initialize: vi.fn().mockResolvedValue(undefined),
-    },
+    initialized: true,
+    workspaceId: 1,
+    workspace: { id: 1, key: 'SQA', name: 'Queue WS' },
+    users: [{ id: 7, name: 'Agent' }],
+    statuses: [{ id: 2, name: 'In Progress', category_id: 2, is_completed: false }],
+    statusCategories: [{ id: 2, name: 'In Progress', color: '#2563eb' }],
+    priorities: [{ id: 3, name: 'High', color: '#dc2626' }],
+    milestones: [],
+    iterations: [],
+    projects: [],
+    itemTypes: [],
+    customFieldDefinitions: [],
+    initialize: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 vi.mock('../../stores/workspaceGradient.svelte.js', () => ({
@@ -134,6 +137,7 @@ vi.mock('../../stores/workspacePermissions.svelte.js', () => ({
     get canEdit() {
       return mocks.canEdit;
     },
+    canDelete: () => false,
     canAdminWorkspace: () => mocks.canAdmin,
   },
 }));
@@ -163,14 +167,6 @@ vi.mock('../../stores/collectionFieldLinks.svelte.js', () => ({
 }));
 
 import SupportQueue from './SupportQueue.svelte';
-import { items } from '../../api/items.js';
-import { teams } from '../../api/teams.js';
-import { collections } from '../../api/collections.js';
-import { queryLanguage } from '../../api/queryLanguage.js';
-import { fetchAPI, fetchV2Data, setAPIRequestSessionKey } from '../../api/core.js';
-
-
-
 
 beforeAll(() => {
   if (!globalThis.IntersectionObserver) {
@@ -257,9 +253,7 @@ function mockApiResponses() {
   // the mock filters and paginates the way the server does.
   mocks.getAll.mockImplementation((filters = {}) => {
     const search = String(filters.search ?? '').toLowerCase();
-    const matching = search
-      ? ROWS.filter((row) => row.title.toLowerCase().includes(search))
-      : ROWS;
+    const matching = search ? ROWS.filter((row) => row.title.toLowerCase().includes(search)) : ROWS;
     const page = filters.page ?? 1;
     const limit = filters.limit ?? 100;
     const start = (page - 1) * limit;
@@ -325,8 +319,8 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() =>
       expect(screen.getByTestId('support-queue-tab-unassigned')).toHaveAttribute(
         'aria-selected',
-        'true',
-      ),
+        'true'
+      )
     );
     expect(screen.getByTestId('support-queue-tab-42')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('support-queue-row-11')).toBeVisible());
@@ -339,7 +333,7 @@ describe('SupportQueue list-shaped view', () => {
     // defaults, so its columns stay consistent with the list view.
     expect(screen.getByText('Key')).toBeInTheDocument();
     expect(screen.getByText('Title')).toBeInTheDocument();
-    expect(screen.getByText('Created')).toBeInTheDocument();
+    expect(screen.getByText('Created At')).toBeInTheDocument();
   });
 
   test('persists a column change through the shared board configuration and drops the list cache', async () => {
@@ -364,7 +358,11 @@ describe('SupportQueue list-shaped view', () => {
     render(SupportQueue, { props: { workspaceId: 1, collectionId: 5 } });
     await screen.findByTestId('support-queue-tab-unassigned');
 
-    await waitFor(() => expect(mocks.getBoardConfiguration).toHaveBeenCalledWith(5, 1));
+    await waitFor(() =>
+      expect(mocks.getBoardConfiguration).toHaveBeenCalledWith(5, 1, {
+        signal: expect.any(AbortSignal),
+      })
+    );
 
     await fireEvent.click(screen.getByTestId('queue-column-selector-trigger'));
     await fireEvent.click(await screen.findByTestId('add-column-assignee'));
@@ -391,25 +389,29 @@ describe('SupportQueue list-shaped view', () => {
     render(SupportQueue, { props: { workspaceId: 1 } });
     await screen.findByTestId('support-queue-row-11');
 
-    expect(mocks.getBoardConfiguration).toHaveBeenCalledWith(null, 1);
+    expect(mocks.getBoardConfiguration).toHaveBeenCalledWith(null, 1, {
+      signal: expect.any(AbortSignal),
+    });
     expect(screen.getByText('supportQueue.columnOwner')).toBeInTheDocument();
     expect(screen.getByText('supportQueue.columnUpdated')).toBeInTheDocument();
-    expect(screen.queryByText('Created')).toBeNull();
+    expect(screen.queryByText('Created At')).toBeNull();
   });
 
   test('bulk assignment routes the selected ids through the bulk endpoint', async () => {
     render(SupportQueue, { props: { workspaceId: 1 } });
 
     const checkbox = await screen.findByTestId('support-queue-item-checkbox-11');
-    fireEvent.change(checkbox, { target: { checked: true } });
+    await fireEvent.click(checkbox);
     await waitFor(() => expect(screen.getByTestId('support-queue-bulk-bar')).toBeVisible());
 
-    fireEvent.click(screen.getByTestId('support-queue-bulk-assign-me'));
+    await fireEvent.click(screen.getByTestId('support-queue-bulk-assign-me'));
 
     await waitFor(() => expect(mocks.bulkUpdate).toHaveBeenCalledTimes(1));
     expect(mocks.bulkUpdate).toHaveBeenCalledWith([11], { assignee_id: 7 });
     await waitFor(() =>
-      expect(mocks.fetchV2Data).toHaveBeenCalledWith(expect.stringContaining('/queues')),
+      expect(mocks.fetchV2Data).toHaveBeenCalledWith(expect.stringContaining('/queues'), {
+        signal: expect.any(AbortSignal),
+      })
     );
   });
 
@@ -421,7 +423,7 @@ describe('SupportQueue list-shaped view', () => {
     render(SupportQueue, { props: { workspaceId: 1 } });
 
     const checkbox = await screen.findByTestId('support-queue-item-checkbox-11');
-    fireEvent.change(checkbox, { target: { checked: true } });
+    await fireEvent.click(checkbox);
     await waitFor(() => expect(screen.getByTestId('support-queue-bulk-bar')).toBeVisible());
 
     // The team control is a searchable popover combobox, not a native select.
@@ -439,7 +441,7 @@ describe('SupportQueue list-shaped view', () => {
     render(SupportQueue, { props: { workspaceId: 1 } });
 
     const checkbox = await screen.findByTestId('support-queue-item-checkbox-11');
-    fireEvent.change(checkbox, { target: { checked: true } });
+    await fireEvent.click(checkbox);
     await waitFor(() => expect(screen.getByTestId('support-queue-bulk-bar')).toBeVisible());
 
     await fireEvent.click(document.getElementById('support-queue-bulk-status'));
@@ -455,7 +457,9 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() => expect(mocks.bulkTransition).toHaveBeenCalledTimes(1));
     expect(mocks.bulkTransition).toHaveBeenCalledWith([11], 2);
     await waitFor(() =>
-      expect(mocks.fetchV2Data).toHaveBeenCalledWith(expect.stringContaining('/queues')),
+      expect(mocks.fetchV2Data).toHaveBeenCalledWith(expect.stringContaining('/queues'), {
+        signal: expect.any(AbortSignal),
+      })
     );
   });
 
@@ -463,7 +467,7 @@ describe('SupportQueue list-shaped view', () => {
     render(SupportQueue, { props: { workspaceId: 1 } });
 
     const checkbox = await screen.findByTestId('support-queue-item-checkbox-11');
-    fireEvent.change(checkbox, { target: { checked: true } });
+    await fireEvent.click(checkbox);
     await waitFor(() => expect(screen.getByTestId('support-queue-bulk-bar')).toBeVisible());
 
     await fireEvent.click(screen.getByTestId('support-queue-bulk-delete'));
@@ -472,7 +476,9 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() => expect(mocks.bulkDelete).toHaveBeenCalledTimes(1));
     expect(mocks.bulkDelete).toHaveBeenCalledWith([11]);
     await waitFor(() =>
-      expect(mocks.fetchV2Data).toHaveBeenCalledWith(expect.stringContaining('/queues')),
+      expect(mocks.fetchV2Data).toHaveBeenCalledWith(expect.stringContaining('/queues'), {
+        signal: expect.any(AbortSignal),
+      })
     );
   });
 
@@ -514,7 +520,8 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() => expect(screen.queryByTestId('support-queue-row-11')).toBeNull());
     expect(screen.getByTestId('support-queue-row-12')).toBeVisible();
     expect(mocks.getAll).toHaveBeenLastCalledWith(
-      expect.objectContaining({ search: 'attachment', page: 1 })
+      expect.objectContaining({ search: 'attachment', page: 1 }),
+      { signal: expect.any(AbortSignal) }
     );
   });
 
@@ -537,9 +544,9 @@ describe('SupportQueue list-shaped view', () => {
 
     await waitFor(() => expect(screen.getByTestId('support-queue-row-200')).toBeVisible());
     expect(screen.queryByTestId('support-queue-row-100')).toBeNull();
-    expect(mocks.getAll).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2, limit: 2 })
-    );
+    expect(mocks.getAll).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, limit: 2 }), {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   test('falls back to the unassigned preset when the deep-linked queue is gone', async () => {
@@ -548,8 +555,8 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() =>
       expect(screen.getByTestId('support-queue-tab-unassigned')).toHaveAttribute(
         'aria-selected',
-        'true',
-      ),
+        'true'
+      )
     );
   });
 
@@ -571,11 +578,11 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() =>
       expect(mocks.fetchV2Data).toHaveBeenCalledWith(
         '/workspaces/SQA/queues',
-        expect.objectContaining({ method: 'POST' }),
-      ),
+        expect.objectContaining({ method: 'POST' })
+      )
     );
     const [, options] = mocks.fetchV2Data.mock.calls.find(
-      ([url, opts]) => url === '/workspaces/SQA/queues' && opts?.method === 'POST',
+      ([url, opts]) => url === '/workspaces/SQA/queues' && opts?.method === 'POST'
     );
     expect(JSON.parse(options.body)).toEqual({
       name: 'Escalations',
@@ -603,17 +610,104 @@ describe('SupportQueue list-shaped view', () => {
         expect.objectContaining({
           method: 'PATCH',
           headers: { 'Content-Type': 'application/merge-patch+json' },
-        }),
-      ),
+        })
+      )
     );
     const [, options] = mocks.fetchV2Data.mock.calls.find(
-      ([url, opts]) => url === '/queues/42' && opts?.method === 'PATCH',
+      ([url, opts]) => url === '/queues/42' && opts?.method === 'PATCH'
     );
     expect(JSON.parse(options.body)).toEqual({
       name: 'Renamed queue',
       ql_query: 'cf_priority = 3',
       filter_state: '{"dynamicFields":[]}',
     });
+  });
+
+  test('blocks Save until a saved queue filter is validated', async () => {
+    const savedQueue = {
+      id: 77,
+      name: 'Validated queue',
+      count: 0,
+      ql: '`cfid_8` = "draft"',
+      builtin: false,
+      filter_state: JSON.stringify({
+        dynamicFields: [
+          {
+            field: { id: 'cfid_8', customFieldId: 8, name: 'Stage', type: 'text' },
+            operator: '=',
+            value: 'draft',
+            values: [],
+          },
+        ],
+      }),
+    };
+    mocks.fetchV2Data.mockImplementation((url) => {
+      if (url.includes('/queues')) return Promise.resolve([...QUEUES, savedQueue]);
+      return Promise.resolve([]);
+    });
+
+    const catalogDeferred = deferred();
+    mocks.getCatalog.mockImplementationOnce(() => catalogDeferred.promise);
+
+    render(SupportQueue, { props: { workspaceId: 1 } });
+    await screen.findByTestId('support-queue-tab-77');
+    await fireEvent.click(screen.getByTestId('support-queue-tab-77'));
+    await fireEvent.click(await screen.findByTestId('support-queue-menu-77'));
+    await fireEvent.click(await screen.findByTestId('support-queue-edit'));
+
+    await screen.findByTestId('queue-editor-name');
+    expect(screen.getByTestId('queue-editor-save')).toBeDisabled();
+
+    catalogDeferred.resolve({
+      fields: [
+        {
+          name: 'cfid_8',
+          label: 'Stage',
+          aliases: ['cf_stage'],
+          field_type: 'text',
+          value_type: 'string',
+          operators: ['=', '!=', '~', 'IN', 'NOT IN', 'IS NULL', 'IS NOT NULL'],
+        },
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByTestId('queue-editor-save')).toBeEnabled());
+  });
+
+  test('lists an invalid stored queue and offers repair instead of executing it', async () => {
+    const invalidQueue = {
+      id: 88,
+      name: 'Legacy range',
+      count: 0,
+      ql: 'id > 100',
+      builtin: false,
+      invalid: true,
+      filter_state: JSON.stringify({
+        dynamicFields: [
+          {
+            field: { id: 'id', type: 'number' },
+            operator: '>',
+            value: 100,
+            values: [],
+            invalid: true,
+            invalidReason: 'operator_unsupported',
+          },
+        ],
+      }),
+    };
+    mocks.fetchV2Data.mockImplementation((url) => {
+      if (url.includes('/queues')) return Promise.resolve([...QUEUES, invalidQueue]);
+      return Promise.resolve([]);
+    });
+
+    render(SupportQueue, { props: { workspaceId: 1 } });
+    await screen.findByTestId('support-queue-tab-88');
+    mocks.getAll.mockClear();
+    await fireEvent.click(screen.getByTestId('support-queue-tab-88'));
+
+    expect(await screen.findByTestId('support-queue-invalid')).toBeInTheDocument();
+    expect(screen.getByTestId('support-queue-invalid-repair')).toBeInTheDocument();
+    expect(mocks.getAll).not.toHaveBeenCalled();
   });
 
   test('removes a built-in preset through the tab menu', async () => {
@@ -626,8 +720,8 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() =>
       expect(mocks.fetchV2Data).toHaveBeenCalledWith(
         '/workspaces/SQA/queues/builtins/unassigned',
-        expect.objectContaining({ method: 'PUT' }),
-      ),
+        expect.objectContaining({ method: 'PUT' })
+      )
     );
   });
 
@@ -643,8 +737,8 @@ describe('SupportQueue list-shaped view', () => {
     await waitFor(() =>
       expect(mocks.fetchV2Data).toHaveBeenCalledWith(
         '/queues/42',
-        expect.objectContaining({ method: 'DELETE' }),
-      ),
+        expect.objectContaining({ method: 'DELETE' })
+      )
     );
   });
 
@@ -652,7 +746,9 @@ describe('SupportQueue list-shaped view', () => {
     render(SupportQueue, { props: { workspaceId: 1, collectionId: 5 } });
 
     await waitFor(() =>
-      expect(mocks.fetchV2Data).toHaveBeenCalledWith('/collections/5/queues'),
+      expect(mocks.fetchV2Data).toHaveBeenCalledWith('/collections/5/queues', {
+        signal: expect.any(AbortSignal),
+      })
     );
     await waitFor(() => expect(screen.getByTestId('support-queue-add')).toBeInTheDocument());
   });

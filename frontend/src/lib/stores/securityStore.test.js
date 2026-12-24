@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('./auth.svelte.js', () => ({
+  authStore: { completePasskeyLogin: vi.fn().mockResolvedValue(true) },
+}));
+
 vi.mock('../api/users.js', () => ({
   getUser: vi.fn(),
   getUserCredentials: vi.fn(),
@@ -13,6 +17,7 @@ vi.mock('../api/users.js', () => ({
 import { completeFIDORegistration, createApiToken, getApiTokens, getUser, getUserCredentials, startFIDORegistration } from '../api/users.js';
 import { capabilitiesStore } from './capabilities.svelte.js';
 import { securityStore } from './securityStore.svelte.js';
+import { authStore } from './auth.svelte.js';
 import { getScopeCatalog } from '../api/users.js';
 
 describe('securityStore API tokens', () => {
@@ -79,6 +84,7 @@ describe('securityStore passkey enrollment mode', () => {
     expect(getUser).not.toHaveBeenCalled();
     expect(getUserCredentials).not.toHaveBeenCalled();
     expect(getApiTokens).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it('reuses the shell feature snapshot instead of fetching features again', async () => {
@@ -145,6 +151,7 @@ describe('securityStore passkey enrollment mode', () => {
       response: { id: 'processed-credential' },
     });
     expect(result).toEqual({ success: true, wasEnrollmentRequired: true });
+    expect(authStore.completePasskeyLogin).toHaveBeenCalledOnce();
     expect(securityStore.enrollmentOnly).toBe(false);
     expect(securityStore.showEnrollmentBanner).toBe(false);
     expect(securityStore.showAddCredential).toBe(false);

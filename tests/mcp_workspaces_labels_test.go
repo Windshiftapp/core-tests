@@ -9,7 +9,7 @@ import (
 )
 
 func TestMCP_ListWorkspaces(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -35,7 +35,7 @@ func TestMCP_ListWorkspaces(t *testing.T) {
 }
 
 func TestMCP_GetWorkspace(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -51,7 +51,7 @@ func TestMCP_GetWorkspace(t *testing.T) {
 }
 
 func TestMCP_ListLabels(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -77,7 +77,7 @@ func TestMCP_ListLabels(t *testing.T) {
 }
 
 func TestMCP_SetItemLabels(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

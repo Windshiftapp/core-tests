@@ -64,6 +64,18 @@ func recentBriefingRuns(t *testing.T, db database.Database) []*models.SchedulerR
 	return runs
 }
 
+func TestBriefingSchedulerImmediateShutdownAndRestart(t *testing.T) {
+	t.Parallel()
+	scheduler, db := newBriefingSchedulerForTest(t, nil)
+	for range 2 {
+		scheduler.Start()
+		scheduler.Stop()
+	}
+	if runs := recentBriefingRuns(t, db); len(runs) != 0 {
+		t.Fatalf("idle scheduler recorded %d runs during shutdown", len(runs))
+	}
+}
+
 // TestBriefingSchedulerSkipsRunRecordWhenNoProviderAvailable pins that an idle
 // tick caused by a missing AI provider does not leave a successful briefing run
 // behind, which would make the diagnostics view report a generation that never

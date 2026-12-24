@@ -85,6 +85,43 @@ func (c *readThenAnswerClient) Complete(context.Context, llm.CompletionRequest) 
 func (*readThenAnswerClient) Health(context.Context) error { return nil }
 func (*readThenAnswerClient) Available() bool              { return true }
 
+// updateThenAnswerClient drives one update_item call, then answers. It lets a
+// dispatcher test exercise a real tool write end to end.
+type updateThenAnswerClient struct {
+	calls int
+}
+
+func (c *updateThenAnswerClient) Complete(context.Context, llm.CompletionRequest) (*llm.CompletionResponse, error) {
+	c.calls++
+	if c.calls == 1 {
+		return &llm.CompletionResponse{Choices: []llm.Choice{{
+			Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{
+				ID:       "update-item",
+				Type:     "function",
+				Function: llm.FunctionCall{Name: "update_item", Arguments: `{"item_id":101,"title":"Updated by Standard agent"}`},
+			}}},
+			FinishReason: "tool_calls",
+		}}}, nil
+	}
+	return &llm.CompletionResponse{Choices: []llm.Choice{{
+		Message:      llm.Message{Role: "assistant", Content: "Updated the item."},
+		FinishReason: "stop",
+	}}}, nil
+}
+
+func (*updateThenAnswerClient) Health(context.Context) error { return nil }
+func (*updateThenAnswerClient) Available() bool              { return true }
+
+// recordingItemUpdatedEmitter counts the update pipeline's emitted events so a
+// test can tell the injected application service from the emitter-less fallback.
+type recordingItemUpdatedEmitter struct {
+	calls int
+}
+
+func (e *recordingItemUpdatedEmitter) EmitItemUpdated(*models.Item, *models.Item, bool, bool, int, []services.HistoryEntry, ...string) {
+	e.calls++
+}
+
 func newStandardRuntime(t *testing.T, resolver LLMResolver) (*Dispatcher, *repository.AgentRunRepository, int, int, int) {
 	return newStandardRuntimeWithDB(t, resolver, nil)
 }
@@ -152,6 +189,10 @@ func newStandardRuntimeWithDB(t *testing.T, resolver LLMResolver, wrapDB func(da
 }
 
 func insertRunningStandard(t *testing.T, dispatcher *Dispatcher, runs *repository.AgentRunRepository, humanID, agentID, itemID int, private bool) *models.AgentRun {
+	return insertRunningStandardWithTools(t, dispatcher, runs, humanID, agentID, itemID, private, []string{})
+}
+
+func insertRunningStandardWithTools(t *testing.T, dispatcher *Dispatcher, runs *repository.AgentRunRepository, humanID, agentID, itemID int, private bool, toolNames []string) *models.AgentRun {
 	t.Helper()
 	db := dispatcher.opts.DB
 	commentID := testutils.InsertID(t, db, `
@@ -165,7 +206,7 @@ func insertRunningStandard(t *testing.T, dispatcher *Dispatcher, runs *repositor
 		ActingUserID:   agentID,
 		ActingName:     "Standard Agent",
 		Instructions:   "Handle the request.",
-		ToolNames:      []string{},
+		ToolNames:      toolNames,
 	})
 	runID, err := runs.Insert(context.Background(), &models.AgentRun{
 		WorkspaceID:            1,
@@ -197,6 +238,36 @@ func insertRunningStandard(t *testing.T, dispatcher *Dispatcher, runs *repositor
 	return run
 }
 
+func TestDispatcherItemWriteUsesInjectedApplicationService(t *testing.T) {
+	dispatcher, runs, humanID, agentID, itemID := newStandardRuntime(t, fixedResolver{client: &updateThenAnswerClient{}})
+	db := dispatcher.opts.DB
+	if _, err := db.Exec(`
+		INSERT INTO role_permissions (role_id, permission_id)
+		SELECT (SELECT id FROM workspace_roles WHERE name = 'Viewer'), id
+		FROM permissions WHERE permission_key = ?
+	`, models.PermissionItemEdit); err != nil {
+		t.Fatalf("grant item.edit to the acting identity: %v", err)
+	}
+
+	update := services.NewItemUpdateApplicationService(db, dispatcher.opts.Permissions)
+	emitter := &recordingItemUpdatedEmitter{}
+	update.SetEmitter(emitter)
+	dispatcher.opts.ItemApplication = services.NewItemApplicationService(
+		db,
+		dispatcher.opts.Permissions,
+		services.NewItemCreationService(db, dispatcher.opts.Permissions),
+		update,
+		services.NewItemDeletionApplicationService(db, dispatcher.opts.Permissions),
+	)
+
+	run := insertRunningStandardWithTools(t, dispatcher, runs, humanID, agentID, itemID, false, []string{"update_item"})
+	dispatcher.execute(run)
+
+	if emitter.calls == 0 {
+		t.Fatal("dispatcher item write did not use the injected application service")
+	}
+}
+
 func TestDispatcherExecutePostsAgentAuthoredCommentWithInheritedPrivacy(t *testing.T) {
 	dispatcher, runs, humanID, agentID, itemID := newStandardRuntime(t,
 		fixedResolver{client: finalAnswerClient{answer: "Completed the requested review."}})
@@ -222,6 +293,33 @@ func TestDispatcherExecutePostsAgentAuthoredCommentWithInheritedPrivacy(t *testi
 	}
 	if authorID != agentID || content != "Completed the requested review." || !private {
 		t.Fatalf("final comment = author:%d private:%v content:%q", authorID, private, content)
+	}
+}
+
+func TestDispatcherMissingTriggerDoesNotPublishReply(t *testing.T) {
+	t.Parallel()
+	dispatcher, runs, humanID, agentID, itemID := newStandardRuntime(t,
+		fixedResolver{client: finalAnswerClient{answer: "Private review details"}})
+	run := insertRunningStandard(t, dispatcher, runs, humanID, agentID, itemID, true)
+	if _, err := dispatcher.opts.DB.ExecWrite("DELETE FROM comments WHERE id = ?", run.Trigger.CommentID); err != nil {
+		t.Fatal(err)
+	}
+
+	dispatcher.execute(run)
+
+	var replies int
+	if err := dispatcher.opts.DB.QueryRow("SELECT COUNT(*) FROM comments WHERE item_id = ? AND author_id = ?", itemID, agentID).Scan(&replies); err != nil {
+		t.Fatal(err)
+	}
+	if replies != 0 {
+		t.Errorf("published %d replies without a known audience", replies)
+	}
+	got, err := runs.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != models.AgentRunStatusFailed || got.Error != "Could not verify the original comment's visibility. No reply was posted." {
+		t.Fatalf("status=%s error=%q", got.Status, got.Error)
 	}
 }
 

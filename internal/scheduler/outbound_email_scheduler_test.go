@@ -256,10 +256,8 @@ func TestOutboundEmailSchedulerFiresOnTick(t *testing.T) {
 	defer os.Stop()
 
 	deadline := time.Now().Add(500 * time.Millisecond)
-	tick := time.NewTicker(5 * time.Millisecond)
-	defer tick.Stop()
 	for time.Now().Before(deadline) && reply.pendingCount() != 0 {
-		<-tick.C
+		<-time.After(5 * time.Millisecond)
 	}
 	if reply.pendingCount() != 0 {
 		t.Fatalf("pending = %d, want 0 after a tick", reply.pendingCount())

@@ -124,6 +124,16 @@ test.describe('List View', () => {
     });
   });
 
+  test.describe('List Empty State', () => {
+    test('opens the create modal from the empty state button', async () => {
+      await listViewPage.goto(workspaceId);
+      await listViewPage.verifyListVisible();
+
+      await expect(listViewPage.page.getByTestId('list-empty-create-item')).toBeVisible();
+      await listViewPage.clickEmptyCreateItem();
+    });
+  });
+
   test.describe('List Sorting', () => {
     test('should sort items by column', async ({ request }) => {
       // Titles share the "E2E Test Item " prefix, so ascending order is decided
@@ -187,6 +197,30 @@ test.describe('List View', () => {
       const modal = listViewPage.page.getByTestId('item-detail-modal');
       await expect(modal).toBeVisible({ timeout: 10000 });
       await expect(modal.getByTestId('item-title-edit')).toHaveText(item.title);
+    });
+
+    test('opens the item detail modal when clicking the title instead of editing it', async ({
+      request,
+    }) => {
+      const item = generateItem(0, 'click-title');
+      const created = await createItemViaAPI(request, Number(workspaceId), {
+        title: item.title,
+        description: item.description,
+      });
+
+      await listViewPage.goto(workspaceId);
+      const titleCell = listViewPage.page.getByTestId(`workspace-item-title-${created.id}`);
+      await expect(titleCell).toBeVisible();
+
+      const titleLink = titleCell.getByTestId(`list-cell-title-link-${created.id}`);
+      await titleLink.click();
+
+      const modal = listViewPage.page.getByTestId('item-detail-modal');
+      await expect(modal).toBeVisible({ timeout: 10000 });
+      await expect(modal.getByTestId('item-title-edit')).toHaveText(item.title);
+      // The click must not have swapped the title into an inline editor.
+      await expect(titleLink).toHaveText(item.title);
+      expect(await titleCell.evaluate((cell) => cell.getElementsByTagName('input').length)).toBe(0);
     });
   });
 });

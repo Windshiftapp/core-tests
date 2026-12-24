@@ -9,7 +9,7 @@ import (
 )
 
 func TestEmptyCollectionQueryPreservesFilteredPagination(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "Empty collection", shortKey("ECQ"))
 	for i := range 11 {
@@ -77,7 +77,7 @@ func TestEmptyCollectionQueryPreservesFilteredPagination(t *testing.T) {
 }
 
 func TestEmptyCollectionQueryExcludesInaccessibleWorkspaces(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	visibleWS, _ := CreateTestWorkspace(t, server, "Visible collection scope", shortKey("ECV"))
 	hiddenWS, _ := CreateTestWorkspace(t, server, "Hidden collection scope", shortKey("ECH"))

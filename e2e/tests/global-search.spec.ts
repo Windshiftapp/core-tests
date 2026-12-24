@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import {
 	createItemViaAPI,
+	createItemsViaAPI,
 	createWorkspaceViaAPI,
 	updateItemViaAPI,
 } from "../fixtures/api-helpers";
@@ -38,6 +39,41 @@ async function chooseMultiFilter(
 }
 
 test.describe("WI-696: critical global-search journeys", () => {
+	test("Back from an item restores the results page and a new query starts on page one", async ({
+		page,
+		request,
+	}) => {
+		const token = `Paging${crypto.randomUUID().replaceAll("-", "")}`;
+		const workspace = await createWorkspaceViaAPI(
+			request,
+			generateWorkspace(token),
+		);
+		await createItemsViaAPI(
+			request,
+			workspace.id,
+			Array.from({ length: 11 }, (_, i) => ({ title: `${token} entry ${i}` })),
+		);
+		await page.goto("/search?page_size=10");
+		const query = page.getByTestId("global-search-query");
+		await query.fill(token);
+		await query.press("Enter");
+		const rows = page.getByTestId(/^global-search-result-\d+$/);
+		await expect(rows).toHaveCount(10);
+		await page.getByTestId("pagination-next").click();
+		await expect(rows).toHaveCount(1);
+		const resultId = await rows.getAttribute("data-testid");
+		await rows.click();
+		await expect(page).toHaveURL(/\/items\/\d+$/);
+		await page.goBack();
+		await expect(rows).toHaveCount(1);
+		await expect(rows).toHaveAttribute("data-testid", resultId!);
+		await query.fill(`${token} entry`);
+		await query.press("Enter");
+		await expect(rows).toHaveCount(10);
+		await page.reload();
+		await expect(rows).toHaveCount(10);
+	});
+
 	test("searches by title and item key, renders metadata, and opens detail", async ({
 		page,
 		request,

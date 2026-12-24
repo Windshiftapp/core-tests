@@ -5,7 +5,13 @@ vi.mock('../../api/sla.js', () => ({
 }));
 
 import { sla } from '../../api/sla.js';
-import { getItemSLA, getSLAThresholds, invalidateSLAState, invalidateSLAThresholds, resetSLAState } from './slaState.js';
+import {
+  getItemSLA,
+  getSLAThresholds,
+  invalidateSLAState,
+  invalidateSLAThresholds,
+  resetSLAState,
+} from './slaState.js';
 
 function flushMicrotasks() {
   return new Promise((resolve) => queueMicrotask(resolve));
@@ -22,6 +28,114 @@ describe('slaState batch coalescing', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('does not reuse the previous workspace state after an item moves', async () => {
+    sla.getItemSLABatch = vi
+      .fn()
+      .mockResolvedValueOnce({ 11: [{ metric_id: 1 }] })
+      .mockResolvedValueOnce({ 11: [{ metric_id: 2 }] });
+    await getItemSLA(11, 5);
+    window.dispatchEvent(
+      new CustomEvent('refresh-work-items', { detail: { itemId: 11, workspaceId: 6 } })
+    );
+    expect(await getItemSLA(11, 6)).toEqual([{ metric_id: 2 }]);
+    expect(sla.getItemSLABatch.mock.calls.map(([workspace, ids]) => [workspace, ids])).toEqual([
+      [5, [11]],
+      [6, [11]],
+    ]);
+  });
+
+  it('waits for an old workspace read before fetching a moved item in its new workspace', async () => {
+    let resolve;
+    sla.getItemSLABatch = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          })
+      )
+      .mockResolvedValue({ 11: [{ metric_id: 2 }] });
+    const oldWorkspace = getItemSLA(11, 5);
+    await flushMicrotasks();
+    const newWorkspace = getItemSLA(11, 6);
+    await flushMicrotasks();
+    expect(sla.getItemSLABatch).toHaveBeenCalledTimes(1);
+    resolve({ 11: [{ metric_id: 1 }] });
+    expect(await Promise.all([oldWorkspace, newWorkspace])).toEqual([
+      [{ metric_id: 2 }],
+      [{ metric_id: 2 }],
+    ]);
+    expect(sla.getItemSLABatch.mock.calls.map(([workspace, ids]) => [workspace, ids])).toEqual([
+      [5, [11]],
+      [6, [11]],
+    ]);
+  });
+
+  it('only rereads changed IDs and preserves other workspace caches', async () => {
+    sla.getItemSLABatch = vi.fn().mockResolvedValue({});
+    await Promise.all([getItemSLA(11, 5), getItemSLA(12, 5), getItemSLA(13, 6)]);
+    sla.getItemSLABatch.mockClear();
+    window.dispatchEvent(
+      new CustomEvent('refresh-work-items', {
+        detail: { itemIds: ['11'], workspaceId: 5 },
+      })
+    );
+    await Promise.all([getItemSLA(11, 5), getItemSLA(12, 5), getItemSLA(13, 6)]);
+    expect(sla.getItemSLABatch.mock.calls.map(([workspace, ids]) => [workspace, ids])).toEqual([
+      [5, [11]],
+    ]);
+  });
+
+  it('retains in-flight ownership and replaces only stale batch members after settlement', async () => {
+    let resolveBatch;
+    sla.getItemSLABatch = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveBatch = resolve;
+          })
+      )
+      .mockResolvedValue({ 11: [{ metric_id: 2 }] });
+    const first = getItemSLA(11, 5);
+    const unchanged = getItemSLA(12, 5);
+    await flushMicrotasks();
+    window.dispatchEvent(
+      new CustomEvent('refresh-work-items', { detail: { itemId: 11, workspaceId: 5 } })
+    );
+    const remount = getItemSLA('11', 5);
+    await flushMicrotasks();
+    const outstandingCalls = sla.getItemSLABatch.mock.calls.length;
+    resolveBatch({ 11: [{ metric_id: 1 }], 12: [{ metric_id: 3 }] });
+    expect(await Promise.all([first, remount, unchanged])).toEqual([
+      [{ metric_id: 2 }],
+      [{ metric_id: 2 }],
+      [{ metric_id: 3 }],
+    ]);
+    expect(outstandingCalls).toBe(1);
+    expect(sla.getItemSLABatch.mock.calls.map(([, ids]) => ids)).toEqual([[11, 12], [11]]);
+    await Promise.all([getItemSLA(11, 5), getItemSLA(12, 5)]);
+    expect(sla.getItemSLABatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps unrelated in-flight work when a workspace-wide event arrives', async () => {
+    let resolveBatch;
+    sla.getItemSLABatch = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBatch = resolve;
+        })
+    );
+    const first = getItemSLA(13, 6);
+    await flushMicrotasks();
+    window.dispatchEvent(new CustomEvent('refresh-work-items', { detail: { workspaceId: 5 } }));
+    const remount = getItemSLA(13, 6);
+    resolveBatch({ 13: [{ metric_id: 3 }] });
+    await Promise.all([first, remount]);
+    expect(await getItemSLA(13, 6)).toEqual([{ metric_id: 3 }]);
+    expect(sla.getItemSLABatch).toHaveBeenCalledTimes(1);
   });
 
   it('coalesces same-tick reads for one workspace into a single batch request', async () => {
@@ -45,6 +159,79 @@ describe('slaState batch coalescing', () => {
     expect(await second).toEqual([{ metric_id: 1, metric_name: 'First response' }]);
     // The per-item fallback must stay unused when the batch succeeds.
     expect(sla.getItemSLA?.mock?.calls?.length ?? 0).toBe(0);
+  });
+
+  it('uses workspace-wide and unknown fallbacks without refreshing thresholds', async () => {
+    sla.getItemSLABatch = vi.fn().mockResolvedValue({});
+    sla.getWarningThresholds = vi.fn().mockResolvedValue([{ percent: 80 }]);
+    const readAll = () =>
+      Promise.all([getItemSLA(11, 5), getItemSLA(12, 5), getItemSLA(13, 6), getSLAThresholds(5)]);
+    await readAll();
+    sla.getItemSLABatch.mockClear();
+    window.dispatchEvent(new CustomEvent('refresh-work-items', { detail: { workspaceId: 5 } }));
+    await readAll();
+    expect(sla.getItemSLABatch.mock.calls.map(([workspace, ids]) => [workspace, ids])).toEqual([
+      [5, [11, 12]],
+    ]);
+    sla.getItemSLABatch.mockClear();
+    window.dispatchEvent(new CustomEvent('refresh-work-items'));
+    await readAll();
+    expect(sla.getItemSLABatch.mock.calls.map(([workspace, ids]) => [workspace, ids])).toEqual([
+      [5, [11, 12]],
+      [6, [13]],
+    ]);
+    expect(sla.getWarningThresholds).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not duplicate a queued read invalidated before transport starts', async () => {
+    sla.getItemSLABatch = vi.fn().mockResolvedValue({ 11: [{ metric_id: 2 }] });
+    const pending = getItemSLA(11, 5);
+    invalidateSLAState({ itemId: 11 });
+    expect(await pending).toEqual([{ metric_id: 2 }]);
+    expect(sla.getItemSLABatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('serializes invalidated single-item reads and never caches an authorization failure', async () => {
+    let resolve;
+    sla.getItemSLA = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          })
+      )
+      .mockRejectedValueOnce({ status: 403 })
+      .mockResolvedValueOnce([{ metric_id: 3 }]);
+    const pending = getItemSLA(11);
+    invalidateSLAState({ itemId: 11 });
+    const remount = getItemSLA(11);
+    expect(sla.getItemSLA).toHaveBeenCalledTimes(1);
+    resolve([{ metric_id: 1 }]);
+    expect(await Promise.all([pending, remount])).toEqual([[], []]);
+    expect(await getItemSLA(11)).toEqual([{ metric_id: 3 }]);
+    expect(sla.getItemSLA).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not let a previous session response overwrite a new session read', async () => {
+    let resolve;
+    sla.getItemSLABatch = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          })
+      )
+      .mockResolvedValue({ 11: [{ metric_id: 2 }] });
+    const oldSession = getItemSLA(11, 5);
+    await flushMicrotasks();
+    resetSLAState();
+    expect(await getItemSLA(11, 5)).toEqual([{ metric_id: 2 }]);
+    resolve({ 11: [{ metric_id: 1 }] });
+    expect(await oldSession).toEqual([]);
+    expect(await getItemSLA(11, 5)).toEqual([{ metric_id: 2 }]);
+    expect(sla.getItemSLABatch).toHaveBeenCalledTimes(2);
   });
 
   it('does not fan out per-item reads when the batch request fails', async () => {
@@ -274,7 +461,7 @@ describe('slaState threshold freshness', () => {
     expect(sla.getWarningThresholds).toHaveBeenCalledTimes(2);
   });
 
-  it('does not discard another workspace\'s in-flight fetch when one is invalidated', async () => {
+  it("does not discard another workspace's in-flight fetch when one is invalidated", async () => {
     let resolveFive;
     sla.getWarningThresholds.mockImplementation((workspaceId) => {
       if (Number(workspaceId) === 5) {

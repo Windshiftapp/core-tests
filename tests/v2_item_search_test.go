@@ -91,6 +91,40 @@ func TestV2ItemSearch(t *testing.T) {
 	}
 }
 
+func TestV2ItemListKoreanTitleFilters(t *testing.T) {
+	server, _ := StartTestServer(t, GetDBType())
+	CreateBearerToken(t, server)
+	workspaceID, _ := CreateTestWorkspace(t, server, "Korean title filters", shortKey("KR"))
+	want := []int{
+		CreateTestItem(t, server, workspaceID, "신규 온보딩 결과 확인"),
+		CreateTestItem(t, server, workspaceID, "신규 온보딩 안내문 정리"),
+	}
+	CreateTestItem(t, server, workspaceID, "신규 계정 확인")
+	slices.Sort(want)
+
+	for _, tc := range []struct{ key, value string }{
+		{"search", "신규 온보딩"},
+		{"ql", `title ~ "신규 온보딩"`},
+		{"ql", `title ~ "온보딩"`},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			path := fmt.Sprintf("/v2/items?workspace_id=%d&%s=%s", workspaceID, tc.key, url.QueryEscape(tc.value))
+			resp := MakeAuthRequest(t, server, http.MethodGet, path, nil)
+			defer resp.Body.Close()
+			AssertStatusCode(t, resp, http.StatusOK)
+			var body struct {
+				Data []models.Item `json:"data"`
+			}
+			DecodeJSON(t, resp, &body)
+			got := itemIDs(body.Data)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("IDs = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestV2ItemSearchRequiresReadScope(t *testing.T) {
 	server, _ := StartTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
@@ -109,4 +143,123 @@ func TestV2ItemSearchRequiresReadScope(t *testing.T) {
 	if denial.Error.Code != "insufficient_permission" || denial.Error.Message != "Token lacks a required scope" || !reflect.DeepEqual(denial.Error.Details, map[string][]string{"required": {"items:read"}}) {
 		t.Fatalf("scope denial = %+v", denial)
 	}
+}
+
+func TestV2ItemSearchPartialKeyAndWorkspaceNumber(t *testing.T) {
+	server, _ := StartTestServer(t, GetDBType())
+	CreateBearerToken(t, server)
+	visible, key := CreateTestWorkspace(t, server, "Partial key search", shortKey("PK"))
+	words := []string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
+	for _, word := range words {
+		CreateTestItem(t, server, visible, fmt.Sprintf("Partial key item %s", word))
+	}
+	response := MakeAuthRequest(t, server, http.MethodGet, fmt.Sprintf("/v2/items?workspace_id=%d&page_size=100&fields=summary", visible), nil)
+	AssertStatusCode(t, response, http.StatusOK)
+	var listBody struct {
+		Data []models.Item `json:"data"`
+	}
+	DecodeJSON(t, response, &listBody)
+	response.Body.Close()
+	numberToID := make(map[int]int, len(listBody.Data))
+	for _, item := range listBody.Data {
+		numberToID[item.WorkspaceItemNumber] = item.ID
+	}
+	if len(numberToID) != len(words) {
+		t.Fatalf("created item numbers = %v, want %d items", numberToID, len(words))
+	}
+
+	searchIDs := func(t *testing.T, path string) []int {
+		t.Helper()
+		resp := MakeAuthRequest(t, server, http.MethodGet, path, nil)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusOK)
+		var body struct {
+			Data []models.Item `json:"data"`
+		}
+		DecodeJSON(t, resp, &body)
+		ids := make([]int, 0, len(body.Data))
+		for _, item := range body.Data {
+			ids = append(ids, item.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	sortedIDs := func(numbers ...int) []int {
+		ids := make([]int, 0, len(numbers))
+		for _, number := range numbers {
+			ids = append(ids, numberToID[number])
+		}
+		slices.Sort(ids)
+		return ids
+	}
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want []int
+	}{
+		{
+			name: "partial key prefix returns matching numbers",
+			path: "/v2/items/search?q=" + url.QueryEscape(key+"-1"),
+			want: sortedIDs(1, 10, 11, 12),
+		},
+		{
+			name: "partial key prefix narrows by digits",
+			path: "/v2/items/search?q=" + url.QueryEscape(key+"-12"),
+			want: sortedIDs(12),
+		},
+		{
+			name: "number matches key with workspace context",
+			path: "/v2/items/search?q=12&workspace_id=" + fmt.Sprint(visible),
+			want: sortedIDs(12),
+		},
+		{
+			name: "number matches list search in workspace",
+			path: fmt.Sprintf("/v2/items?workspace_id=%d&search=12&page_size=100", visible),
+			want: sortedIDs(12),
+		},
+		{
+			name: "number matches backlog search in workspace",
+			path: fmt.Sprintf("/v2/items/backlog?workspace_id=%d&search=12&page_size=100", visible),
+			want: sortedIDs(12),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := searchIDs(t, tc.path); !slices.Equal(got, tc.want) {
+				t.Fatalf("IDs = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("number without workspace context does not match key", func(t *testing.T) {
+		got := searchIDs(t, "/v2/items/search?q=12")
+		if slices.Contains(got, numberToID[12]) {
+			t.Fatalf("uncontextual number search returned item %d", numberToID[12])
+		}
+		got = searchIDs(t, "/v2/items?search=12&page_size=100")
+		if slices.Contains(got, numberToID[12]) {
+			t.Fatalf("uncontextual list search returned item %d", numberToID[12])
+		}
+	})
+
+	t.Run("collection workspace supplies number search context", func(t *testing.T) {
+		collectionResp := MakeAuthRequest(t, server, http.MethodPost, "/v2/collections", map[string]any{
+			"name":         "Partial key workspace collection",
+			"workspace_id": visible,
+			"ql_query":     fmt.Sprintf("workspace_id = %d", visible),
+		})
+		AssertStatusCode(t, collectionResp, http.StatusCreated)
+		var collectionBody struct {
+			Data struct {
+				ID int `json:"id"`
+			} `json:"data"`
+		}
+		DecodeJSON(t, collectionResp, &collectionBody)
+		collectionResp.Body.Close()
+		got := searchIDs(t, fmt.Sprintf("/v2/items?collection_id=%d&search=12&page_size=100", collectionBody.Data.ID))
+		want := sortedIDs(12)
+		if !slices.Equal(got, want) {
+			t.Fatalf("collection number search IDs = %v, want %v", got, want)
+		}
+	})
 }

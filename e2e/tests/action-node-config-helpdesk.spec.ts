@@ -111,7 +111,7 @@ test.describe('Action editor — helpdesk automation nodes and triggers', () => 
 
     await openActionEditor(page, ws.id, action.id);
     await selectNodeByType(page, 'trigger');
-    await chooseSelectOption(page, 'config-comment-author', 'customer');
+    await chooseSelectOption(page, 'config-comment-author-0', 'customer');
     await saveAction(page, ws.id, action.id);
 
     const fresh = await getActionViaAPI(request, ws.id, action.id);

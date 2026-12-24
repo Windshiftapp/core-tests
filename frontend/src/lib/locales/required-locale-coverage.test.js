@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import de from './de/index.js';
 import en from './en/index.js';
 import fr from './fr/index.js';
+import nl from './nl/index.js';
 import pl from './pl/index.js';
 import zhCN from './zh-CN/index.js';
 
-const GUARDED_LOCALES = { de, fr, pl, 'zh-CN': zhCN };
+const GUARDED_LOCALES = { de, fr, nl, pl, 'zh-CN': zhCN };
 
 function collectLeafKeys(object, prefix = '') {
   const keys = [];

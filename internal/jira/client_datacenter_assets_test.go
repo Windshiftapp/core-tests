@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"golang.org/x/time/rate"
@@ -19,13 +18,9 @@ import (
 func TestDataCenterListObjectSchemasReportsUnavailableWhenEndpointMissing(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(server.Close)
-	client := &dataCenterClient{
-		baseURL:    server.URL + "/rest/api/2",
-		httpClient: server.Client(),
-		limiter:    rate.NewLimiter(rate.Inf, 1),
-	}
+	client := newDataCenterAssetsTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	})
 
 	schemas, err := client.ListObjectSchemas(context.Background())
 	if !errors.Is(err, ErrAssetsNotAvailable) {

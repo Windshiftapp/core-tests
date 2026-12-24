@@ -7,6 +7,11 @@ vi.mock('../../api/core.js', () => ({
   post: vi.fn(),
   put: vi.fn(),
   delete: vi.fn(),
+  // api/assets.js builds its CRUD client from these helpers, and the reference
+  // display cache imports it, so the core module needs the full surface.
+  fetchAPI: vi.fn(),
+  fetchV2Data: vi.fn(),
+  fetchAllV2Pages: vi.fn(async () => []),
 }))
 
 vi.mock('../../api/workflows.js', () => ({
@@ -32,6 +37,7 @@ vi.mock('../../router.js', () => ({ navigate: vi.fn() }));
 vi.mock('../../stores/i18n.svelte.js', () => ({
   i18n: {
     locale: 'en',
+    getLocale: () => 'en',
     supportedLocales: [{ code: 'en', name: 'English', direction: 'ltr' }],
   },
   t: vi.fn((key) => key),

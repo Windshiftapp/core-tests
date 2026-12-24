@@ -17,6 +17,7 @@ vi.mock('../../api/assets.js', () => ({
 }));
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key) => key,
 }));
 
@@ -89,6 +90,40 @@ describe('CustomerContextSection (WI-1139)', () => {
       9,
       expect.objectContaining({ signal: expect.anything() })
     );
+  });
+
+  it.each(['Alice', ''])(
+    'shows an unverified email sender with display name "%s" (GH #735)',
+    async (name) => {
+      getAssets.mockResolvedValue([]);
+      render(CustomerContextSection, {
+        item: { id: 9, contact_email: 'alice@example.org', contact_name: name },
+      });
+      await fireEvent.click(screen.getByTestId('customer-context-toggle'));
+
+      const requester = await screen.findByTestId('customer-context-requester');
+      if (name) expect(requester).toHaveTextContent(name);
+      expect(requester).toHaveTextContent('alice@example.org');
+      expect(requester).toHaveTextContent('items.customerContextRequesterUnverified');
+      expect(requester).not.toHaveTextContent('common.unknown');
+    }
+  );
+
+  it.each([
+    [{ creator_name: 'Agent' }, 'Agent'],
+    [{ creator_portal_customer_email: 'jane@acme.example' }, 'jane@acme.example'],
+  ])('keeps unverified contact details separate from requester %j', async (creator, expected) => {
+    getAssets.mockResolvedValue([]);
+    render(CustomerContextSection, {
+      item: { id: 9, ...creator, contact_email: 'alice@example.org', contact_name: 'Alice' },
+    });
+    await fireEvent.click(screen.getByTestId('customer-context-toggle'));
+
+    const requester = await screen.findByTestId('customer-context-requester');
+    expect(requester).toHaveTextContent(expected);
+    expect(requester).not.toHaveTextContent('Alice');
+    expect(requester).not.toHaveTextContent('alice@example.org');
+    expect(requester).not.toHaveTextContent('items.customerContextRequesterUnverified');
   });
 
   it('does not request organisation tickets when the requester has no organisation', async () => {

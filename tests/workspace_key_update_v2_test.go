@@ -11,7 +11,7 @@ import (
 // contract as v1 — reject invalid raw keys with 400 instead of silently
 // sanitizing them into valid-looking keys ("bad key!" -> "BADKEY").
 func TestV2WorkspaceKeyUpdateRejectsInvalidRawKeys(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 
@@ -71,7 +71,7 @@ func TestV2WorkspaceKeyUpdateRejectsInvalidRawKeys(t *testing.T) {
 
 // A valid raw key is accepted and stored uppercase, matching the v1 contract.
 func TestV2WorkspaceKeyUpdateAcceptsValidKeyOnPersonalWorkspace(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

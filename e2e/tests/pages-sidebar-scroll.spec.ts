@@ -58,3 +58,62 @@ test("scrolls a long page tree with no selected page and after opening a page", 
 		expect(response.ok(), await response.text()).toBeTruthy();
 	}
 });
+
+test("switches wiki pages without reloading navigation or dropping a pending edit", async ({
+	page,
+	request,
+}) => {
+	const workspace = await createWorkspaceViaAPI(
+		request,
+		generateWorkspace("pages-navigation"),
+	);
+	const pagesPath = `/api/v2/workspaces/${workspace.id}/pages`;
+	try {
+		const ids: number[] = [];
+		for (const title of ["First page", "Second page"]) {
+			const response = await request.post(pagesPath, {
+				data: { title, content: "" },
+			});
+			expect(response.ok(), await response.text()).toBeTruthy();
+			ids.push((await response.json()).data.id);
+		}
+
+		const knowledge = new KnowledgePage(page);
+		await knowledge.gotoPage(String(workspace.id), ids[0]);
+		const secondPage = knowledge.treeItem(ids[1]).getByTestId("page-tree-page");
+		await expect(secondPage).toBeVisible();
+		await expect(knowledge.titleInput).toHaveValue("First page");
+		const navigationReads: string[] = [];
+		const navigationPaths = [
+			`/api/workspaces/${workspace.id}/bootstrap`,
+			pagesPath,
+			`${pagesPath}/effective-levels`,
+		];
+		page.on("request", (req) => {
+			const path = new URL(req.url()).pathname;
+			if (
+				req.method() === "GET" &&
+				navigationPaths.some((suffix) => path.endsWith(suffix))
+			) {
+				navigationReads.push(path);
+			}
+		});
+
+		await knowledge.titleInput.fill("Edited first page");
+		const saved = page.waitForResponse(
+			(res) =>
+				res.request().method() === "PATCH" &&
+				new URL(res.url()).pathname.endsWith(`${pagesPath}/${ids[0]}`),
+		);
+		await secondPage.click();
+		await expect(knowledge.titleInput).toHaveValue("Second page");
+		expect((await saved).ok()).toBeTruthy();
+
+		await knowledge.treeItem(ids[0]).getByTestId("page-tree-page").click();
+		await expect(knowledge.titleInput).toHaveValue("Edited first page");
+		expect(navigationReads).toEqual([]);
+	} finally {
+		const response = await request.delete(`/api/v2/workspaces/${workspace.id}`);
+		expect(response.ok(), await response.text()).toBeTruthy();
+	}
+});

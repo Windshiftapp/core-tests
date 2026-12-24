@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"windshift/internal/models"
 	"windshift/internal/repository"
 	"windshift/internal/testutils"
 )
@@ -123,4 +124,51 @@ func TestRequestTypeHandler_CreateAndUpdate_ValidateSharedBasics(t *testing.T) {
 			testutils.AssertValidationError(t, rr, tt.expected)
 		})
 	}
+}
+
+// validateRequestTypeTitleSource is the invariant the fields endpoint applies
+// before persisting a schema: a form must always be able to produce an item
+// title, either from a visible title field or a non-empty title template.
+func TestValidateRequestTypeTitleSource(t *testing.T) {
+	titleVisible := []models.RequestTypeField{{FieldIdentifier: "title", FieldType: "default"}}
+	titleHidden := []models.RequestTypeField{{FieldIdentifier: "title", FieldType: "default", IsHidden: true}}
+	noTitle := []models.RequestTypeField{{FieldIdentifier: "description", FieldType: "default"}}
+
+	tests := []struct {
+		name    string
+		rt      *models.RequestType
+		fields  []models.RequestTypeField
+		wantErr bool
+	}{
+		{name: "visible title field", rt: &models.RequestType{}, fields: titleVisible},
+		{name: "hidden title with template", rt: &models.RequestType{TitleTemplate: "Request"}, fields: titleHidden},
+		{name: "no title field with template", rt: &models.RequestType{TitleTemplate: "Request"}, fields: noTitle},
+		{name: "hidden title without template", rt: &models.RequestType{}, fields: titleHidden, wantErr: true},
+		{name: "no title field without template", rt: &models.RequestType{}, fields: noTitle, wantErr: true},
+		{name: "email intake is exempt", rt: &models.RequestType{Kind: models.RequestTypeKindEmail}, fields: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateRequestTypeTitleSource(tt.rt, tt.fields)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateRequestTypeTitleSource() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The fields endpoint must reject a schema that leaves the form with no way to
+// produce a title, before it touches the create screen or persists anything.
+func TestRequestTypeHandler_UpdateFieldsRejectsMissingTitleSource(t *testing.T) {
+	handler, channelID, requestTypeID := newRequestTypeValidationFixture(t)
+
+	req := testutils.CreateJSONRequest(t, http.MethodPut,
+		fmt.Sprintf("/api/channels/%d/request-types/%d/fields", channelID, requestTypeID),
+		json.RawMessage(`[{"field_identifier":"description","field_type":"default","display_order":0}]`))
+	req.SetPathValue("channel_id", testutils.IntToString(channelID))
+	req.SetPathValue("id", testutils.IntToString(requestTypeID))
+
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.UpdateFields, req, nil)
+	testutils.AssertValidationError(t, rr, "a visible title field or a title template is required")
 }

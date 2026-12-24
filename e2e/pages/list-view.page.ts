@@ -31,6 +31,14 @@ export class ListViewPage {
   }
 
   /**
+   * Click the empty state's create button and wait for the global create modal.
+   */
+  async clickEmptyCreateItem() {
+    await this.page.getByTestId('list-empty-create-item').click();
+    await expect(this.page.getByTestId('create-modal')).toBeVisible({ timeout: 10000 });
+  }
+
+  /**
    * Get row count
    */
   async getRowCount(): Promise<number> {
@@ -49,7 +57,8 @@ export class ListViewPage {
    */
   async clickRow(title: string) {
     const row = await this.findRowByTitle(title);
-    // Click the item key link within the row (title cells are inline-editable, not links)
+    // The item key and title are both links that open the global modal on a
+    // plain click; either is a valid row opener.
     const keyLink = row.locator('a').first();
     await keyLink.click();
   }

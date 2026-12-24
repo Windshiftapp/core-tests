@@ -54,6 +54,30 @@ describe('board configuration payload', () => {
 		expect(payload.view_settings).not.toHaveProperty('enabled_views');
 	});
 
+	it('preserves a card field display mode', () => {
+		const payload = buildBoardConfigurationPayload({
+			card_fields: [
+				{
+					field_identifier: 'custom_field_5',
+					field_type: 'custom',
+					display_order: 3,
+					width: 0,
+					display_mode: 'avatar',
+				},
+			],
+		});
+
+		expect(payload.card_fields).toEqual([
+			{
+				field_identifier: 'custom_field_5',
+				field_type: 'custom',
+				display_order: 0,
+				width: 0,
+				display_mode: 'avatar',
+			},
+		]);
+	});
+
 	it('defaults to showing completed milestones and no pinned globals', () => {
 		const payload = buildBoardConfigurationPayload(null, {});
 

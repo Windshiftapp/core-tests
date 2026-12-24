@@ -9,7 +9,7 @@ import (
 // TestCreateSSOProviderDefaultsOmittedBooleans keeps the create path honest:
 // the pointer fields must still fall back to false when omitted.
 func TestCreateSSOProviderDefaultsOmittedBooleans(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	createResp := MakeAuthRequest(t, server, http.MethodPost, "/sso/providers", map[string]any{
@@ -43,7 +43,7 @@ func TestCreateSSOProviderDefaultsOmittedBooleans(t *testing.T) {
 // explicit value still wins. The admin edit form does not carry the SAML
 // fields, so a metadata save used to clear saml_sign_requests.
 func TestUpdateSSOProviderPreservesOmittedFields(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	createResp := MakeAuthRequest(t, server, http.MethodPost, "/sso/providers", map[string]any{

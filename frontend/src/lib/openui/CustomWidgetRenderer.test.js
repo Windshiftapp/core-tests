@@ -181,6 +181,96 @@ describe('CustomWidgetRenderer', () => {
     expect(screen.getByTestId('chart-slice-legend-0')).toHaveTextContent('75%');
   });
 
+  it('links each pie slice and legend entry to Search for its group', () => {
+    const pieProgram = `root = Card([PieChart("status = 'Open'", "assignee", "", 1000, "count", "", 8)])`;
+    const pieRows = [
+      { id: 1, assignee: 'Ada', assignee_id: 5 },
+      { id: 2, assignee: 'Ada', assignee_id: 5 },
+      { id: 3, assignee: 'Bob', assignee_id: 6 },
+    ];
+    const toSearch = (cql) => `/search?raw=${encodeURIComponent(cql)}`;
+
+    render(CustomWidgetRenderer, {
+      program: pieProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: "status = 'Open'", limit: 1000 }))]: {
+          status: 'ready',
+          rows: pieRows,
+        },
+      },
+      searchHref: toSearch,
+    });
+
+    const link = screen.getByTestId('chart-slice-legend-link-0');
+    const raw = new URL(link.getAttribute('href'), 'https://example.test').searchParams.get('raw');
+    expect(raw).toBe(`(status = 'Open') AND (assigneeId IN (5))`);
+    expect(screen.getByTestId('chart-slice-link-0')).toHaveAttribute(
+      'href',
+      link.getAttribute('href')
+    );
+  });
+
+  it('leaves chart parts inert when the host supplies no searchHref', () => {
+    const pieProgram = `root = Card([PieChart("status = 'Open'", "assignee", "", 1000, "count", "", 8)])`;
+
+    render(CustomWidgetRenderer, {
+      program: pieProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: "status = 'Open'", limit: 1000 }))]: {
+          status: 'ready',
+          rows: [{ id: 1, assignee: 'Ada' }],
+        },
+      },
+    });
+
+    expect(screen.queryByTestId('chart-slice-link-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chart-slice-legend-link-0')).not.toBeInTheDocument();
+  });
+
+  it('uses group_links for a group the query and label cannot express', () => {
+    const linkedProgram = `root = Card([PieChart("", "linked_items.creator", "", 1000, "count", "", 8, false, "item", "fanout", [{ label: "Ada", query: "creator = \\"Ada\\"" }])])`;
+    const linkedRows = [
+      { id: 1, linked_items: [{ creator: 'Ada' }, { creator: 'Bob' }] },
+      { id: 2, linked_items: [{ creator: 'Ada' }] },
+    ];
+
+    render(CustomWidgetRenderer, {
+      program: linkedProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: '', limit: 1000 }))]: { status: 'ready', rows: linkedRows },
+      },
+      searchHref: (cql) => `/search?raw=${encodeURIComponent(cql)}`,
+    });
+
+    const link = screen.getByTestId('chart-slice-legend-link-0');
+    const raw = new URL(link.getAttribute('href'), 'https://example.test').searchParams.get('raw');
+    expect(raw).toBe('creator = "Ada"');
+    // The group without an explicit link stays inert.
+    expect(screen.queryByTestId('chart-slice-legend-link-1')).not.toBeInTheDocument();
+  });
+
+  it('links progress rows to the group they count', () => {
+    const progressProgram = `root = Card([ProgressList("", "assignee", "", 1000, "count", "", 8)])`;
+
+    render(CustomWidgetRenderer, {
+      program: progressProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: '', limit: 1000 }))]: {
+          status: 'ready',
+          rows: [
+            { id: 1, assignee: 'Ada' },
+            { id: 2, assignee: 'Bob' },
+          ],
+        },
+      },
+      searchHref: (cql) => `/search?raw=${encodeURIComponent(cql)}`,
+    });
+
+    const link = screen.getByTestId('openui-progress-link-0');
+    const raw = new URL(link.getAttribute('href'), 'https://example.test').searchParams.get('raw');
+    expect(raw).toBe('assignee = "Ada"');
+  });
+
   it('renders a donut when the program asks for one', () => {
     const donutProgram = `root = Card([PieChart("", "status", "", 1000, "count", "", 8, true)])`;
 
@@ -194,6 +284,80 @@ describe('CustomWidgetRenderer', () => {
     expect(screen.getByTestId('chart-pie-legend')).toHaveTextContent('Open');
     // The donut prints the total in the middle of the ring.
     expect(screen.getByText('2', { selector: 'svg text' })).toBeInTheDocument();
+  });
+
+  it('renders a LineChart that buckets on a CQL-cased date field', () => {
+    // A generated program may pass `createdAt`; the rows carry `created_at`.
+    const lineProgram = `root = Card([LineChart("createdAt >= -30d", "createdAt", "week", "", 1000)])`;
+    const lineRows = [
+      { id: 1, created_at: '2026-11-02T09:00:00Z' },
+      { id: 2, created_at: '2026-11-03T09:00:00Z' },
+      { id: 3, created_at: '2026-11-10T09:00:00Z' },
+    ];
+
+    render(CustomWidgetRenderer, {
+      program: lineProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: 'createdAt >= -30d', limit: 1000 }))]: {
+          status: 'ready',
+          rows: lineRows,
+        },
+      },
+    });
+
+    expect(screen.getByTestId('chart-series-value')).toBeInTheDocument();
+    expect(screen.queryByText('widgets.chart.noDataAvailable')).not.toBeInTheDocument();
+  });
+
+  it('draws a second line from the series2 query on the same axis', () => {
+    const twoLineProgram = `root = Card([LineChart("status = 'Open'", "created_at", "week", "", 1000, "count", "item", "Opened", { query: "status = 'Done'", field: "completed_at", label: "Closed" })])`;
+
+    render(CustomWidgetRenderer, {
+      program: twoLineProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: "status = 'Open'", limit: 1000 }))]: {
+          status: 'ready',
+          rows: [
+            { id: 1, created_at: '2026-11-02T09:00:00Z' },
+            { id: 2, created_at: '2026-11-09T09:00:00Z' },
+          ],
+        },
+        [sourceKey(itemSpec({ query: "status = 'Done'", limit: 1000 }))]: {
+          status: 'ready',
+          rows: [{ id: 3, completed_at: '2026-11-09T09:00:00Z' }],
+        },
+      },
+    });
+
+    // Two paths on one chart, labelled for the legend.
+    expect(screen.getByTestId('chart-series-value')).toBeInTheDocument();
+    expect(screen.getByTestId('chart-series-value2')).toBeInTheDocument();
+    expect(screen.getByText('Opened')).toBeInTheDocument();
+    expect(screen.getByText('Closed')).toBeInTheDocument();
+  });
+
+  it('renders a ProgressChart as the completed share of the total', () => {
+    const progressProgram = `root = Card([ProgressChart("milestone = 'v1.0'", "milestone = 'v1.0' AND status_completed = true", "v1.0", 1)])`;
+
+    render(CustomWidgetRenderer, {
+      program: progressProgram,
+      sources: {
+        [sourceKey(itemSpec({ query: "milestone = 'v1.0'", limit: 1 }))]: {
+          status: 'ready',
+          rows: [{}],
+          total: 40,
+        },
+        [sourceKey(itemSpec({ query: "milestone = 'v1.0' AND status_completed = true", limit: 1 }))]: {
+          status: 'ready',
+          rows: [{}],
+          total: 10,
+        },
+      },
+    });
+
+    expect(screen.getByTestId('openui-progress-chart')).toHaveTextContent('25%');
+    expect(screen.getByTestId('openui-progress-chart')).toHaveTextContent('10/40');
+    expect(screen.getByTestId('openui-progress-chart')).toHaveTextContent('v1.0');
   });
 
   it('drops a program title that repeats the tile heading', () => {

@@ -26,7 +26,10 @@ vi.mock('../../api/permissions.js', () => ({
 vi.mock('../../api/users.js', () => ({
   getUsers: vi.fn(),
 }));
-vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key, i18n: { locale: 'en' } }));
+vi.mock('../../stores/i18n.svelte.js', () => ({
+  t: (key) => key,
+  i18n: { locale: 'en', getLocale: () => 'en' },
+}));
 
 import { assetCategories, assetRoles, assetSets, assetTypes } from '../../api/assets.js';
 import { groups } from '../../api/permissions.js';
@@ -253,23 +256,23 @@ test('saving a category blocks set changes and duplicate submission until refres
   });
 });
 
-test('saving the set form toggles portal access for administrators', async () => {
-  assetSets.getPortalAccess.mockResolvedValue(null);
+test('toggles portal access from the set permissions tab for administrators', async () => {
+  assetSets.getPortalAccess.mockResolvedValue(false);
   render(AssetManager);
   await screen.findByText('Type 1');
 
-  await fireEvent.click(screen.getByTestId('asset-manager-set-actions'));
-  await fireEvent.click(await screen.findByTestId('asset-manager-edit-set'));
+  // Portal exposure lives on the set's Permissions tab (not in the edit form).
+  await fireEvent.click(await screen.findByTestId('asset-manager-permissions-tab'));
+
+  const portalToggle = await screen.findByTestId('asset-set-portal-access');
+  expect(portalToggle).toHaveAttribute('aria-checked', 'false');
   await waitFor(() => expect(assetSets.getPortalAccess).toHaveBeenCalledWith(1));
 
-  const portalToggle = screen.getByTestId('asset-set-portal-access');
-  const checkbox = portalToggle.querySelector('input');
-  expect(checkbox).not.toBeChecked();
-  await fireEvent.click(checkbox);
-  await fireEvent.click(screen.getByTestId('dialog-confirm'));
+  await fireEvent.click(portalToggle);
 
+  // The toggle saves on its own; the set metadata PATCH is not involved.
   await waitFor(() => expect(assetSets.setPortalAccess).toHaveBeenCalledWith(1, true));
-  expect(assetSets.update).toHaveBeenCalledTimes(1);
+  expect(assetSets.update).not.toHaveBeenCalled();
 });
 
 test('editing a category patches only name/description and moves on parent change', async () => {

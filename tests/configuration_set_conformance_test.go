@@ -207,7 +207,7 @@ func putFixtureTransitions(t *testing.T, server *TestServer, fx conformanceFixtu
 func TestConfigurationSetConformance(t *testing.T) {
 	fixture := func(t *testing.T) (*TestServer, conformanceFixture) {
 		t.Helper()
-		server, _ := StartTestServer(t, GetDBType())
+		server, _ := StartIsolatedTestServer(t, GetDBType())
 		CreateBearerToken(t, server)
 		return server, buildConformanceFixture(t, server)
 	}
@@ -331,7 +331,7 @@ func TestConfigurationSetConformance(t *testing.T) {
 }
 
 func TestConfigurationSetConformancePreservesSharedSelectOptions(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 
@@ -379,7 +379,7 @@ func TestConfigurationSetConformancePreservesSharedSelectOptions(t *testing.T) {
 }
 
 func TestConfigurationSetConformanceRepairRouteRemoved(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 	set := createV2ConfigSetNamed(t, server, "Former repair target")
@@ -391,7 +391,7 @@ func TestConfigurationSetConformanceRepairRouteRemoved(t *testing.T) {
 }
 
 func TestConfigurationSetConformanceRequiresSystemAdmin(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 	fx := buildConformanceFixture(t, server)
@@ -415,7 +415,7 @@ func TestConfigurationSetConformanceRequiresSystemAdmin(t *testing.T) {
 }
 
 func TestConfigurationSetConformanceDefaultSetRefused(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 	fx := buildConformanceFixture(t, server)

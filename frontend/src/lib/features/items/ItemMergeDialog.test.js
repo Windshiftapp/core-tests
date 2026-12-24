@@ -21,6 +21,7 @@ vi.mock('../../api/misc.js', () => ({
 }));
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key, params) =>
     [key, ...(params && typeof params === 'object' ? Object.values(params) : [])].join(' '),
 }));

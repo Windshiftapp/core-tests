@@ -99,7 +99,7 @@ func TestBuiltinPackVerifyDoesNotCreateWorkspace(t *testing.T) {
 }
 
 func TestBuiltinPackApplyByName(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 
@@ -204,7 +204,7 @@ func TestBuiltinPackUnknownName(t *testing.T) {
 // workspace and attaches the pack's configuration set in the same request.
 
 func TestCreateWorkspaceFromTemplatePackV2(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 
@@ -230,7 +230,7 @@ func TestCreateWorkspaceFromTemplatePackV2(t *testing.T) {
 }
 
 func TestCreateWorkspaceFromTemplatePackV1(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

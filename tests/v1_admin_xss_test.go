@@ -90,7 +90,7 @@ func TestV1AdminGroups_Warnings(t *testing.T) {
 }
 
 func TestV1AdminGroups_XSSSanitized(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, ts)
 	token := ts.BearerToken
 

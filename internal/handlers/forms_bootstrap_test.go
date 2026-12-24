@@ -131,3 +131,69 @@ func TestPublicFormDetailRejectsFormFromAnotherChannel(t *testing.T) {
 		t.Fatalf("status = %d, want 404; body=%s", recorder.Code, recorder.Body.String())
 	}
 }
+
+// A hidden field stays in the configured schema (so a default value can
+// satisfy it) but must never reach the rendered public form.
+func TestPublicFormDetailOmitsHiddenFields(t *testing.T) {
+	db, err := database.NewSQLiteDB(filepath.Join(t.TempDir(), "public-form-hidden.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Initialize(); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+
+	var workspaceID, itemTypeID int
+	if err := db.QueryRowWrite(`INSERT INTO workspaces (name, key) VALUES ('Hidden forms', 'HF') RETURNING id`).Scan(&workspaceID); err != nil {
+		t.Fatalf("insert workspace: %v", err)
+	}
+	if err := db.QueryRowWrite(`INSERT INTO item_types (name) VALUES ('Hidden form request') RETURNING id`).Scan(&itemTypeID); err != nil {
+		t.Fatalf("insert item type: %v", err)
+	}
+	channelConfig := fmt.Sprintf(`{"form_slug":"hidden","form_workspace_ids":[%d]}`, workspaceID)
+	var channelID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO channels (name, type, direction, status, config, public_slug)
+		VALUES ('Hidden forms', 'form', 'inbound', 'enabled', ?, 'hidden') RETURNING id
+	`, channelConfig).Scan(&channelID); err != nil {
+		t.Fatalf("insert channel: %v", err)
+	}
+	var formID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO request_types (channel_id, name, item_type_id, workspace_id, is_active, title_template)
+		VALUES (?, 'Hidden title form', ?, ?, true, 'Request from {{requester.name}}') RETURNING id
+	`, channelID, itemTypeID, workspaceID).Scan(&formID); err != nil {
+		t.Fatalf("insert request type: %v", err)
+	}
+	if _, err := db.ExecWrite(`
+		INSERT INTO request_type_fields (request_type_id, field_identifier, field_type, is_required, display_order, is_hidden)
+		VALUES (?, 'title', 'default', true, 0, true)
+	`, formID); err != nil {
+		t.Fatalf("insert hidden title field: %v", err)
+	}
+	if _, err := db.ExecWrite(`
+		INSERT INTO request_type_fields (request_type_id, field_identifier, field_type, is_required, display_order)
+		VALUES (?, 'description', 'default', false, 1)
+	`, formID); err != nil {
+		t.Fatalf("insert visible description field: %v", err)
+	}
+
+	handler := NewFormHandler(db, nil, nil, nil, nil)
+	request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/forms/hidden/forms/%d/detail", formID), nil)
+	request.SetPathValue("slug", "hidden")
+	request.SetPathValue("id", fmt.Sprintf("%d", formID))
+	recorder := httptest.NewRecorder()
+	handler.GetFormDetail(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var detail PublicFormDetail
+	if err := json.NewDecoder(recorder.Body).Decode(&detail); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(detail.Fields) != 1 || detail.Fields[0].FieldIdentifier != "description" {
+		t.Fatalf("fields = %+v, want only the visible description field", detail.Fields)
+	}
+}

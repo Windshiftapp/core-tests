@@ -1,57 +1,47 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { items } from '../../api/items.js';
-import { workspaces } from '../../api/workspaces.js';
+import { labels } from '../../api/misc.js';
 import { getAssignableUsers } from '../../api/users.js';
-import { iterations, milestones } from '../../api/milestones.js';
-import { links, priorities } from '../../api/configuration.js';
-import { customerOrganisations, portalCustomers } from '../../api/portal.js';
-import { assets } from '../../api/assets.js';
-
-
-
-
-
-
-
-
 
 vi.mock('../../api/items.js', () => ({
   items: {
-        update: vi.fn(async (id, values) => ({ id, ...values })),
-        transition: vi.fn(async (id, statusId) => ({ id, status_id: statusId })),
-      },
-}))
+    update: vi.fn(async (id, values) => ({ id, ...values })),
+    transition: vi.fn(async (id, statusId) => ({ id, status_id: statusId })),
+  },
+}));
 
 vi.mock('../../api/workspaces.js', () => ({
   workspaces: {
-        getStatuses: vi.fn(),
-        getProjects: vi.fn(),
-        get: vi.fn(),
-      },
-}))
+    getStatuses: vi.fn(),
+    getProjects: vi.fn(),
+    get: vi.fn(),
+  },
+}));
 
 vi.mock('../../api/users.js', () => ({
   getAssignableUsers: vi.fn(),
-}))
+}));
 
-vi.mock('../../api/milestones.js', () => ({
+vi.mock('../../api/planning.js', () => ({
   milestones: { getAll: vi.fn() },
   iterations: { getAll: vi.fn() },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../../api/configuration.js', () => ({
   priorities: { getAll: vi.fn() },
   links: { getForItems: vi.fn(async () => ({})) },
-}))
+}));
 
 vi.mock('../../api/portal.js', () => ({
   portalCustomers: { getAll: vi.fn() },
   customerOrganisations: { getAll: vi.fn() },
-}))
+}));
 
-vi.mock('../../api/misc.js', () => ({}))
+vi.mock('../../api/misc.js', () => ({
+  labels: { getAll: vi.fn(), setForItem: vi.fn() },
+}));
 
 vi.mock('../../api/assets.js', () => ({
   assets: { getAll: vi.fn() },
@@ -59,7 +49,11 @@ vi.mock('../../api/assets.js', () => ({
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
   t: (key) => key,
-  i18n: { locale: 'en-US' },
+  i18n: { locale: 'en-US', getLocale: () => 'en-US' },
+}));
+
+vi.mock('../../stores/itemModalStore.svelte.js', () => ({
+  itemModalStore: { open: vi.fn() },
 }));
 
 beforeAll(() => {
@@ -72,14 +66,19 @@ beforeAll(() => {
     };
   }
   if (!globalThis.requestAnimationFrame) {
-    globalThis.requestAnimationFrame = (callback) => { queueMicrotask(() => callback(performance.now())); };
+    globalThis.requestAnimationFrame = (callback) => {
+      queueMicrotask(() => callback(performance.now()));
+    };
   }
 });
 
-
 const { collectionEditorOptions } = await import('../../stores/collectionEditorOptions.svelte.js');
 const { collectionFieldLinks } = await import('../../stores/collectionFieldLinks.svelte.js');
+const { itemModalStore } = await import('../../stores/itemModalStore.svelte.js');
 const { default: ListCellRenderer } = await import('./ListCellRenderer.svelte');
+const { default: ListCellRendererContextHarness } = await import(
+  './ListCellRendererContextHarness.svelte'
+);
 
 const assigneeColumn = { field_type: 'system', field_identifier: 'assignee' };
 
@@ -105,6 +104,23 @@ async function openAssignee(itemId) {
 }
 
 describe('ListCellRenderer collection option loading (WI-630)', () => {
+  it('renders labels without loading the directory and restricts the picker to editable items', async () => {
+    const column = { field_type: 'system', field_identifier: 'labels' };
+    const item = { id: 41, workspace_id: 3, labels: [{ id: 1, name: 'ready', color: '#df4121' }] };
+    const { rerender } = render(ListCellRenderer, { props: { item, column, canEdit: false } });
+    expect(screen.getByText('ready')).toBeVisible();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    await rerender({ item, column, canEdit: true });
+    expect(labels.getAll).not.toHaveBeenCalled();
+    labels.getAll.mockResolvedValueOnce(item.labels);
+    await fireEvent.click(screen.getByTestId('list-cell-labels-41'));
+    expect(await screen.findByTestId('list-cell-labels-41-option-1')).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(labels.getAll).toHaveBeenCalledExactlyOnceWith(3);
+  });
+
   beforeEach(() => {
     collectionEditorOptions.reset();
     collectionFieldLinks.reset();
@@ -113,6 +129,25 @@ describe('ListCellRenderer collection option loading (WI-630)', () => {
   afterEach(() => {
     cleanup();
     document.body.innerHTML = '';
+  });
+
+  test('shows the indexed assignee or the item name before opening the editor', () => {
+    const display = { usersById: new Map([[12, { id: 12, username: 'current' }]]) };
+    for (const id of [12, 13]) {
+      render(ListCellRendererContextHarness, {
+        props: {
+          display,
+          rowProps: {
+            item: { id, workspace_id: 11, assignee_id: id, assignee_name: 'From item' },
+            column: assigneeColumn,
+            canEdit: true,
+          },
+        },
+      });
+    }
+    expect(screen.getByTestId('list-cell-assignee-12')).toHaveTextContent('current');
+    expect(screen.getByTestId('list-cell-assignee-13')).toHaveTextContent('From item');
+    expect(getAssignableUsers).not.toHaveBeenCalled();
   });
 
   test('loads nothing until an editable cell is opened and single-flights same-workspace rows', async () => {
@@ -132,7 +167,7 @@ describe('ListCellRenderer collection option loading (WI-630)', () => {
     await openAssignee(102);
 
     await waitFor(() => expect(getAssignableUsers).toHaveBeenCalledTimes(1));
-    expect(getAssignableUsers).toHaveBeenCalledWith(11);
+    expect(getAssignableUsers).toHaveBeenCalledWith(11, { signal: expect.any(AbortSignal) });
 
     resolveUsers([{ id: 1101, first_name: 'Eleven', last_name: 'User' }]);
     await waitFor(() => {
@@ -160,16 +195,14 @@ describe('ListCellRenderer collection option loading (WI-630)', () => {
     await waitFor(() => expect(screen.getByTestId('user-picker-option-2200')).toBeInTheDocument());
 
     expect(getAssignableUsers).toHaveBeenCalledTimes(2);
-    expect(getAssignableUsers).toHaveBeenNthCalledWith(1, 11);
-    expect(getAssignableUsers).toHaveBeenNthCalledWith(2, 22);
+    expect(getAssignableUsers).toHaveBeenNthCalledWith(1, 11, { signal: expect.any(AbortSignal) });
+    expect(getAssignableUsers).toHaveBeenNthCalledWith(2, 22, { signal: expect.any(AbortSignal) });
     expect(collectionEditorOptions.get(11).users[0].id).toBe(1100);
     expect(collectionEditorOptions.get(22).users[0].id).toBe(2200);
   });
 
   test('reuses cached options after a row is unmounted and rendered again', async () => {
-    getAssignableUsers.mockResolvedValue([
-      { id: 3300, first_name: 'Cached', last_name: 'User' },
-    ]);
+    getAssignableUsers.mockResolvedValue([{ id: 3300, first_name: 'Cached', last_name: 'User' }]);
 
     const firstPage = renderAssignee(301, 33);
     await openAssignee(301);
@@ -335,9 +368,8 @@ describe('ListCellRenderer start and end date fields', () => {
     renderDateCell({ id: 903, title: 'Item 903', start_date: null }, 'start_date');
 
     await fireEvent.click(screen.getByTestId('inline-date-display'));
-    const input = document.querySelector('input[type="date"]');
-    await fireEvent.input(input, { target: { value: '2026-05-01' } });
-    await fireEvent.keyDown(input, { key: 'Enter' });
+    await selectCalendarDate('inline-date-input', '2026-05-01');
+    await fireEvent.click(screen.getByTitle('editors.saveEnter'));
 
     await waitFor(() => expect(items.update).toHaveBeenCalledTimes(1));
     expect(items.update).toHaveBeenCalledWith(903, { start_date: '2026-05-01' });
@@ -347,9 +379,8 @@ describe('ListCellRenderer start and end date fields', () => {
     renderDateCell({ id: 904, title: 'Item 904', end_date: null }, 'end_date');
 
     await fireEvent.click(screen.getByTestId('inline-date-display'));
-    const input = document.querySelector('input[type="date"]');
-    await fireEvent.input(input, { target: { value: '2026-06-02' } });
-    await fireEvent.keyDown(input, { key: 'Enter' });
+    await selectCalendarDate('inline-date-input', '2026-06-02');
+    await fireEvent.click(screen.getByTitle('editors.saveEnter'));
 
     await waitFor(() => expect(items.update).toHaveBeenCalledTimes(1));
     expect(items.update).toHaveBeenCalledWith(904, { end_date: '2026-06-02' });
@@ -434,7 +465,13 @@ describe('ListCellRenderer built-in number and duration fields', () => {
 
   test('edits estimate as a duration string', async () => {
     renderCell(
-      { id: 804, workspace_id: 11, title: 'Item 804', estimate_minutes: 60, custom_field_values: {} },
+      {
+        id: 804,
+        workspace_id: 11,
+        title: 'Item 804',
+        estimate_minutes: 60,
+        custom_field_values: {},
+      },
       estimateColumn
     );
 
@@ -479,5 +516,79 @@ describe('ListCellRenderer built-in number and duration fields', () => {
     expect(screen.queryByTestId('inline-duration-input')).not.toBeInTheDocument();
     expect(screen.getByText('8')).toBeInTheDocument();
     expect(screen.getByText('1h 30m')).toBeInTheDocument();
+  });
+});
+
+describe('ListCellRenderer title', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => cleanup());
+
+  test('opens the item from the title link instead of editing it', async () => {
+    render(ListCellRenderer, {
+      props: {
+        item: { id: 901, workspace_id: 11, title: 'Open from title', custom_field_values: {} },
+        column: { field_type: 'system', field_identifier: 'title' },
+        workspace: { id: 11 },
+        canEdit: true,
+      },
+    });
+
+    const cell = screen.getByTestId('workspace-item-title-901');
+    const link = cell.querySelector('a');
+    expect(link).toHaveAttribute('href', '/workspaces/11/items/901');
+
+    await fireEvent.click(link);
+
+    expect(itemModalStore.open).toHaveBeenCalledWith(901, 11);
+    expect(cell.querySelector('input')).toBeNull();
+  });
+
+  test('keeps the title as plain text while the row selects instead of opens', () => {
+    render(ListCellRenderer, {
+      props: {
+        item: { id: 902, workspace_id: 11, title: 'Select me', custom_field_values: {} },
+        column: { field_type: 'system', field_identifier: 'title' },
+        workspace: { id: 11 },
+        canEdit: false,
+        titleLink: false,
+      },
+    });
+
+    const cell = screen.getByTestId('workspace-item-title-902');
+    expect(cell.querySelector('a')).toBeNull();
+    expect(cell).toHaveTextContent('Select me');
+  });
+});
+
+import { selectCalendarDate } from '../../test-support/calendar.js';
+
+
+describe('ListCellRenderer collection reference context', () => {
+  it('resolves status labels from the shared display source instead of forwarded props', () => {
+    render(ListCellRendererContextHarness, {
+      props: {
+        display: {
+          statuses: [{ id: 5, name: 'Context status', category_id: 1 }],
+          statusCategories: [{ id: 1, name: 'Context category', color: '#123456' }],
+          priorities: [],
+        },
+        rowProps: {
+          item: {
+            id: 5,
+            workspace_id: 9,
+            title: 'Item 5',
+            status_id: 5,
+            custom_field_values: {},
+          },
+          column: { field_type: 'system', field_identifier: 'status' },
+          workspace: { id: 9 },
+          canEdit: false,
+          statuses: [{ id: 5, name: 'Forwarded status', category_id: 1 }],
+        },
+      },
+    });
+
+    expect(screen.getByText('Context status')).toBeInTheDocument();
+    expect(screen.queryByText('Forwarded status')).not.toBeInTheDocument();
   });
 });

@@ -77,7 +77,10 @@ test('searches workspaces on the server so a destination beyond the cached page 
   await vi.advanceTimersByTimeAsync(400);
   await vi.advanceTimersByTimeAsync(0);
 
-  expect(workspaces.getPage).toHaveBeenCalledWith(expect.objectContaining({ search: 'zeta' }));
+  expect(workspaces.getPage).toHaveBeenCalledWith(
+    expect.objectContaining({ search: 'zeta' }),
+    { signal: expect.any(AbortSignal) }
+  );
   expect(
     document.querySelector('[data-testid="page-move-workspace-option-387"]')
   ).toBeInTheDocument();

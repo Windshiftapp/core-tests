@@ -99,7 +99,8 @@ test.describe('Chat live-reload of agent-driven action edits', () => {
     expect(actionId).toBeGreaterThan(0);
 
     await openEditorForAction(page, ws.id, actionId);
-    await expect(page.getByTestId(/^action-node-/)).toHaveCount(3);
+    const graphNodes = page.getByTestId(/^action-node-(trigger|related_items|transition_item)$/);
+    await expect(graphNodes).toHaveCount(3);
 
     // Replace the graph server-side. Same write path the chat-driven
     // update_action tool uses (ActionRepository.SaveActionWithNodesAndEdges).
@@ -130,13 +131,13 @@ test.describe('Chat live-reload of agent-driven action edits', () => {
 
     // Editor still showing the cached 3-node graph — refetch is gated on
     // the agentRuns signal, not on a poll.
-    await expect(page.getByTestId(/^action-node-/)).toHaveCount(3);
+    await expect(graphNodes).toHaveCount(3);
 
     await page.locator('#chat-toggle-button').click();
     await page.getByTestId('chat-input').fill('Refresh the action');
     await page.getByTestId('chat-send').click();
 
-    await expect(page.getByTestId(/^action-node-/)).toHaveCount(1, {
+    await expect(graphNodes).toHaveCount(1, {
       timeout: 5000,
     });
     await expect(page.getByTestId('action-node-trigger')).toBeVisible();

@@ -192,3 +192,109 @@ func TestValidateAndSeparateRequestFieldsAllowsWhitespaceOptionalDescription(t *
 		t.Fatalf("whitespace-only optional description was rejected: %v", err)
 	}
 }
+
+// WI-2271 review: a required money field must reject a non-empty object that
+// carries no amount. The pre-normalization blank check sees a non-empty map,
+// so requiredness has to be re-checked after normalization.
+func TestValidateAndSeparateRequestFieldsRequiresMoneyAmount(t *testing.T) {
+	db, requestTypeID, _, _ := newRequestFieldValidationDB(t)
+
+	var moneyFieldID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO custom_field_definitions (name, field_type, options)
+		VALUES ('request-field-money', 'money', '{"currency":"USD"}')
+		RETURNING id
+	`).Scan(&moneyFieldID); err != nil {
+		t.Fatalf("insert money custom field: %v", err)
+	}
+	var screenID int
+	if err := db.QueryRow(`SELECT id FROM screens WHERE name = 'Request Field Test Screen'`).Scan(&screenID); err != nil {
+		t.Fatalf("load create screen: %v", err)
+	}
+	if _, err := db.ExecWrite(`INSERT INTO screen_fields (screen_id, field_type, field_identifier) VALUES (?, 'custom', ?)`, screenID, strconv.Itoa(moneyFieldID)); err != nil {
+		t.Fatalf("insert screen field: %v", err)
+	}
+	if _, err := db.ExecWrite(`
+		INSERT INTO request_type_fields (request_type_id, field_identifier, field_type, is_required, display_order)
+		VALUES (?, ?, 'custom', true, 3)
+	`, requestTypeID, strconv.Itoa(moneyFieldID)); err != nil {
+		t.Fatalf("insert request type field: %v", err)
+	}
+
+	key := strconv.Itoa(moneyFieldID)
+	missing := []struct {
+		name  string
+		value any
+	}{
+		{name: "currency only", value: map[string]any{"currency": "USD"}},
+		{name: "null amount", value: map[string]any{"amount": nil, "currency": "USD"}},
+		{name: "empty amount", value: map[string]any{"amount": "", "currency": "USD"}},
+	}
+	for _, tc := range missing {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			result, err := ValidateAndSeparateRequestFields(context.Background(), db, &requestTypeID, "Title", "", map[string]any{key: tc.value})
+			if err == nil {
+				t.Fatalf("required money field accepted %#v; result=%#v", tc.value, result)
+			}
+		})
+	}
+
+	// Zero is a real amount and must satisfy requiredness.
+	result, err := ValidateAndSeparateRequestFields(context.Background(), db, &requestTypeID, "Title", "", map[string]any{
+		key: map[string]any{"amount": float64(0), "currency": "USD"},
+	})
+	if err != nil {
+		t.Fatalf("zero amount rejected: %v", err)
+	}
+	if _, ok := result.CustomFieldValues[key]; !ok {
+		t.Fatalf("zero money value missing from result: %#v", result.CustomFieldValues)
+	}
+}
+
+// addRequestTypeDefaultTitleField configures the default title field on the
+// fixture request type, optionally hidden from the rendered form.
+func addRequestTypeDefaultTitleField(t *testing.T, db database.Database, requestTypeID int, hidden bool) {
+	t.Helper()
+	if _, err := db.ExecWrite(`
+		INSERT INTO request_type_fields
+			(request_type_id, field_identifier, field_type, is_required, display_order, is_hidden)
+		VALUES (?, 'title', 'default', true, 0, ?)
+	`, requestTypeID, hidden); err != nil {
+		t.Fatalf("insert default title field: %v", err)
+	}
+}
+
+// A hidden title field leaves the submitter with no title input, so validation
+// must not demand one; the submit path renders the request type's title
+// template instead.
+func TestValidateAndSeparateRequestFieldsHiddenTitleSkipsTitleInput(t *testing.T) {
+	db, requestTypeID, _, _ := newRequestFieldValidationDB(t)
+	if _, err := db.ExecWrite(`UPDATE request_types SET title_template = 'Request from {{requester.name}}' WHERE id = ?`, requestTypeID); err != nil {
+		t.Fatalf("set title template: %v", err)
+	}
+	addRequestTypeDefaultTitleField(t, db, requestTypeID, true)
+
+	result, err := ValidateAndSeparateRequestFields(context.Background(), db, &requestTypeID, "", "", nil)
+	if err != nil {
+		t.Fatalf("hidden title with template rejected: %v", err)
+	}
+	if result.TitleFieldInForm {
+		t.Fatal("hidden title field reported as in-form")
+	}
+}
+
+// A visible title field keeps the existing contract: the submitter must supply
+// a title, and validation reports the field as in-form so the submit path
+// trusts the submitted value instead of the template.
+func TestValidateAndSeparateRequestFieldsVisibleTitleRequiresTitle(t *testing.T) {
+	db, requestTypeID, _, _ := newRequestFieldValidationDB(t)
+	addRequestTypeDefaultTitleField(t, db, requestTypeID, false)
+
+	result, err := ValidateAndSeparateRequestFields(context.Background(), db, &requestTypeID, "", "", nil)
+	if err == nil || err.Error() != "title is required" {
+		t.Fatalf("error = %v, want %q", err, "title is required")
+	}
+	if result != nil {
+		t.Fatalf("result = %+v, want nil on rejection", result)
+	}
+}

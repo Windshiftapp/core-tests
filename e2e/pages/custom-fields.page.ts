@@ -8,6 +8,7 @@ export const FIELD_TYPE_LABELS: Record<string, string> = {
   text: 'Single Line Text',
   textarea: 'Multi Line Text',
   select: 'Single Select',
+  cascading_select: 'Cascading Select',
   multiselect: 'Multi Select',
   number: 'Number',
   date: 'Date',

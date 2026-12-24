@@ -8,22 +8,22 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 vi.mock('../../api/users.js', () => ({
   getUsers: vi.fn(),
   getAssignableUsers: vi.fn(),
-}))
+}));
 
 vi.mock('../../api/assets.js', () => ({
   assets: {
-        getSummaries: vi.fn(),
-        getAll: vi.fn(async () => ({ data: [], pagination: { total_items: 0 } })),
-      },
-}))
+    getSummaries: vi.fn(),
+    getAll: vi.fn(async () => ({ data: [], pagination: { total_items: 0 } })),
+  },
+}));
 
 vi.mock('../../api/portal.js', () => ({
   portalCustomers: {
-        getAll: vi.fn(async () => []),
-      },
+    getAll: vi.fn(async () => []),
+  },
   customerOrganisations: {
-        getAll: vi.fn(async () => []),
-      },
+    getAll: vi.fn(async () => []),
+  },
 }));
 
 // i18n — both the t function (used by the renderer) and the i18n object
@@ -38,18 +38,18 @@ vi.mock('../../stores/i18n.svelte.js', () => ({
   i18n: { locale: 'en-US' },
 }));
 
+// The rich-text field mounts the lazy Milkdown editor, which jsdom cannot run.
+vi.mock('../../editors/LazyMilkdownEditor.svelte', async () => ({
+  default: (await import('./RichtextEditorStub.svelte')).default,
+}));
+
+import { assets } from '../../api/assets.js';
 // which jsdom doesn't implement. The renderer itself doesn't use
 // transitions, but a child picker might pull one in transitively. Defensive
 // stub.
-import { getUsers, getAssignableUsers } from '../../api/users.js';
+import { getAssignableUsers, getUsers } from '../../api/users.js';
 import { referenceDisplayCache } from '../../stores/referenceDisplayCache.svelte.js';
 import CustomFieldRenderer from './CustomFieldRenderer.svelte';
-
-import { assets } from '../../api/assets.js';
-import { customerOrganisations, portalCustomers } from '../../api/portal.js';
-
-
-import { items } from '../../api/items.js';
 
 afterEach(() => {
   cleanup();
@@ -105,6 +105,27 @@ const SELECT_OPTIONS = JSON.stringify({
 });
 
 describe('text field', () => {
+  test.each(['text', 'textarea'])(
+    'keeps an over-limit %s draft editable until corrected',
+    async (field_type) => {
+      const onCommit = vi.fn();
+      renderEdit({
+        field: { id: 8, name: 'Notes', field_type, options: '{"max_length":2}' },
+        value: '',
+        onCommit,
+      });
+      const input = screen.getByTestId('custom-field-input-8');
+      await fireEvent.input(input, { target: { value: 'é😀x' } });
+      expect(input).toHaveValue('é😀x');
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      await fireEvent.blur(input);
+      expect(onCommit).not.toHaveBeenCalled();
+      await fireEvent.input(input, { target: { value: 'é😀' } });
+      await fireEvent.blur(input);
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith('é😀');
+    }
+  );
+
   test('renders the raw value', () => {
     renderReadonly({
       field: { field_type: 'text', name: 'Notes' },
@@ -145,6 +166,194 @@ describe('number field', () => {
       value: '3.14',
     });
     expect(screen.getByText('3.14')).toBeInTheDocument();
+  });
+});
+
+describe('money field', () => {
+  test('renders the amount in its own currency', () => {
+    renderReadonly({
+      field: { field_type: 'money', name: 'Budget' },
+      value: { amount: 42.5, currency: 'CHF' },
+    });
+    const node = screen.getByText(/42\.50/);
+    expect(node.textContent).toMatch(/CHF/);
+  });
+
+  test('a money object without an amount is treated as empty', () => {
+    renderReadonly({
+      field: { field_type: 'money', name: 'Budget' },
+      value: { amount: '', currency: 'CHF' },
+    });
+    expect(screen.getByText('setField:budget')).toBeInTheDocument();
+  });
+
+  test('stages typing and commits the whole object on Enter', async () => {
+    const onChange = vi.fn();
+    const { container } = renderEdit({
+      field: {
+        id: 31,
+        field_type: 'money',
+        name: 'Budget',
+        options: JSON.stringify({ currency: 'CHF' }),
+      },
+      value: null,
+      onChange,
+    });
+
+    const input = container.querySelector('[data-testid="custom-field-input-31"]');
+    await fireEvent.input(input, { target: { value: '1' } });
+    await fireEvent.input(input, { target: { value: '12.5' } });
+
+    // Partial amounts must never reach the caller; only the committed object does.
+    expect(onChange).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({ amount: 12.5, currency: 'CHF' });
+  });
+
+  test('an unpinned field offers a currency picker', () => {
+    const { container } = renderEdit({
+      field: { id: 32, field_type: 'money', name: 'Budget' },
+      value: null,
+    });
+    expect(container.querySelector('[data-testid="custom-field-currency-32"]')).not.toBeNull();
+  });
+
+  test('choosing a currency before an amount keeps the chosen currency', async () => {
+    const onChange = vi.fn();
+    const { container } = renderEdit({
+      field: { id: 35, field_type: 'money', name: 'Budget' },
+      value: null,
+      onChange,
+    });
+
+    await fireEvent.click(container.querySelector('[data-testid="custom-field-currency-35"]'));
+    const option = await screen.findByText(/^CHF\b/);
+    await fireEvent.click(option);
+
+    const input = container.querySelector('[data-testid="custom-field-input-35"]');
+    await fireEvent.input(input, { target: { value: '125' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onChange).toHaveBeenCalledWith({ amount: 125, currency: 'CHF' });
+  });
+
+  test('changing the currency of an existing amount commits on Enter', async () => {
+    const onChange = vi.fn();
+    const { container } = renderEdit({
+      field: { id: 34, field_type: 'money', name: 'Budget' },
+      value: { amount: 10, currency: 'USD' },
+      onChange,
+    });
+
+    await fireEvent.click(container.querySelector('[data-testid="custom-field-currency-34"]'));
+    const option = await screen.findByText(/^CHF\b/);
+    await fireEvent.click(option);
+
+    const input = container.querySelector('[data-testid="custom-field-input-34"]');
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onChange).toHaveBeenCalledWith({ amount: 10, currency: 'CHF' });
+  });
+
+  test('clearing the amount commits the empty sentinel', async () => {
+    const onChange = vi.fn();
+    const { container } = renderEdit({
+      field: { id: 33, field_type: 'money', name: 'Budget' },
+      value: { amount: 10, currency: 'USD' },
+      onChange,
+    });
+
+    const input = container.querySelector('[data-testid="custom-field-input-33"]');
+    await fireEvent.input(input, { target: { value: '' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onChange).toHaveBeenCalledWith('');
+  });
+
+  test('moving focus out of the editor commits the whole object', async () => {
+    const onChange = vi.fn();
+    const onCommit = vi.fn();
+    const { container } = renderEdit({
+      field: {
+        id: 36,
+        field_type: 'money',
+        name: 'Budget',
+        options: JSON.stringify({ currency: 'CHF' }),
+      },
+      value: null,
+      onChange,
+      onCommit,
+    });
+
+    const input = container.querySelector('[data-testid="custom-field-input-36"]');
+    await fireEvent.input(input, { target: { value: '125' } });
+    expect(onChange).not.toHaveBeenCalled();
+
+    const external = document.createElement('button');
+    document.body.appendChild(external);
+    await fireEvent.focusOut(input, { relatedTarget: external });
+
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith({ amount: 125, currency: 'CHF' });
+  });
+
+  test('focus moving to the currency control stays in the editor', async () => {
+    const onChange = vi.fn();
+    const onCommit = vi.fn();
+    const { container } = renderEdit({
+      field: { id: 37, field_type: 'money', name: 'Budget' },
+      value: { amount: 10, currency: 'USD' },
+      onChange,
+      onCommit,
+    });
+
+    const input = container.querySelector('[data-testid="custom-field-input-37"]');
+    const currency = container.querySelector('[data-testid="custom-field-currency-37"]');
+    await fireEvent.focusOut(input, { relatedTarget: currency });
+
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  test('a committed draft does not leak into a reused renderer for another field', async () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(CustomFieldRenderer, {
+      props: {
+        readonly: false,
+        field: {
+          id: 51,
+          field_type: 'money',
+          name: 'Budget A',
+          options: JSON.stringify({ currency: 'CHF' }),
+        },
+        value: null,
+        onChange,
+      },
+    });
+
+    const input = container.querySelector('[data-testid="custom-field-input-51"]');
+    await fireEvent.input(input, { target: { value: '125' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith({ amount: 125, currency: 'CHF' });
+
+    // An unkeyed each block on a multistep form reuses this instance for the
+    // next step's first money field, which has no stored value.
+    await rerender({
+      readonly: false,
+      field: {
+        id: 52,
+        field_type: 'money',
+        name: 'Budget B',
+        options: JSON.stringify({ currency: 'CHF' }),
+      },
+      value: '',
+      onChange,
+    });
+
+    const nextInput = container.querySelector('[data-testid="custom-field-input-52"]');
+    expect(nextInput.value).toBe('');
   });
 });
 
@@ -315,9 +524,7 @@ describe('row mode', () => {
     renderRow({});
     expect(screen.getByTestId('item-custom-field-7')).toBeInTheDocument();
     expect(screen.getByTestId('row-label')).toHaveTextContent('Notes');
-    expect(screen.getByTestId('item-custom-field-edit-7')).toHaveTextContent(
-      'Hello world',
-    );
+    expect(screen.getByTestId('item-custom-field-edit-7')).toHaveTextContent('Hello world');
   });
 
   test('clicking the value starts editing', async () => {
@@ -329,9 +536,7 @@ describe('row mode', () => {
 
   test('an empty value renders the none label as a subtle value', () => {
     renderRow({ value: '' });
-    expect(screen.getByTestId('item-custom-field-edit-7')).toHaveTextContent(
-      'common.none',
-    );
+    expect(screen.getByTestId('item-custom-field-edit-7')).toHaveTextContent('common.none');
   });
 
   test('a link value renders an anchor and moves the edit hook to the label', async () => {
@@ -375,14 +580,14 @@ describe('multiselect field', () => {
   });
 
   test.each([
-	['1,2', 'Low, Medium'],
-	[3, 'High'],
+    ['1,2', 'Low, Medium'],
+    [3, 'High'],
   ])('resolves legacy scalar value %j', (value, expected) => {
-	renderReadonly({
-	  field: { field_type: 'multiselect', name: 'Tags', options: SELECT_OPTIONS },
-	  value,
-	});
-	expect(screen.getByText(expected)).toBeInTheDocument();
+    renderReadonly({
+      field: { field_type: 'multiselect', name: 'Tags', options: SELECT_OPTIONS },
+      value,
+    });
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   test('empty array shows setField placeholder', () => {
@@ -390,19 +595,41 @@ describe('multiselect field', () => {
       field: { field_type: 'multiselect', name: 'Tags', options: SELECT_OPTIONS },
       value: [],
     });
-	expect(screen.getByText('setField:tags')).toBeInTheDocument();
+    expect(screen.getByText('setField:tags')).toBeInTheDocument();
   });
 
   test('empty array shows items.notSet in static mode', () => {
-	renderStatic({
-	  field: { field_type: 'multiselect', name: 'Tags', options: SELECT_OPTIONS },
-	  value: [],
-	});
-	expect(screen.getByText('items.notSet')).toBeInTheDocument();
+    renderStatic({
+      field: { field_type: 'multiselect', name: 'Tags', options: SELECT_OPTIONS },
+      value: [],
+    });
+    expect(screen.getByText('items.notSet')).toBeInTheDocument();
   });
 });
 
 describe('user field', () => {
+  test('a selected reviewer keeps their display name without directory access', async () => {
+    const onChange = vi.fn();
+    const field = { field_type: 'user', name: 'Reviewer' };
+    getAssignableUsers.mockResolvedValueOnce([
+      { id: 7, first_name: 'Bob', last_name: 'Lee', username: 'blee' },
+    ]);
+    const editor = renderEdit({
+      field,
+      value: null,
+      workspaceId: 5,
+      onChange,
+    });
+
+    await fireEvent.click(screen.getByTestId('user-picker-trigger'));
+    await fireEvent.click(await screen.findByTestId('user-picker-option-7'));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ id: 7, name: 'Bob Lee' });
+    editor.unmount();
+    renderReadonly({ field, value: onChange.mock.calls[0][0] });
+    expect(screen.getByText('Bob Lee')).toBeInTheDocument();
+    expect(getUsers).not.toHaveBeenCalled();
+  });
+
   test('object value shows the user name', () => {
     renderReadonly({
       field: { field_type: 'user', name: 'Owner' },
@@ -588,9 +815,7 @@ describe('asset field', () => {
   });
 
   test('bare-id value resolves to asset title', async () => {
-    assets.getSummaries.mockResolvedValueOnce([
-      { id: 42, asset_tag: 'A-042', title: 'Loader' },
-    ]);
+    assets.getSummaries.mockResolvedValueOnce([{ id: 42, asset_tag: 'A-042', title: 'Loader' }]);
     renderReadonly({
       field: { field_type: 'asset', name: 'Machine' },
       value: 42,
@@ -605,9 +830,7 @@ describe('asset field', () => {
       field: { field_type: 'asset', name: 'Machine' },
       value: 42,
     });
-    await waitFor(() =>
-      expect(assets.getSummaries).toHaveBeenCalledWith([42], expect.anything())
-    );
+    await waitFor(() => expect(assets.getSummaries).toHaveBeenCalledWith([42], expect.anything()));
     expect(screen.getByText('Asset #42')).toBeInTheDocument();
   });
 
@@ -641,11 +864,11 @@ describe('portalcustomer field', () => {
   });
 
   test('object without a name falls back to its id', () => {
-	renderReadonly({
-	  field: { field_type: 'portalcustomer', name: 'Customer' },
-	  value: { id: 5 },
-	});
-	expect(screen.getByText('Customer #5')).toBeInTheDocument();
+    renderReadonly({
+      field: { field_type: 'portalcustomer', name: 'Customer' },
+      value: { id: 5 },
+    });
+    expect(screen.getByText('Customer #5')).toBeInTheDocument();
   });
 });
 
@@ -667,11 +890,11 @@ describe('customerorganisation field', () => {
   });
 
   test('object without a name falls back to its id', () => {
-	renderReadonly({
-	  field: { field_type: 'customerorganisation', name: 'Org' },
-	  value: { id: 6 },
-	});
-	expect(screen.getByText('Organisation #6')).toBeInTheDocument();
+    renderReadonly({
+      field: { field_type: 'customerorganisation', name: 'Org' },
+      value: { id: 6 },
+    });
+    expect(screen.getByText('Organisation #6')).toBeInTheDocument();
   });
 });
 
@@ -740,6 +963,83 @@ describe('read-only wrapper selection', () => {
   });
 });
 
+describe('read-only interaction safety', () => {
+  test('textarea keeps the author line breaks in a long-form display', () => {
+    renderReadonly({
+      field: { field_type: 'textarea', name: 'Testing notes' },
+      value: 'line one\n\nline two',
+      renderRichText: true,
+    });
+    const valueNode = screen.getByText(/line one/);
+    expect(valueNode).toHaveClass('whitespace-pre-wrap');
+    expect(valueNode).not.toHaveClass('truncate');
+  });
+
+  test('textarea stays a truncated one-liner when the caller asks for it', () => {
+    renderReadonly({
+      field: { field_type: 'textarea', name: 'Testing notes' },
+      value: 'line one\nline two',
+      renderRichText: true,
+      truncateDisplay: true,
+    });
+    const valueNode = screen.getByText(/line one/);
+    expect(valueNode).toHaveClass('truncate');
+    expect(valueNode).not.toHaveClass('whitespace-pre-wrap');
+  });
+
+  test('onStartEdit uses a role=button wrapper so nested links are not swallowed', () => {
+    const { container } = renderReadonly({
+      field: { field_type: 'richtext', name: 'Release notes', id: 60 },
+      value: 'See [the docs](https://example.com/docs).',
+      renderRichText: true,
+      displayTestId: 'custom-field-display',
+    });
+    const wrapper = container.querySelector('[data-testid="custom-field-display"]');
+    expect(wrapper?.tagName).toBe('DIV');
+    expect(wrapper).toHaveAttribute('role', 'button');
+    expect(wrapper).toHaveAttribute('tabindex', '0');
+    // No <button> around the content, so a link inside stays clickable.
+    expect(wrapper?.querySelector('button')).toBeNull();
+    expect(wrapper?.querySelector('a[href="https://example.com/docs"]')).not.toBeNull();
+  });
+
+  test('clicking the value starts editing but clicking a link does not', async () => {
+    const onStartEdit = vi.fn();
+    const { container } = renderReadonly({
+      field: { field_type: 'richtext', name: 'Release notes', id: 61 },
+      value: 'See [the docs](https://example.com/docs).',
+      renderRichText: true,
+      displayTestId: 'custom-field-display',
+      onStartEdit,
+    });
+    const wrapper = container.querySelector('[data-testid="custom-field-display"]');
+    const link = container.querySelector('a[href="https://example.com/docs"]');
+    expect(link).not.toBeNull();
+
+    // jsdom cannot navigate; stop the default so the click only exercises the
+    // renderer's activate guard.
+    link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    await fireEvent.click(link);
+    expect(onStartEdit).not.toHaveBeenCalled();
+
+    await fireEvent.click(wrapper);
+    expect(onStartEdit).toHaveBeenCalledTimes(1);
+  });
+
+  test('Enter on the value starts editing', async () => {
+    const onStartEdit = vi.fn();
+    const { container } = renderReadonly({
+      field: { field_type: 'text', name: 'Notes' },
+      value: 'Hello',
+      displayTestId: 'custom-field-display',
+      onStartEdit,
+    });
+    const wrapper = container.querySelector('[data-testid="custom-field-display"]');
+    await fireEvent.keyDown(wrapper, { key: 'Enter' });
+    expect(onStartEdit).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('edit mode — scalar inputs', () => {
   test.each([
     ['text', 'input[type="text"]', 'Changed text'],
@@ -751,14 +1051,18 @@ describe('edit mode — scalar inputs', () => {
   ])('%s calls onChange with edited value', async (fieldType, selector, editedValue) => {
     const onChange = vi.fn();
     const { container } = renderEdit({
-      field: { field_type: fieldType, name: 'Label' },
+      field: { id: 17, field_type: fieldType, name: 'Label' },
       value: '',
       onChange,
     });
 
-    const input = container.querySelector(selector);
-    expect(input).not.toBeNull();
-    await fireEvent.input(input, { target: { value: editedValue } });
+    if (fieldType === 'date') {
+      await selectCalendarDate('custom-field-input-17', editedValue);
+    } else {
+      const input = container.querySelector(selector);
+      expect(input).not.toBeNull();
+      await fireEvent.input(input, { target: { value: editedValue } });
+    }
 
     expect(onChange).toHaveBeenCalledWith(editedValue);
   });
@@ -919,9 +1223,7 @@ describe('self-editing mode (list cells)', () => {
     });
     fireEvent.click(screen.getByText('A-005 - Press'));
     // The stored value object is the label source while options load lazily.
-    await waitFor(() =>
-      expect(screen.getByDisplayValue('A-005 - Press')).toBeInTheDocument()
-    );
+    await waitFor(() => expect(screen.getByDisplayValue('A-005 - Press')).toBeInTheDocument());
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -942,9 +1244,7 @@ describe('self-editing mode (list cells)', () => {
     expect(onChange).toHaveBeenCalledWith({ id: 7, title: 'Lathe', asset_tag: 'A-007' });
     // The editor closes; the display would show the committed value once the
     // parent applies the change.
-    await waitFor(() =>
-      expect(screen.getByText('setField:machine')).toBeInTheDocument()
-    );
+    await waitFor(() => expect(screen.getByText('setField:machine')).toBeInTheDocument());
   });
 
   test('portalcustomer editor shows the stored name while options load', async () => {
@@ -1022,6 +1322,30 @@ describe('self-editing mode (list cells)', () => {
     expect(screen.getByPlaceholderText('setField:notes')).toBeInTheDocument();
   });
 
+  test('money commits the whole object once on Enter and returns to display', async () => {
+    const onChange = vi.fn();
+    renderSelfEditing({
+      field: {
+        id: 41,
+        field_type: 'money',
+        name: 'Budget',
+        options: JSON.stringify({ currency: 'CHF' }),
+      },
+      value: { amount: 10, currency: 'CHF' },
+      onChange,
+    });
+
+    await fireEvent.click(screen.getByText(/CHF/));
+    const input = screen.getByTestId('custom-field-input-41');
+    await fireEvent.input(input, { target: { value: '25' } });
+    expect(onChange).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({ amount: 25, currency: 'CHF' });
+  });
+
   test('disabled self-editing renders static text without a button', () => {
     render(CustomFieldRenderer, {
       props: {
@@ -1034,5 +1358,137 @@ describe('self-editing mode (list cells)', () => {
     });
     expect(screen.getByText('Frozen')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+import { selectCalendarDate } from '../../test-support/calendar.js';
+
+// WI-2269: richtext is a Markdown field. Dense displays show a one-line
+// excerpt; detail views opt into the rendered editor; edits commit once on
+// outside click rather than on every keystroke.
+describe('richtext field', () => {
+  test('default display renders a markdown excerpt, not the raw source', () => {
+    renderReadonly({
+      field: { field_type: 'richtext', name: 'Release notes', id: 41 },
+      value: '**bold** text',
+    });
+    expect(screen.getByText('bold text')).toBeInTheDocument();
+    expect(screen.queryByText('**bold** text')).toBeNull();
+  });
+
+  test('renderRichText shows the formatted editor read-only', () => {
+    renderReadonly({
+      field: { field_type: 'richtext', name: 'Release notes', id: 42 },
+      value: '# Release notes',
+      renderRichText: true,
+    });
+    expect(screen.getByTestId('custom-field-display-42')).toBeInTheDocument();
+    expect(screen.getByTestId('custom-field-input-42-readonly').dataset.content).toBe(
+      '# Release notes'
+    );
+  });
+
+  test('edit mode commits once on outside click and publishes the live document', async () => {
+    const onChange = vi.fn();
+    const onCommit = vi.fn();
+    render(CustomFieldRenderer, {
+      props: {
+        field: { field_type: 'richtext', name: 'Release notes', id: 43 },
+        value: '# Draft',
+        readonly: false,
+        onChange,
+        onCommit,
+      },
+    });
+
+    const editor = screen.getByTestId('custom-field-input-43');
+    await fireEvent.input(editor, { target: { value: '# Final' } });
+    // The editor listener is debounced, so neither callback has fired yet.
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+
+    await fireEvent.click(document.body);
+    expect(onChange).toHaveBeenCalledWith('# Final');
+    expect(onCommit).toHaveBeenCalledWith('# Final');
+  });
+
+  test('publishes the live document through onChange for callers without onCommit', async () => {
+    const onChange = vi.fn();
+    render(CustomFieldRenderer, {
+      props: {
+        field: { field_type: 'richtext', name: 'Release notes', id: 47 },
+        value: '# Draft',
+        readonly: false,
+        onChange,
+      },
+    });
+
+    const editor = screen.getByTestId('custom-field-input-47');
+    await fireEvent.input(editor, { target: { value: '# Final' } });
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Create forms, the asset browser, and public forms only listen to
+    // onChange; submitting must not lose the last edit to the debounce.
+    await fireEvent.click(document.body);
+    expect(onChange).toHaveBeenCalledWith('# Final');
+  });
+
+  test('self-editing outside click without edits keeps the stored value', async () => {
+    const onChange = vi.fn();
+    render(CustomFieldRenderer, {
+      props: {
+        field: { field_type: 'richtext', name: 'Release notes', id: 45 },
+        value: '# Existing',
+        readonly: true,
+        selfEditing: true,
+        onStartEdit: null,
+        onChange,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    await fireEvent.click(document.body);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test('self-editing commits the live document before the debounced listener fires', async () => {
+    const onChange = vi.fn();
+    render(CustomFieldRenderer, {
+      props: {
+        field: { field_type: 'richtext', name: 'Release notes', id: 46 },
+        value: '# Existing',
+        readonly: true,
+        selfEditing: true,
+        onStartEdit: null,
+        onChange,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    const editor = screen.getByTestId('custom-field-input-46');
+    await fireEvent.input(editor, { target: { value: '# Updated' } });
+    await fireEvent.click(document.body);
+    expect(onChange).toHaveBeenCalledWith('# Updated');
+  });
+
+  test('escape cancels the edit without committing', async () => {
+    const onCancel = vi.fn();
+    const onCommit = vi.fn();
+    render(CustomFieldRenderer, {
+      props: {
+        field: { field_type: 'richtext', name: 'Release notes', id: 44 },
+        value: '# Draft',
+        readonly: false,
+        onCancel,
+        onCommit,
+      },
+    });
+
+    const editor = screen.getByTestId('custom-field-input-44');
+    await fireEvent.input(editor, { target: { value: '# Changed' } });
+    await fireEvent.keyDown(editor.parentElement, { key: 'Escape' });
+
+    expect(onCancel).toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });

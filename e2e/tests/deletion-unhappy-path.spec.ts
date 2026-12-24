@@ -523,7 +523,9 @@ test.describe("workspace deletion", () => {
 		// The deleted workspace is gone from the switcher's search results.
 		await page.goto("/workspaces");
 		await page.getByTestId("workspaces-dropdown-trigger").click();
-		const search = page.getByTestId("workspaces-search");
+		const search = page
+			.getByTestId("workspaces-dropdown-trigger-menu")
+			.getByTestId("workspaces-search");
 		await expect(search).toBeVisible({ timeout: 15_000 });
 		await search.fill(workspace.name);
 		await expect(page.getByTestId("workspace-dropdown-item")).toHaveCount(0);

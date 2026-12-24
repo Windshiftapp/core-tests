@@ -1,4 +1,5 @@
 import { expect, type Page } from '../fixtures/context-path';
+import { chooseCalendarDate } from '../helpers/calendar';
 
 /**
  * Page Object for Time Tracking
@@ -160,7 +161,8 @@ export class TimeTrackingPage {
     await expect(duration).toHaveValue(data.duration);
 
     if (data.date) {
-      await dialog.locator('#time-log-date').fill(data.date);
+      await dialog.locator('#time-log-date').click();
+      await chooseCalendarDate(this.page, 'time-log-date', data.date);
     }
 
     if (data.startTime) {

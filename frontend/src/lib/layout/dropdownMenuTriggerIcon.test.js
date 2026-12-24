@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/svelte';
 import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
+import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../stores/i18n.svelte.js', () => ({ t: (key) => key }));
@@ -22,8 +22,7 @@ describe('DropdownMenu trigger icon colour', () => {
     const icon = trigger.querySelector('svg');
     expect(icon).not.toBeNull();
 
-    // A token, not a literal colour.
-    expect(icon.getAttribute('style') ?? '').toContain('var(--ds-');
+    expect(icon).toHaveStyle({ color: 'rgb(0, 0, 0)' });
     expect(container.innerHTML).not.toContain('text-white');
   });
 
@@ -36,6 +35,6 @@ describe('DropdownMenu trigger icon colour', () => {
     });
 
     const icon = screen.getByTestId('dark-trigger').querySelector('svg');
-    expect(icon.getAttribute('style') ?? '').toContain('var(--ds-text-inverse)');
+    expect(icon).toHaveStyle({ color: 'rgb(255, 255, 255)' });
   });
 });

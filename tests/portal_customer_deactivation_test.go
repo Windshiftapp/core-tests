@@ -36,8 +36,8 @@ func TestPortalCustomerDeactivation(t *testing.T) {
 	AssertStatusCode(t, deactivateResp, http.StatusOK)
 
 	var updated struct {
-		ID            int      `json:"id"`
-		DeactivatedAt *string  `json:"deactivated_at"`
+		ID            int     `json:"id"`
+		DeactivatedAt *string `json:"deactivated_at"`
 	}
 	DecodeJSON(t, deactivateResp, &updated)
 	if updated.ID != customerID || updated.DeactivatedAt == nil || *updated.DeactivatedAt == "" {
@@ -216,4 +216,65 @@ func TestPortalCustomerDeactivationDenials(t *testing.T) {
 		defer resp.Body.Close()
 		AssertStatusCode(t, resp, http.StatusNotFound)
 	})
+}
+
+// TestPortalCustomerDeactivationRetryCompletesCleanup pins the retry-safe
+// boundary (WI-2344): a deactivation that stamped the row and then failed
+// before revoking sessions must be completable by retrying. The retry still
+// reports the existing state, but the idempotent cleanup runs.
+func TestPortalCustomerDeactivationRetryCompletesCleanup(t *testing.T) {
+	server, _ := StartTestServer(t, GetDBType())
+	CreateBearerToken(t, server)
+
+	wsID, _ := CreateTestWorkspace(t, server, "Deactivation Retry WS", shortKey("DER"))
+	_, channelID := SetupPortalChannel(t, server, wsID)
+	customerID, _ := CreatePortalCustomerWithSession(t, server, channelID, "Retry Subject", fmt.Sprintf("deact-retry-%d@test.local", wsID))
+
+	// Simulate a prior attempt that stamped the row and then failed before the
+	// session revoke: the live session row is still present.
+	if _, err := server.DB().ExecWrite(`UPDATE portal_customers SET deactivated_at = CURRENT_TIMESTAMP WHERE id = ?`, customerID); err != nil {
+		t.Fatalf("stamp deactivated_at: %v", err)
+	}
+	var before int
+	if err := server.DB().QueryRow(`SELECT COUNT(*) FROM portal_customer_sessions WHERE portal_customer_id = ?`, customerID).Scan(&before); err != nil {
+		t.Fatalf("count sessions before retry: %v", err)
+	}
+	if before == 0 {
+		t.Fatal("expected a live session before the retry")
+	}
+
+	retry := MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/portal-customers/%d/deactivate", customerID), nil)
+	defer retry.Body.Close()
+	AssertStatusCode(t, retry, http.StatusConflict)
+
+	var after int
+	if err := server.DB().QueryRow(`SELECT COUNT(*) FROM portal_customer_sessions WHERE portal_customer_id = ?`, customerID).Scan(&after); err != nil {
+		t.Fatalf("count sessions after retry: %v", err)
+	}
+	if after != 0 {
+		t.Fatalf("sessions after retry = %d, want 0 (retry must complete cleanup)", after)
+	}
+
+	// The retry records the transition exactly once...
+	audits := deactivationAuditCount(t, server, customerID)
+	if audits != 1 {
+		t.Fatalf("deactivation audits after retry = %d, want exactly 1", audits)
+	}
+
+	// ...and a further retry neither re-cleans nor duplicates the audit.
+	retryAgain := MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/portal-customers/%d/deactivate", customerID), nil)
+	defer retryAgain.Body.Close()
+	AssertStatusCode(t, retryAgain, http.StatusConflict)
+	if again := deactivationAuditCount(t, server, customerID); again != 1 {
+		t.Fatalf("deactivation audits after second retry = %d, want exactly 1", again)
+	}
+}
+
+func deactivationAuditCount(t *testing.T, server *TestServer, customerID int) int {
+	t.Helper()
+	var count int
+	if err := server.DB().QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action_type = 'portal_customer.deactivate' AND resource_id = ?`, customerID).Scan(&count); err != nil {
+		t.Fatalf("count deactivation audits: %v", err)
+	}
+	return count
 }

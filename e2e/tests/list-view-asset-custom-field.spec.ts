@@ -52,6 +52,17 @@ test.describe("Asset custom field in list view", () => {
 		expect(assetResponse.ok()).toBeTruthy();
 		const asset = (await assetResponse.json()).data ?? (await assetResponse.json());
 
+		const idOnlyAssetResponse = await request.post(
+			`/api/v2/asset-sets/${set.id}/assets`,
+			{
+				headers: SEC_FETCH,
+				data: { title: `Id only ${suffix}`, asset_type_id: assetType.id },
+			},
+		);
+		expect(idOnlyAssetResponse.ok()).toBeTruthy();
+		const idOnlyAsset =
+			(await idOnlyAssetResponse.json()).data ?? (await idOnlyAssetResponse.json());
+
 		const field = await createCustomFieldViaAPI(request, {
 			name: `Component ${suffix}`,
 			field_type: "asset",
@@ -107,6 +118,10 @@ test.describe("Asset custom field in list view", () => {
 			title: `Asset id ${suffix}`,
 			custom_field_values: { [String(field.id)]: asset.id },
 		});
+		await createItemViaAPI(request, workspace.id, {
+			title: `Asset id only ${suffix}`,
+			custom_field_values: { [String(field.id)]: idOnlyAsset.id },
+		});
 
 		try {
 			await page.goto(`/workspaces/${workspace.id}/list`);
@@ -124,6 +139,14 @@ test.describe("Asset custom field in list view", () => {
 			// The cells are click-to-edit displays, not unresolved picker
 			// placeholders like the ones reported in the issue.
 			await expect(page.getByTestId("list-view")).not.toContainText("Select asset");
+
+			// Group headers resolve an ID-only asset through the same display
+			// cache instead of showing the raw id.
+			await page.getByTestId("list-group-selector").click();
+			await page.getByTestId(`list-group-by-custom-${field.id}`).click();
+			const idOnlyGroup = page.getByTestId(`list-group-custom:${field.id}:${idOnlyAsset.id}`);
+			await expect(idOnlyGroup).toBeVisible();
+			await expect(idOnlyGroup).toContainText(`Id only ${suffix}`);
 		} finally {
 			await request
 				.delete(`/api/v2/custom-fields/${field.id}`, { headers: SEC_FETCH })

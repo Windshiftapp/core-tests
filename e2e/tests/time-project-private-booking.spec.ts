@@ -7,6 +7,7 @@ import {
 import { expect, test } from "../fixtures/context-path";
 import { generateUser } from "../fixtures/test-data";
 import { TimeTrackingPage } from "../pages/time-tracking.page";
+import { expectCalendarDate } from "../helpers/calendar";
 
 const headers = { "Sec-Fetch-Site": "same-origin" };
 
@@ -137,7 +138,7 @@ test("private project is visible and bookable only by its member", async ({
 				description,
 			);
 			await expect(dialog.locator("#time-log-duration")).toHaveValue("30m");
-			await expect(dialog.locator("#time-log-date")).toHaveValue("2026-09-08");
+			await expectCalendarDate(page, "time-log-date", "2026-09-08");
 		});
 	} finally {
 		for (const context of contexts) await context.close();

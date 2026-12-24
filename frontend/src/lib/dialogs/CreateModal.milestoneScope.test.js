@@ -4,26 +4,26 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const addMilestone = vi.hoisted(() => vi.fn());
 const canAdminWorkspace = vi.hoisted(() => vi.fn());
-const hasPermission = vi.hoisted(() => vi.fn());
+const canEdit = vi.hoisted(() => vi.fn());
 const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: { create: vi.fn(), getTemplates: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../api/items.js', () => ({
   items: {},
-}))
+}));
 
 vi.mock('../api/collections.js', () => ({
   collections: {},
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
-vi.mock('../api/milestones.js', () => ({
+vi.mock('../api/planning.js', () => ({
   milestones: {},
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
-}))
+}));
 
 vi.mock('../api/misc.js', () => ({
   attachments: {},
@@ -38,22 +38,20 @@ vi.mock('../router.js', () => ({
 
 vi.mock('../stores/workspaces.svelte.js', () => ({
   workspacesStore: Object.assign(writable({ loaded: true, regularWorkspaces: [] }), {
-      add: vi.fn(),
-      load: vi.fn(),
-    }),
-}))
+    add: vi.fn(),
+    load: vi.fn(),
+  }),
+}));
 
 vi.mock('../stores/navigationConfig.svelte.js', () => ({
   shouldNavigateAfterCreate: vi.fn(() => false),
-}))
+}));
 
 vi.mock('../stores/workItemFormStore.svelte.js', async () => {
   // Keep the real store for rendering the form's configured fields, but
   // drive the create flow from the form data this test controls.
-  const { workItemFormStore } = await vi.importActual(
-    '../stores/workItemFormStore.svelte.js'
-  );
-  workItemFormStore.formData = { name: '', workspace_id: null };
+  const { workItemFormStore } = await vi.importActual('../stores/workItemFormStore.svelte.js');
+  workItemFormStore.formData = { name: '', description: '', workspace_id: null };
   workItemFormStore.init = vi.fn();
   workItemFormStore.resetForm = vi.fn();
   workItemFormStore.validate = vi.fn(() => false);
@@ -63,31 +61,24 @@ vi.mock('../stores/workItemFormStore.svelte.js', async () => {
 vi.mock('../stores/permissions.svelte.js', () => ({
   permissionStore: writable({ userPermissionKeys: new Set(['milestone.create']) }),
   isSystemAdmin: writable(false),
-}))
-
-vi.mock('../stores/workspacePermissions.svelte.js', () => ({
-  workspacePermissions: { canAdminWorkspace, hasPermission, reload: vi.fn() },
 }));
 
-vi.mock('../stores/i18n.svelte.js', () => ({ t: (key) => key }));
+vi.mock('../stores/workspacePermissions.svelte.js', () => ({
+  workspacePermissions: { canAdminWorkspace, canEdit, canCreate: () => false, reload: vi.fn() },
+}));
+
+vi.mock('../stores/i18n.svelte.js', () => ({ i18n: { locale: 'en' }, t: (key) => key }));
 vi.mock('../stores/toasts.svelte.js', () => ({ surfaceError: vi.fn(), errorToast: vi.fn() }));
 vi.mock('../utils/createdItemToast.js', () => ({ showCreatedItemToast: vi.fn() }));
 
 import CreateModal from './CreateModal.svelte';
-import { workspaces } from '../api/workspaces.js';
-import { items } from '../api/items.js';
-import { collections } from '../api/collections.js';
-import { milestones } from '../api/milestones.js';
-import { attachments } from '../api/misc.js';
-
-
-
-
+import { permissionStore } from '../stores/permissions.svelte.js';
 
 beforeEach(() => {
   addMilestone.mockReset().mockResolvedValue({ id: 1, name: 'Release 2' });
   canAdminWorkspace.mockReset().mockReturnValue(false);
-  hasPermission.mockReset().mockReturnValue(false);
+  canEdit.mockReset().mockReturnValue(false);
+  permissionStore.set({ userPermissionKeys: new Set(['milestone.create']) });
 });
 
 afterEach(() => {
@@ -107,9 +98,7 @@ async function submitMilestone(props) {
     button.textContent?.includes('createModal.targetDate')
   );
   await fireEvent.click(dateChip);
-  await fireEvent.input(document.querySelector('input[type="date"]'), {
-    target: { value: '2026-12-01' },
-  });
+  await selectCalendarDate('milestone-target-date', '2026-12-01');
 
   await waitFor(() => expect(document.querySelector('#create-modal-submit').disabled).toBe(false));
   await fireEvent.click(document.querySelector('#create-modal-submit'));
@@ -118,8 +107,19 @@ async function submitMilestone(props) {
 }
 
 describe('CreateModal milestone scope', () => {
+  test('a requested milestone cannot bypass missing local and global grants', async () => {
+    permissionStore.set({ userPermissionKeys: new Set() });
+    render(CreateModal, {
+      props: { isOpen: true, initialType: 'milestone', initialWorkspaceId: 42 },
+    });
+    await waitFor(() => expect(document.querySelector('[data-testid="collection-create-name"]')).toBeInTheDocument());
+    expect(document.querySelector('input[placeholder="createModal.milestoneName"]')).toBeNull();
+    expect(addMilestone).not.toHaveBeenCalled();
+  });
+
   test('scopes to the opening workspace when the user may write there', async () => {
-    hasPermission.mockReturnValue(true);
+    permissionStore.set({ userPermissionKeys: new Set() });
+    canEdit.mockImplementation(id => id === 42);
 
     const payload = await submitMilestone({ initialWorkspaceId: 42 });
 
@@ -136,9 +136,8 @@ describe('CreateModal milestone scope', () => {
     expect(payload.workspace_id).toBeNull();
   });
 
-  test('falls back to a global milestone when the user cannot write in the workspace', async () => {
-    canAdminWorkspace.mockReturnValue(false);
-    hasPermission.mockReturnValue(false);
+  test('workspace.admin alone does not authorize a local milestone', async () => {
+    canAdminWorkspace.mockReturnValue(true);
 
     const payload = await submitMilestone({ initialWorkspaceId: 42 });
 
@@ -146,3 +145,5 @@ describe('CreateModal milestone scope', () => {
     expect(payload.workspace_id).toBeNull();
   });
 });
+
+import { selectCalendarDate } from '../test-support/calendar.js';

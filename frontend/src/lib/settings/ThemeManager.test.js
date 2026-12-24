@@ -1,31 +1,32 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { writable } from 'svelte/store';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api/admin.js', () => ({
   themes: {
-        getAll: vi.fn(),
-        getActive: vi.fn(),
-        create: vi.fn(),
-        update: vi.fn(),
-        activate: vi.fn(),
-        delete: vi.fn(),
-      },
-}))
+    getAll: vi.fn(),
+    getActive: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    activate: vi.fn(),
+    delete: vi.fn(),
+  },
+}));
 
 vi.mock('../api/misc.js', () => ({
+  branding: { get: vi.fn().mockResolvedValue({}) },
   attachments: {
-        upload: vi.fn(),
-      },
-}))
+    upload: vi.fn(),
+  },
+}));
 
 vi.mock('../api/objectTranslations.js', () => ({
   objectTranslations: {
-        list: vi.fn().mockResolvedValue([]),
-        resolve: vi.fn().mockResolvedValue([]),
-        upsert: vi.fn().mockResolvedValue(undefined),
-        delete: vi.fn().mockResolvedValue(undefined),
-      },
+    list: vi.fn().mockResolvedValue([]),
+    resolve: vi.fn().mockResolvedValue([]),
+    upsert: vi.fn().mockResolvedValue(undefined),
+    delete: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
@@ -40,14 +41,10 @@ vi.mock('../stores/permissions.svelte.js', () => ({
   isSystemAdmin: writable(true),
 }));
 
-import { attachments } from '../api/misc.js';
 import { themes } from '../api/admin.js';
+import { attachments } from '../api/misc.js';
 import { attachmentStatus } from '../stores/attachmentStatus.svelte.js';
 import ThemeManager from './ThemeManager.svelte';
-
-
-import { objectTranslations } from '../api/objectTranslations.js';
-
 
 const editableTheme = {
   id: 7,
@@ -81,9 +78,7 @@ describe('ThemeManager logo upload', () => {
     attachmentStatus.hydrate({ enabled: true, writable: true });
     themes.getAll.mockResolvedValue([editableTheme]);
     themes.getActive.mockResolvedValue(editableTheme);
-    themes.update.mockImplementation((_id, data) =>
-      Promise.resolve({ ...editableTheme, ...data })
-    );
+    themes.update.mockImplementation((_id, data) => Promise.resolve({ ...editableTheme, ...data }));
   });
 
   it('uploads a logo on edit and persists its URL with the theme', async () => {
@@ -102,10 +97,7 @@ describe('ThemeManager logo upload', () => {
       expect(attachments.upload).toHaveBeenCalledTimes(1);
     });
     expect(uploadPayload().entityType).toBe('theme_logo');
-    expect(screen.getByAltText('Current logo')).toHaveAttribute(
-      'src',
-      '/api/portal-assets/31'
-    );
+    expect(screen.getByAltText('Current logo')).toHaveAttribute('src', '/api/portal-assets/31');
 
     await fireEvent.submit(
       fileInput.closest('form') ?? screen.getByRole('button', { name: 'common.save' })
@@ -127,7 +119,7 @@ describe('ThemeManager logo upload', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
 
     const fileInputs = document.querySelectorAll('input[type="file"]');
-    expect(fileInputs).toHaveLength(2);
+    expect(fileInputs).toHaveLength(3);
     const file = new File(['png-bytes'], 'dark-logo.png', { type: 'image/png' });
     await fireEvent.change(fileInputs[1], { target: { files: [file] } });
 
@@ -135,10 +127,7 @@ describe('ThemeManager logo upload', () => {
       expect(attachments.upload).toHaveBeenCalledTimes(1);
     });
     expect(uploadPayload().entityType).toBe('theme_logo');
-    expect(screen.getByAltText('Current logo')).toHaveAttribute(
-      'src',
-      '/api/portal-assets/41'
-    );
+    expect(screen.getByAltText('Current logo')).toHaveAttribute('src', '/api/portal-assets/41');
 
     await fireEvent.submit(
       fileInputs[1].closest('form') ?? screen.getByRole('button', { name: 'common.save' })
@@ -147,7 +136,11 @@ describe('ThemeManager logo upload', () => {
     await waitFor(() => {
       expect(themes.update).toHaveBeenCalledWith(
         7,
-        expect.objectContaining({ logo_url_dark: '/api/portal-assets/41', logo_url: '' })
+        expect.objectContaining({
+          logo_url_dark: '/api/portal-assets/41',
+          logo_url: '',
+          favicon_url: '',
+        })
       );
     });
   });
@@ -172,10 +165,7 @@ describe('ThemeManager logo upload', () => {
     );
 
     await waitFor(() => {
-      expect(themes.update).toHaveBeenCalledWith(
-        7,
-        expect.objectContaining({ logo_url: '' })
-      );
+      expect(themes.update).toHaveBeenCalledWith(7, expect.objectContaining({ logo_url: '' }));
     });
   });
 
@@ -205,7 +195,7 @@ describe('ThemeManager logo upload', () => {
     await fireEvent.click(screen.getByTestId('theme-edit-7-brand-layout-full_logo'));
 
     const fileInputs = document.querySelectorAll('input[type="file"]');
-    expect(fileInputs).toHaveLength(4);
+    expect(fileInputs).toHaveLength(5);
     for (const fileInput of fileInputs) {
       expect(fileInput.getAttribute('accept')).toContain('image/svg+xml');
     }
@@ -219,11 +209,11 @@ describe('ThemeManager logo upload', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
 
     const uploadButtons = await screen.findAllByRole('button', { name: 'lookAndFeel.uploadLogo' });
-    expect(uploadButtons).toHaveLength(2);
+    expect(uploadButtons).toHaveLength(3);
     for (const uploadButton of uploadButtons) {
       expect(uploadButton).toBeDisabled();
     }
-    expect(screen.getAllByText('workspaceSettings.attachmentsRequired')).toHaveLength(2);
+    expect(screen.getAllByText('workspaceSettings.attachmentsRequired')).toHaveLength(3);
     for (const fileInput of document.querySelectorAll('input[type="file"]')) {
       expect(fileInput).toBeDisabled();
     }
@@ -236,12 +226,14 @@ describe('ThemeManager logo upload', () => {
 
     // mark_text uses the mark, so the full logo slots are not offered.
     expect(screen.queryByText('lookAndFeel.fullLogoLight')).not.toBeInTheDocument();
-    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(2);
+    expect(screen.getByText('settings.themeManager.favicon')).toBeInTheDocument();
+    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(3);
 
     await fireEvent.click(screen.getByTestId('theme-edit-7-brand-layout-full_logo'));
 
     expect(await screen.findByText('lookAndFeel.fullLogoLight')).toBeInTheDocument();
-    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(4);
+    expect(screen.getByText('settings.themeManager.favicon')).toBeInTheDocument();
+    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(5);
   });
 
   it('saves the theme from the edit form Save button', async () => {

@@ -86,17 +86,15 @@ func TestStoredViewSettingsDropLegacyUnknownIDs(t *testing.T) {
 	}
 }
 
-// The workspace scope owns every toggleable nav id: the six collection views
-// plus the workspace-only tools entries. Collection scopes stay limited to
-// the views, and test-management entries are not toggleable anywhere.
 func TestWorkspaceScopeAcceptsWorkspaceNavIDs(t *testing.T) {
+	t.Parallel()
 	tdb, permissions, seed := convergenceFixture(t, true)
 	service := NewCollectionApplicationService(tdb.GetDatabase(), permissions)
 	actor := AuditActor{UserID: seed.UserID}
 	scope := BoardConfigurationScope{WorkspaceID: &seed.WorkspaceID}
 
 	created, err := service.PutBoardConfiguration(actor, scope, models.BoardConfigurationRequest{
-		ViewSettings: boardViewSettingsOverride("board", "queue", "agents", "pages"),
+		ViewSettings: boardViewSettingsOverride("board", "queue", "agents", "pages", "tests"),
 	})
 	if err != nil {
 		t.Fatalf("workspace override with nav ids: %v", err)
@@ -110,9 +108,9 @@ func TestWorkspaceScopeAcceptsWorkspaceNavIDs(t *testing.T) {
 	}
 	// The stored override keeps submission order; set semantics are enforced
 	// on read (canonical ordering applies to merged effective responses).
-	assertEnabledViews(t, config.ViewSettings, []string{"board", "queue", "agents", "pages"})
+	assertEnabledViews(t, config.ViewSettings, []string{"board", "queue", "agents", "pages", "tests"})
 
-	// Test-management entries are not toggleable anywhere.
+	// Individual test links cannot be toggled separately.
 	if _, err := service.PutBoardConfiguration(actor, scope, models.BoardConfigurationRequest{
 		ViewSettings: boardViewSettingsOverride("board", "test-cases"),
 	}); err == nil || err.Error() != `unknown view "test-cases" in enabled_views` {
@@ -121,6 +119,7 @@ func TestWorkspaceScopeAcceptsWorkspaceNavIDs(t *testing.T) {
 }
 
 func TestCollectionScopeRejectsWorkspaceOnlyNavIDs(t *testing.T) {
+	t.Parallel()
 	tdb, permissions, seed := convergenceFixture(t, true)
 	service := NewCollectionApplicationService(tdb.GetDatabase(), permissions)
 	actor := AuditActor{UserID: seed.UserID}
@@ -133,7 +132,7 @@ func TestCollectionScopeRejectsWorkspaceOnlyNavIDs(t *testing.T) {
 	}
 	scope := BoardConfigurationScope{CollectionID: &collection.ID}
 
-	for _, id := range []string{"agents", "analytics"} {
+	for _, id := range []string{"agents", "analytics", "tests"} {
 		if _, err := service.PutBoardConfiguration(actor, scope, models.BoardConfigurationRequest{
 			ViewSettings: boardViewSettingsOverride("board", id),
 		}); err == nil || err.Error() != wantNavScopeError(id) {

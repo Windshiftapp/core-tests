@@ -483,7 +483,7 @@ func assertSameInventory(t *testing.T, got, want []linkTypeRow) {
 // resolved state matches the source semantics (WI-1333 AC1). The custom
 // field inside screen fields must be rewritten to the target instance's ID.
 func TestConfigurationSetTemplateRoundTrip(t *testing.T) {
-	source, cleanupSource := StartTestServer(t, GetDBType())
+	source, cleanupSource := StartIsolatedTestServer(t, GetDBType())
 	defer cleanupSource()
 	CreateBearerToken(t, source)
 
@@ -599,7 +599,7 @@ func TestConfigurationSetTemplateRoundTrip(t *testing.T) {
 	}
 
 	// Import the same bundle on a fresh instance.
-	target, cleanupTarget := StartTestServer(t, GetDBType())
+	target, cleanupTarget := StartIsolatedTestServer(t, GetDBType())
 	defer cleanupTarget()
 	CreateBearerToken(t, target)
 
@@ -684,7 +684,7 @@ func displayFromName(from *string) string {
 // with a structured 409 report naming both definitions, and that the
 // registry stays untouched (WI-1333 AC2).
 func TestConfigurationSetLinkTypeImportConflict(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 
@@ -769,7 +769,7 @@ func TestConfigurationSetLinkTypeImportConflict(t *testing.T) {
 // (WI-1333 AC2). The name is written with different casing to pin the
 // case-insensitive match.
 func TestConfigurationSetLinkTypeImportIdenticalCollision(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

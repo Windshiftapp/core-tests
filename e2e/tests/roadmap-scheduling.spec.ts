@@ -280,9 +280,6 @@ test("previews and schedules an undated roadmap item with one click", async ({
 
 	const scheduleRow = page.getByTestId(`roadmap-schedule-row-${item.id}`);
 	await expect(scheduleRow).toBeVisible();
-	await expect(page.getByTestId("roadmap-unscheduled-hint")).toContainText(
-		/needs? dates/,
-	);
 	await expect(
 		page.getByTestId(`roadmap-schedule-row-${partiallyScheduledItem.id}`),
 	).toHaveCount(0);

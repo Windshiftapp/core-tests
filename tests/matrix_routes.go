@@ -43,6 +43,7 @@ var MatrixRoutes = []MatrixRoute{
 	// policy-intent declarations only (they satisfy the drift guard but
 	// are not re-tested for status code).
 	{Method: "GET", Path: "/api/items/{id}", Class: "workspace.item.view"},
+	{Method: "GET", Path: "/api/v2/workspaces/{workspaceId}/overview-charts", Class: "workspace.item.view"},
 	{Method: "GET", Path: "/api/items/{id}/sla", Class: "workspace.item.view"},
 	{
 		Method: "PUT",
@@ -56,6 +57,16 @@ var MatrixRoutes = []MatrixRoute{
 		},
 	},
 	{Method: "GET", Path: "/api/admin/object-translations/definitions", Class: "global.system.admin"},
+	{Method: "GET", Path: "/api/v2/operator-controls", Class: "global.system.admin"},
+	{Method: "GET", Path: "/rest/api/v2/operator-controls", Class: "global.system.admin"},
+	{Method: "GET", Path: "/api/v2/labels", Class: "global.system.admin"},
+	{Method: "POST", Path: "/api/v2/labels", Class: "global.system.admin"},
+	{Method: "PATCH", Path: "/api/v2/labels/{label_id}", Class: "global.system.admin"},
+	{Method: "DELETE", Path: "/api/v2/labels/{label_id}", Class: "global.system.admin"},
+	{Method: "GET", Path: "/rest/api/v2/labels", Class: "global.system.admin"},
+	{Method: "POST", Path: "/rest/api/v2/labels", Class: "global.system.admin"},
+	{Method: "PATCH", Path: "/rest/api/v2/labels/{label_id}", Class: "global.system.admin"},
+	{Method: "DELETE", Path: "/rest/api/v2/labels/{label_id}", Class: "global.system.admin"},
 	{
 		Method: "POST",
 		Path:   "/api/items/{id}/comments",
@@ -120,6 +131,13 @@ var MatrixRoutes = []MatrixRoute{
 	{Method: "GET", Path: "/api/items/{id}/integration-links", Class: "workspace.item.view"},
 	{Method: "GET", Path: "/api/items/{id}/scm-connection-status", Class: "workspace.item.view"},
 	{Method: "GET", Path: "/api/items/{id}/scm-links", Class: "workspace.item.view"},
+	// v2 publishes the stored-link read to session and bearer clients with the
+	// same item-view contract; the denial and empty-array behavior is pinned by
+	// TestV2ItemSCMLinksEmptyAndHiddenItems.
+	{Method: "GET", Path: "/api/v2/items/{item_id}/scm-links", Class: "workspace.item.view"},
+	{Method: "GET", Path: "/rest/api/v2/items/{item_id}/scm-links", Class: "workspace.item.view"},
+	{Method: "GET", Path: "/api/v2/items/{item_id}/scm-repositories", Class: "workspace.item.view"},
+	{Method: "GET", Path: "/rest/api/v2/items/{item_id}/scm-repositories", Class: "workspace.item.view"},
 	{Method: "GET", Path: "/api/items/{id}/scm-repositories", Class: "workspace.item.view"},
 	{Method: "GET", Path: "/api/items/{id}/webhooks", Class: "workspace.item.view"},
 	{Method: "GET", Path: "/api/items/{id}/agent-runs", Class: "workspace.item.view"},
@@ -138,7 +156,7 @@ var MatrixRoutes = []MatrixRoute{
 	{Method: "POST", Path: "/api/items/{id}/transition", Class: "workspace.item.edit"},
 	{Method: "GET", Path: "/api/items/{id}/type-change-analysis", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/{id}/change-type", Class: "workspace.item.edit"},
-	{Method: "GET", Path: "/api/items/{id}/delete-info", Class: "workspace.item.edit"},
+	{Method: "GET", Path: "/api/items/{id}/delete-info", Class: "workspace.item.delete"},
 	{Method: "PUT", Path: "/api/items/{id}/frac-index", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/{id}/schedule", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/{id}/recurrence", Class: "workspace.item.edit"},
@@ -162,6 +180,12 @@ var MatrixRoutes = []MatrixRoute{
 	{Method: "POST", Path: "/api/items/{id}/zammad-ticket-links", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/{id}/scm-links", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/{id}/scm-links/create-branch", Class: "workspace.item.edit"},
+	// v2 publishes branch and pull-request creation with the same item-edit
+	// gate; denial and validation behavior is pinned by TestV2ItemSCMCreateBranch*.
+	{Method: "POST", Path: "/api/v2/items/{item_id}/scm-links/create-branch", Class: "workspace.item.edit"},
+	{Method: "POST", Path: "/rest/api/v2/items/{item_id}/scm-links/create-branch", Class: "workspace.item.edit"},
+	{Method: "POST", Path: "/api/v2/item-scm-links/{link_id}/create-pr", Class: "workspace.item.edit"},
+	{Method: "POST", Path: "/rest/api/v2/item-scm-links/{link_id}/create-pr", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/bulk-update", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/bulk-patch", Class: "workspace.item.edit"},
 	{Method: "POST", Path: "/api/items/bulk-labels", Class: "workspace.item.edit"},

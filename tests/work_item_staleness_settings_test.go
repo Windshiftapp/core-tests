@@ -6,7 +6,7 @@ import (
 )
 
 func TestWorkItemStalenessSettingsRoundTripAndAuthorization(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	read := func() int {

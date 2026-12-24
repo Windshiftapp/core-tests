@@ -51,7 +51,7 @@ test.describe("Admin statuses", () => {
     await page.getByTestId(`status-actions-${statusId}`).click();
     await page.getByTestId(`status-edit-${statusId}`).click();
     await expect(dialog).toBeVisible();
-    await page.getByTestId(/^localized-object-name-/).fill(renamed);
+    await page.getByTestId('localized-object-name-en').fill(renamed);
     await page.getByTestId("status-modal-submit").click();
     await expect(row).toContainText(renamed);
 
@@ -148,7 +148,7 @@ test.describe("Admin statuses", () => {
     await page.getByTestId(`status-category-actions-${categoryId}`).click();
     await page.getByTestId(`status-category-edit-${categoryId}`).click();
     await expect(dialog).toBeVisible();
-    await page.getByTestId(/^localized-object-name-/).fill(renamed);
+    await page.getByTestId('localized-object-name-en').fill(renamed);
     await page.getByTestId("status-category-save").click();
     await expect(row).toContainText(renamed);
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { setProfileTimezone } from '../stores/calendar.svelte.js';
 
-import { bucketByDate, bucketStart, expandMultiValue, groupCount, groupRows, groupSum } from './aggregate.js';
+import { alignBuckets, bucketByDate, bucketStart, expandMultiValue, groupCount, groupRows, groupSum } from './aggregate.js';
 
 const rows = [
   { id: 1, status: 'Open', assignee: 'Ada', story_points: 3, created_at: '2026-11-02T09:00:00Z' },
@@ -36,16 +37,45 @@ describe('aggregate', () => {
     expect(buckets[0].label < buckets[1].label).toBe(true);
   });
 
+  it('buckets a date field named with CQL casing', () => {
+    // A generated LineChart may pass `createdAt` instead of the row key.
+    const buckets = bucketByDate(rows, 'createdAt', 'week');
+    expect(buckets.map((bucket) => bucket.value)).toEqual([2, 1]);
+  });
+
   it('buckets by month', () => {
     const buckets = bucketByDate(rows, 'created_at', 'month');
     expect(buckets).toHaveLength(1);
     expect(buckets[0].value).toBe(3);
   });
 
+  it('aligns two bucket lists onto one sorted axis, zero-filling gaps', () => {
+    const opened = [
+      { label: '2026-11-02T00:00:00.000Z', value: 2 },
+      { label: '2026-11-09T00:00:00.000Z', value: 1 },
+    ];
+    const closed = [
+      { label: '2026-11-09T00:00:00.000Z', value: 3 },
+      { label: '2026-11-16T00:00:00.000Z', value: 1 },
+    ];
+
+    expect(alignBuckets([opened, closed])).toEqual({
+      labels: [
+        '2026-11-02T00:00:00.000Z',
+        '2026-11-09T00:00:00.000Z',
+        '2026-11-16T00:00:00.000Z',
+      ],
+      values: [
+        [2, 1, 0],
+        [0, 3, 1],
+      ],
+    });
+  });
+
   it('snaps dates to the start of their bucket', () => {
-    const monday = bucketStart(new Date(2026, 10, 4, 15, 30), 'week');
-    expect(monday.getDate()).toBe(2);
-    expect(bucketStart(new Date(2026, 10, 20), 'month').getDate()).toBe(1);
+    const monday = bucketStart(new Date('2026-11-04T15:30:00Z'), 'week');
+    expect(monday.toISOString()).toBe('2026-11-02T00:00:00.000Z');
+    expect(bucketStart(new Date('2026-11-20'), 'month').toISOString()).toBe('2026-11-01T00:00:00.000Z');
   });
 
   it('expands multi-valued fields into one entry per value', () => {
@@ -91,18 +121,16 @@ describe('aggregate', () => {
     expect(groupRows(rows, { groupBy: 'status' })).toEqual(groupCount(rows, 'status'));
   });
 
-  it('buckets in local time, not UTC', () => {
-    // Late in the local day: a UTC-based bucket would push this into the next
-    // day for every timezone east of Greenwich.
-    const late = new Date(2026, 10, 4, 23, 30);
-    const buckets = bucketByDate([{ created_at: late.toISOString() }], 'created_at', 'day');
-
-    expect(buckets).toHaveLength(1);
-    const start = new Date(buckets[0].label);
-    expect(start.getFullYear()).toBe(2026);
-    expect(start.getMonth()).toBe(10);
-    expect(start.getDate()).toBe(4);
-    expect(start.getHours()).toBe(0);
+  it('groups instants by profile day and preserves due dates stored as midnight UTC', ({ onTestFinished }) => {
+    setProfileTimezone('America/Los_Angeles');
+    onTestFinished(() => setProfileTimezone('UTC'));
+    const rows = [{ created_at: '2026-11-05T00:30:00Z', due_date: '2026-11-05T00:00:00Z' }];
+    expect(bucketByDate(rows, 'createdAt', 'day')).toEqual([
+      { label: '2026-11-04T00:00:00.000Z', value: 1 },
+    ]);
+    expect(bucketByDate(rows, 'dueDate', 'day')).toEqual([
+      { label: '2026-11-05T00:00:00.000Z', value: 1 },
+    ]);
   });
 
   it('tolerates empty input', () => {

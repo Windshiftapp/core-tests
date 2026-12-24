@@ -1,10 +1,11 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { writable } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { collectionStore } = vi.hoisted(() => ({
   collectionStore: {
-    boardCollection: { name: 'All of mine', created_by: 1 },
+    boardCollection: { id: 7, name: 'All of mine', created_by: 1 },
     collectionName: 'All of mine',
     itemsPagination: { total_items: 293 },
     collectionTotal: 671,
@@ -38,13 +39,16 @@ vi.mock('../../stores/ui.svelte.js', () => ({
   WS_SIDEBAR_DEFAULT_WIDTH: 260,
 }));
 
+import { currentRoute } from '../../router.js';
 import CollectionNavigation from './CollectionNavigation.svelte';
 
 afterEach(() => {
   cleanup();
+  currentRoute.set({ view: 'collection-board' });
+  vi.useRealTimers();
   vi.clearAllMocks();
   mocks.enabledViewIds.mockReturnValue(['backlog', 'board', 'list', 'tree', 'map', 'roadmap']);
-  collectionStore.boardCollection = { name: 'All of mine', created_by: 1 };
+  collectionStore.boardCollection = { id: 7, name: 'All of mine', created_by: 1 };
 });
 
 describe('collection navigation item count', () => {
@@ -66,6 +70,24 @@ describe('collection navigation item count', () => {
 });
 
 describe('collection navigation visibility', () => {
+  it('dismisses the sidebar hint when its view opens and keeps it off the active view', async () => {
+    vi.useFakeTimers();
+    render(CollectionNavigation, { collectionId: '7' });
+    const roadmap = screen.getByTestId('collection-nav-roadmap');
+    await fireEvent.pointerEnter(roadmap, { pointerType: 'mouse' });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(screen.getByTestId('tooltip')).toHaveTextContent('Timeline view');
+
+    currentRoute.set({ view: 'collection-roadmap' });
+    await tick();
+    expect(screen.queryByTestId('tooltip')).not.toBeInTheDocument();
+
+    await fireEvent.pointerLeave(roadmap, { pointerType: 'mouse' });
+    await fireEvent.pointerEnter(roadmap, { pointerType: 'mouse' });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(screen.queryByTestId('tooltip')).not.toBeInTheDocument();
+  });
+
   it('renders only the views enabled for the collection scope', () => {
     mocks.enabledViewIds.mockReturnValue(['board', 'list']);
 
@@ -77,17 +99,19 @@ describe('collection navigation visibility', () => {
     expect(screen.queryByTestId('collection-nav-tree')).not.toBeInTheDocument();
   });
 
-  it('offers the navigation-config link to the collection creator', () => {
+  it('offers edit and navigation-config links to the collection creator', () => {
     render(CollectionNavigation, { collectionId: '7' });
 
+    expect(screen.getByTestId('collection-nav-edit')).toBeInTheDocument();
     expect(screen.getByTestId('collection-nav-config-link')).toBeInTheDocument();
   });
 
-  it('hides the navigation-config link from non-creators', () => {
-    collectionStore.boardCollection = { name: 'All of mine', created_by: 99 };
+  it('hides edit and navigation-config links from non-creators', () => {
+    collectionStore.boardCollection = { id: 7, name: 'All of mine', created_by: 99 };
 
     render(CollectionNavigation, { collectionId: '7' });
 
+    expect(screen.queryByTestId('collection-nav-edit')).not.toBeInTheDocument();
     expect(screen.queryByTestId('collection-nav-config-link')).not.toBeInTheDocument();
   });
 });

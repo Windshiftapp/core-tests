@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../utils/dateFormatter.js', () => ({ dateInputToISOString: vi.fn() }));
+
 /**
  * Pin that the mutating `items.*` API methods broadcast a cross-tab freshness
  * notice to other open tabs on success (and only on success). The notice
@@ -43,7 +45,7 @@ describe('items API cross-tab broadcast', () => {
     posted = [];
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
 
-    fetchSpy = vi.fn().mockResolvedValue(
+    fetchSpy = vi.fn(async () =>
       new Response(JSON.stringify({ data: { id: 42, title: 'x' } }), {
         status: 200,
         headers: { 'Content-Type': 'application/json', Date: new Date().toUTCString() },
@@ -64,6 +66,24 @@ describe('items API cross-tab broadcast', () => {
     peer.addEventListener('message', (e) => posted.push(e.data));
     return { mod, peer };
   }
+
+  it('reads a sorted group continuation without broadcasting an item mutation', async () => {
+    const { mod, peer } = await captureBroadcasts();
+    const report = { total: 100, group_count: 1, groups: [] };
+    fetchSpy.mockResolvedValueOnce(Response.json({ data: report }));
+    expect(await mod.items.groups({
+      collection_id: 5, group_by: 'system:assignee', group_key: '9', item_offset: 100,
+      order_by: 'title', sort_direction: 'desc', search: 'A & B',
+    })).toEqual(report);
+    const url = new URL(fetchSpy.mock.calls[0][0], 'https://example.test');
+    expect(url.pathname).toBe('/api/v2/items/groups');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      collection_id: '5', group_by: 'system:assignee', group_key: '9', item_offset: '100',
+      sort: '-title', search: 'A & B',
+    });
+    expect(posted).toEqual([]);
+    peer.close();
+  });
 
   it('create broadcasts a notice with the new item id from the response', async () => {
     const { mod, peer } = await captureBroadcasts();

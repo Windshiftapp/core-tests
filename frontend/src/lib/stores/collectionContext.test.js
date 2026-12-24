@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { collections } from '../api/collections.js';
+import { installBackgroundSyncEnvironment } from '../utils/backgroundSyncTestEnvironment.js';
 
 const mocks = vi.hoisted(() => ({
   routeSubscriber: null,
   fetchCollectionBacklog: vi.fn(),
   fetchCollectionItemChanges: vi.fn(),
   fetchCollectionItems: vi.fn(),
+  fetchItemsById: vi.fn(),
   fetchCollectionTotal: vi.fn().mockResolvedValue({ total: 300, watermark: 100 }),
   getBoardConfigurationBootstrap: vi.fn(),
   getCollection: vi.fn(),
@@ -41,8 +42,8 @@ vi.mock('./collectionPreferences.svelte.js', () => {
 
 vi.mock('../api/collections.js', () => ({
   collections: {
-        getBoardConfigurationBootstrap: mocks.getBoardConfigurationBootstrap,
-      },
+    getBoardConfigurationBootstrap: mocks.getBoardConfigurationBootstrap,
+  },
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
 
@@ -51,7 +52,7 @@ vi.mock('../features/collections/collectionService.js', () => ({
   fetchCollectionBacklog: mocks.fetchCollectionBacklog,
   fetchCollectionItemChanges: mocks.fetchCollectionItemChanges,
   fetchCollectionItems: mocks.fetchCollectionItems,
-  fetchItemsById: vi.fn(),
+  fetchItemsById: mocks.fetchItemsById,
   getCollection: mocks.getCollection,
 }));
 
@@ -75,6 +76,18 @@ vi.mock('./workspaceDataStore.svelte.js', () => ({
 }));
 
 const { collectionStore } = await import('./collectionContext.svelte.js');
+const { withCollectionInvalidation } = await import('../utils/collectionChanges.js');
+
+// The shell, not the singleton store, now activates and resets each route.
+mocks.routeSubscriber = (route) => {
+  collectionStore.reset();
+  if (route.view.startsWith('collection-')) {
+    return collectionStore.load(null, route.params.id, route.view);
+  }
+  if (route.view.startsWith('workspace-')) {
+    return collectionStore.load(route.params.id, route.params.collectionId ?? null, route.view);
+  }
+};
 
 function itemResult(options) {
   const page = options.page ?? 1;
@@ -87,7 +100,479 @@ function itemResult(options) {
   };
 }
 
+describe('current-view pagination metadata (WI-2208)', () => {
+  beforeEach(() => {
+    collectionStore.reset();
+    vi.clearAllMocks();
+    mocks.getCollection.mockResolvedValue({ id: 9, name: 'Global', workspace_id: null });
+    const page = (_ws, _col, options) =>
+      Promise.resolve({
+        items: [{ id: options.page }],
+        collectionName: options.collection?.name ?? 'Missing',
+        pagination: { page: options.page, limit: options.limit, total_items: 150, total_pages: 3 },
+      });
+    mocks.fetchCollectionItems.mockImplementation(page);
+    mocks.fetchCollectionBacklog.mockImplementation(page);
+  });
+  afterEach(() => collectionStore.reset());
+
+  it.each(['workspace-list', 'collection-list', 'workspace-backlog', 'collection-backlog'])(
+    'passes the active metadata to paging on %s',
+    async (view) => {
+      const ws = view.startsWith('collection') ? null : '4';
+      await collectionStore.load(ws, '9', view);
+      const backlog = view.endsWith('backlog');
+      const fetch = backlog ? mocks.fetchCollectionBacklog : mocks.fetchCollectionItems;
+      fetch.mockClear();
+      if (backlog) await collectionStore.loadMoreBacklog();
+      else {
+        await collectionStore.setItemsPage(2, 50);
+        await collectionStore.loadMoreItems();
+      }
+      expect(mocks.getCollection).toHaveBeenCalledTimes(1);
+      expect(
+        fetch.mock.calls.map(([workspace, col, options]) => [
+          workspace,
+          col,
+          options.page,
+          options.collection,
+        ])
+      ).toEqual(
+        (backlog ? [2] : [2, 3]).map((page) => [
+          ws,
+          '9',
+          page,
+          { id: 9, name: 'Global', workspace_id: null },
+        ])
+      );
+    }
+  );
+
+  it('replaces reused metadata after an authoritative refresh and never carries it across views', async () => {
+    await collectionStore.load(null, '9', 'collection-list');
+    mocks.getCollection.mockResolvedValue({
+      id: 9,
+      name: 'Private now',
+      workspace_id: null,
+      is_private: true,
+    });
+    await collectionStore.refresh();
+    await collectionStore.setItemsPage(2);
+    expect(mocks.fetchCollectionItems.mock.lastCall[2].collection.name).toBe('Private now');
+    await collectionStore.load(null, '9', 'collection-backlog');
+    expect(mocks.getCollection).toHaveBeenCalledTimes(3);
+  });
+
+  it('invalidates active collection metadata and aborts old paging only after a successful write', async () => {
+    await collectionStore.load(null, '9', 'collection-list');
+    let finish;
+    mocks.fetchCollectionItems.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const oldPage = collectionStore.setItemsPage(2);
+    const signal = mocks.fetchCollectionItems.mock.lastCall[2].requestOptions.signal;
+    await expect(withCollectionInvalidation(Promise.reject(new Error('denied')))).rejects.toThrow(
+      'denied'
+    );
+    expect(signal.aborted).toBe(false);
+    mocks.getCollection.mockResolvedValue({ id: 9, name: 'New query', workspace_id: null });
+    await withCollectionInvalidation(Promise.resolve({ id: 9 }));
+    await vi.waitFor(() => expect(collectionStore.loading).toBe(false));
+    expect(signal.aborted).toBe(true);
+    finish({ items: [{ id: 999 }], pagination: null });
+    await oldPage;
+    expect(collectionStore.items).toEqual([{ id: 1 }]);
+    await collectionStore.setItemsPage(2);
+    expect(mocks.fetchCollectionItems.mock.lastCall[2].collection.name).toBe('New query');
+    expect(mocks.getCollection).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('authoritative board patches (WI-2205)', () => {
+  let rows;
+  beforeEach(async () => {
+    collectionStore.reset();
+    vi.clearAllMocks();
+    installBackgroundSyncEnvironment();
+    rows = [1, 2].map((id) => ({
+      id,
+      workspace_id: 4,
+      status_id: 1,
+      frac_index: `a${id}`,
+      title: `Item ${id}`,
+    }));
+    mocks.getBoardConfigurationBootstrap.mockResolvedValue({
+      board_configuration: {},
+      statuses: [],
+    });
+    mocks.fetchCollectionBacklog.mockResolvedValue({ items: [], pagination: null, watermark: 10 });
+    mocks.fetchCollectionItems.mockImplementation((_ws, _col, options) =>
+      Promise.resolve({
+        items: options.sub_ql?.includes('id IN') ? [rows[0]] : rows.map((row) => ({ ...row })),
+        pagination: {
+          page: 1,
+          limit: options.limit,
+          total_items: options.sub_ql?.includes('id IN') ? 1 : 2,
+          total_pages: 1,
+        },
+        watermark: 10,
+      })
+    );
+    await collectionStore.load('4', null, 'workspace-board');
+    await vi.waitFor(() => expect(collectionStore.boardBackgroundLoading).toBe(false));
+    mocks.fetchCollectionItemChanges.mockResolvedValue({
+      watermark: 11,
+      changed_item_ids: [1],
+      removed_item_ids: [],
+    });
+  });
+  afterEach(() => {
+    collectionStore.reset();
+    vi.restoreAllMocks();
+  });
+
+  it('starts a board in the collection-default mode without reloading it', async () => {
+    // The board UI defaults to "Collection default"; the store must agree so
+    // mounting it does not fetch the pages the routed load already fetched.
+    mocks.fetchCollectionItems.mockClear();
+    collectionStore.setBoardSortMode('default');
+    await Promise.resolve();
+    expect(mocks.fetchCollectionItems).not.toHaveBeenCalled();
+  });
+
+  it('leaves rows to a full reconcile when the collection has an imported default order', async () => {
+    // An imported order pages by its own keys, so a rank-key row patch cannot
+    // prove the row stayed on this page.
+    collectionStore.boardCollection = {
+      id: 9,
+      default_sort: [{ field: 'priority', direction: 'asc' }],
+    };
+    const refresh = vi.spyOn(collectionStore, 'refresh').mockResolvedValue(true);
+    mocks.fetchCollectionItems.mockClear();
+    await expect(collectionStore.refreshDeltas()).resolves.toBe(true);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.fetchCollectionItems.mock.calls.some((call) => call[2]?.sub_ql?.includes('id IN'))
+    ).toBe(false);
+  });
+
+  it('clears the last label when a scoped card snapshot omits empty labels', async () => {
+    collectionStore.patchItem(1, { labels: [{ id: 9, name: 'ready' }] });
+    await collectionStore.refreshDeltas();
+    expect(collectionStore.items[0].labels).toEqual([]);
+  });
+
+  it('patches a title from a scoped server snapshot without reloading other cards or counts', async () => {
+    rows[0] = { ...rows[0], title: 'Edited' };
+    const refresh = vi.spyOn(collectionStore, 'refresh');
+    mocks.fetchCollectionItems.mockClear();
+    mocks.fetchCollectionTotal.mockClear();
+    await expect(collectionStore.refreshDeltas()).resolves.toBe(true);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(mocks.fetchCollectionItems).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchCollectionItems.mock.calls[0][2]).toMatchObject({
+      limit: 1,
+      sub_ql: 'id IN (1)',
+    });
+    expect(collectionStore.items.map((row) => [row.id, row.title])).toEqual([
+      [1, 'Edited'],
+      [2, 'Item 2'],
+    ]);
+    expect(mocks.fetchCollectionTotal).not.toHaveBeenCalled();
+  });
+
+  it('patches an overlapping backlog row without changing either partition count', async () => {
+    mocks.fetchCollectionBacklog.mockResolvedValue({
+      items: [{ ...rows[0] }],
+      pagination: { page: 1, limit: 100, total_items: 1, total_pages: 1 },
+    });
+    await collectionStore.load('4', null, 'workspace-board');
+    rows[0] = { ...rows[0], title: 'Both projections' };
+    const refresh = vi.spyOn(collectionStore, 'refresh');
+    await collectionStore.refreshDeltas();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(collectionStore.items[0].title).toBe('Both projections');
+    expect(collectionStore.backlogItems[0].title).toBe('Both projections');
+    expect(collectionStore.backlogPagination.total_items).toBe(1);
+    expect(collectionStore.itemsPagination.total_items).toBe(2);
+  });
+
+  it('does not trust optimistic rank changes as an authoritative page baseline', async () => {
+    collectionStore.applyItem({ ...rows[0], frac_index: 'z9' });
+    rows[0] = { ...rows[0], frac_index: 'z9' };
+    const refresh = vi.spyOn(collectionStore, 'refresh');
+    await collectionStore.refreshDeltas();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not commit denied snapshots or advance the replay cursor', async () => {
+    mocks.fetchCollectionItems.mockRejectedValueOnce(
+      Object.assign(new Error('denied'), { status: 403, code: 'forbidden' })
+    );
+    await expect(collectionStore.refreshDeltas()).resolves.toBe(false);
+    expect(collectionStore.items[0].title).toBe('Item 1');
+    mocks.fetchCollectionItemChanges.mockClear();
+    await collectionStore.refreshDeltas();
+    expect(mocks.fetchCollectionItemChanges.mock.calls[0][2].since).toBe(10);
+  });
+
+  it.each([{ frac_index: 'z9' }, { status_id: 2 }, { workspace_id: 5 }])(
+    'fully reconciles changed ordering or partition keys %j',
+    async (patch) => {
+      rows[0] = { ...rows[0], ...patch };
+      const refresh = vi.spyOn(collectionStore, 'refresh');
+      await collectionStore.refreshDeltas();
+      expect(refresh).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['bubble', 'partial-completed', 'initial-paging', 'missing-member'])(
+    'uses full reconciliation for %s uncertainty',
+    async (scenario) => {
+      if (scenario === 'bubble') {
+        collectionStore.setBoardSortMode('bubble');
+        await vi.waitFor(() => expect(collectionStore.loading).toBe(false));
+      }
+      if (scenario === 'partial-completed')
+        collectionStore.boardDeferred = { statusIds: [1], total: 20 };
+      if (scenario === 'initial-paging') collectionStore.boardBackgroundLoading = true;
+      if (scenario === 'missing-member')
+        mocks.fetchCollectionItems.mockResolvedValueOnce({
+          items: [],
+          pagination: { total_items: 0 },
+        });
+      const refresh = vi.spyOn(collectionStore, 'refresh');
+      await collectionStore.refreshDeltas();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(collectionStore.items.map((item) => item.id)).toEqual([1, 2]);
+    }
+  );
+
+  it('rejects a late board snapshot after switching to List', async () => {
+    let finish;
+    mocks.fetchCollectionItems.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const old = collectionStore.refreshDeltas();
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    await collectionStore.load('5', null, 'workspace-list');
+    const destination = [...collectionStore.items];
+    finish({ items: [{ ...rows[0], title: 'Outgoing' }], pagination: { total_items: 1 } });
+    await expect(old).resolves.toBe(false);
+    expect(collectionStore.items).toEqual(destination);
+  });
+});
+
+describe('hierarchy to List qualification (WI-2204)', () => {
+  beforeEach(() => {
+    collectionStore.reset();
+    vi.clearAllMocks();
+    vi.spyOn(Storage.prototype, 'getItem').mockReturnValue(null);
+    mocks.getLevelCounts.mockResolvedValue([0, 1, 2].map((level) => ({ level, count: 60 })));
+    mocks.getCollection.mockResolvedValue({ id: 9, name: 'Named' });
+  });
+  afterEach(() => {
+    collectionStore.reset();
+    mocks.preferences.viewState = {};
+    vi.restoreAllMocks();
+  });
+  const scenarios = ['tree', 'map', 'roadmap'].flatMap((source) =>
+    ['default', 'named', 'global'].flatMap((scope) =>
+      [false, true].map((completed) => ({ source, scope, completed }))
+    )
+  );
+  it.each(scenarios)(
+    '$source → List: $scope, completed=$completed resets scope and pages every level',
+    async ({ source, scope, completed }) => {
+      const ws = scope === 'global' ? null : '4';
+      const col = scope === 'default' ? null : '9';
+      const prefix = scope === 'global' ? 'collection' : 'workspace';
+      const cohort = Array.from({ length: 181 }, (_, i) => ({
+        id: i + 1,
+        level: i % 3,
+        completed: i === 180,
+      })).filter((row) => scope !== 'named' || row.id <= 170);
+      const expected = cohort.filter((row) => completed || !row.completed);
+      mocks.preferences.viewState = {
+        [col ? 'collection-9' : 'workspace-4']: { list: { show_completed: completed } },
+      };
+      mocks.fetchCollectionItems.mockImplementation((_ws, _col, options) => {
+        const matching = cohort.filter(
+          (row) =>
+            (options.level == null || row.level === options.level) &&
+            (!options.sub_ql?.includes('status_completed = false') || !row.completed)
+        );
+        return Promise.resolve({
+          items: matching.slice((options.page - 1) * options.limit, options.page * options.limit),
+          collectionName: scope,
+          pagination: {
+            page: options.page,
+            limit: options.limit,
+            total_items: matching.length,
+            total_pages: Math.ceil(matching.length / options.limit),
+          },
+          watermark: 1,
+        });
+      });
+      await collectionStore.load(ws, col, `${prefix}-${source}`);
+      collectionStore.subFilterQL = 'title ~ "outgoing"';
+      mocks.fetchCollectionItems.mockClear();
+      await collectionStore.load(ws, col, `${prefix}-list`);
+      const first = mocks.fetchCollectionItems.mock.calls[0];
+      expect(first.slice(0, 2)).toEqual([ws, col]);
+      expect(first[2]).toMatchObject({ page: 1, limit: 50 });
+      expect(first[2]).not.toHaveProperty('level');
+      expect(first[2].sub_ql ?? '').not.toContain('outgoing');
+      expect(collectionStore.itemsPagination.total_items).toBe(expected.length);
+      let actual = [...collectionStore.items];
+      for (let page = 2; page <= Math.ceil(expected.length / 50); page++) {
+        await collectionStore.setItemsPage(page, 50);
+        actual.push(...collectionStore.items);
+      }
+      expect(actual).toEqual(expected);
+      expect(new Set(actual.map((row) => row.level))).toEqual(new Set([0, 1, 2]));
+    }
+  );
+
+  it('a failed List load cannot retain outgoing hierarchy rows', async () => {
+    mocks.fetchCollectionItems
+      .mockResolvedValueOnce({ items: [{ id: 1, level: 0 }], pagination: null })
+      .mockRejectedValueOnce(new Error('offline'));
+    await collectionStore.load('4', null, 'workspace-tree');
+    await collectionStore.load('4', null, 'workspace-list');
+    expect(collectionStore.items).toEqual([]);
+    expect(collectionStore.itemsPagination).toBeNull();
+    expect(collectionStore.loading).toBe(false);
+  });
+});
+
+describe('superseded search qualification (WI-2207)', () => {
+  afterEach(() => {
+    collectionStore.reset();
+    vi.restoreAllMocks();
+  });
+  it('aborts the previous physical search and rejects its late failure without changing the latest result', async () => {
+    collectionStore.reset();
+    mocks.fetchCollectionItems.mockResolvedValue({ items: [], pagination: null });
+    await collectionStore.load('4', null, 'workspace-list');
+    let fail;
+    mocks.fetchCollectionItems
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          })
+      )
+      .mockResolvedValueOnce({ items: [{ id: 2, title: 'latest' }], pagination: null });
+    const old = collectionStore.runSearch('old');
+    const signal = mocks.fetchCollectionItems.mock.lastCall[2].requestOptions.signal;
+    await collectionStore.runSearch('latest');
+    expect(signal.aborted).toBe(true);
+    fail(new Error('late failure'));
+    await old;
+    expect(collectionStore.searchItems).toEqual([{ id: 2, title: 'latest' }]);
+    expect(collectionStore.searchError).toBe(false);
+    expect(collectionStore.searchLoading).toBe(false);
+  });
+});
+
 describe('CollectionStore board ordering', () => {
+  it('aborts outgoing board paging and never starts its next page after reset', async () => {
+    collectionStore.reset();
+    let finish;
+    const pageTwo = new Promise((resolve) => {
+      finish = resolve;
+    });
+    mocks.getBoardConfigurationBootstrap.mockResolvedValue({
+      board_configuration: {},
+      statuses: [],
+    });
+    mocks.fetchCollectionBacklog.mockResolvedValue({ items: [], pagination: null });
+    mocks.fetchCollectionItems.mockImplementation((ws, _col, options) => {
+      if (ws === 'board' && options.page === 2) return pageTwo;
+      return Promise.resolve({
+        items: [{ id: ws === 'board' ? 1 : 99 }],
+        pagination: {
+          page: 1,
+          limit: 100,
+          total_items: ws === 'board' ? 300 : 1,
+          total_pages: ws === 'board' ? 3 : 1,
+        },
+      });
+    });
+    await collectionStore.load('board', null, 'workspace-board');
+    const request = mocks.fetchCollectionItems.mock.calls.find(
+      ([ws, , options]) => ws === 'board' && options.page === 2
+    );
+    expect(request).toBeDefined();
+    const signal = request[2].requestOptions.signal;
+
+    collectionStore.reset();
+    expect(signal.aborted).toBe(true);
+    await collectionStore.load('destination', null, 'workspace-list');
+    finish({ items: [{ id: 2 }], pagination: { page: 2, limit: 100, total_pages: 3 } });
+    await pageTwo;
+
+    expect(collectionStore.items).toEqual([{ id: 99 }]);
+    expect(
+      mocks.fetchCollectionItems.mock.calls.filter(
+        ([ws, , options]) => ws === 'board' && options.page > 2
+      )
+    ).toEqual([]);
+    expect(collectionStore.boardBackgroundLoading).toBe(false);
+  });
+
+  it('discards old board configuration after A-B-A even when its key matches again', async () => {
+    collectionStore.reset();
+    let finish;
+    mocks.getBoardConfigurationBootstrap
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      )
+      .mockResolvedValueOnce({ board_configuration: { id: 2 }, statuses: [{ id: 20 }] })
+      .mockResolvedValueOnce({ board_configuration: { id: 3 }, statuses: [{ id: 30 }] });
+    const old = collectionStore.getBoardConfiguration('1', null);
+    collectionStore.reset();
+    await collectionStore.getBoardConfiguration('2', null);
+    collectionStore.reset();
+    await collectionStore.getBoardConfiguration('1', null);
+    finish({ board_configuration: { id: 1 }, statuses: [{ id: 10 }] });
+    await old;
+
+    expect(collectionStore.boardConfiguration).toEqual({ id: 3 });
+    expect(collectionStore.boardStatuses).toEqual([{ id: 30 }]);
+  });
+
+  it('reloads the full list and clears hierarchy filters on a same-collection view switch', async () => {
+    const rows = Array.from({ length: 100 }, (_, index) => ({ id: index + 1 }));
+    mocks.fetchCollectionItems.mockResolvedValue({
+      items: rows,
+      collectionName: 'Hierarchy',
+      sortableFields: [],
+      pagination: { page: 1, limit: 100, total_items: 100, total_pages: 1 },
+    });
+    mocks.getLevelCounts.mockResolvedValue([{ level: 1, count: 100 }]);
+    await collectionStore.load('901', null, 'workspace-tree');
+    mocks.fetchCollectionItems.mockClear();
+
+    await collectionStore.load('901', null, 'workspace-list');
+
+    expect(mocks.fetchCollectionItems).toHaveBeenCalledTimes(1);
+    const [wsId, colId, options] = mocks.fetchCollectionItems.mock.calls[0];
+    expect([wsId, colId, options.page, options.limit]).toEqual(['901', null, 1, 50]);
+    expect(options).not.toHaveProperty('level');
+    expect(collectionStore.hierarchyLevel).toBeNull();
+  });
+
   beforeEach(() => {
     // These partition and retention tests explicitly include completed work.
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) =>
@@ -138,6 +623,11 @@ describe('CollectionStore board ordering', () => {
     await vi.waitFor(() => expect(collectionStore.loading).toBe(false));
     expect(collectionStore.items).toContainEqual({ id: 1, status_id: 1 });
     expect(resolveSecondPage).toBeTypeOf('function');
+    expect(mocks.fetchCollectionItems).toHaveBeenCalledWith(
+      '60',
+      null,
+      expect.objectContaining({ page: 1, limit: 1000 })
+    );
 
     resolveSecondPage({
       items: [{ id: 2, status_id: 1 }],
@@ -685,30 +1175,15 @@ describe('CollectionStore board ordering', () => {
 
     mocks.routeSubscriber({ view: 'workspace-board', params: { id: '42' } });
     await vi.waitFor(() => expect(mocks.fetchCollectionItems).toHaveBeenCalledTimes(2));
-    expect(mocks.fetchCollectionItems.mock.calls).toEqual(
-      expect.arrayContaining([
-        [
-          '42',
-          null,
-          expect.objectContaining({
-            page: 1,
-            limit: 1000,
-            order_by: 'frac_index',
-            sort_direction: 'asc',
-          }),
-        ],
-        [
-          '42',
-          null,
-          expect.objectContaining({
-            page: 2,
-            limit: 1000,
-            order_by: 'frac_index',
-            sort_direction: 'asc',
-          }),
-        ],
-      ])
-    );
+    // The board starts in the collection-default mode, so the pages carry no
+    // explicit order and the server applies the saved collection order.
+    expect(mocks.fetchCollectionItems.mock.calls.map(([, , options]) => options.page)).toEqual([
+      1, 2,
+    ]);
+    for (const [, , options] of mocks.fetchCollectionItems.mock.calls) {
+      expect(options.order_by).toBeUndefined();
+      expect(options.sort_direction).toBeUndefined();
+    }
 
     mocks.fetchCollectionItems.mockClear();
     collectionStore.setBoardSortMode('bubble');
@@ -735,18 +1210,22 @@ describe('CollectionStore board ordering', () => {
     mocks.fetchCollectionItems.mockClear();
     mocks.routeSubscriber({ view: 'workspace-board', params: { id: '43' } });
     // A workspace change must synchronously hide the previous board while the
-    // new request is in flight. MainApp reuses the mounted board component.
+    // new request is in flight. Ordering starts fresh for the destination.
     expect(collectionStore.items).toEqual([]);
     expect(collectionStore.backlogItems).toEqual([]);
     expect(collectionStore.itemsPagination).toBeNull();
     await vi.waitFor(() => expect(mocks.fetchCollectionItems).toHaveBeenCalledTimes(2));
     for (const [workspaceId, , options] of mocks.fetchCollectionItems.mock.calls) {
       expect(workspaceId).toBe('43');
-      expect(options).toEqual(
-        expect.objectContaining({ order_by: 'last_active_at', sort_direction: 'desc' })
-      );
+      // The destination starts from the collection default, so Bubble Mode
+      // cannot leak into it.
+      expect(options.order_by).toBeUndefined();
+      expect(options.sort_direction).toBeUndefined();
     }
 
+    mocks.fetchCollectionItems.mockClear();
+    collectionStore.setBoardSortMode('bubble');
+    await vi.waitFor(() => expect(mocks.fetchCollectionItems).toHaveBeenCalledTimes(2));
     mocks.fetchCollectionItems.mockClear();
     collectionStore.setBoardSortMode('rank');
     await vi.waitFor(() => expect(mocks.fetchCollectionItems).toHaveBeenCalledTimes(2));
@@ -755,6 +1234,34 @@ describe('CollectionStore board ordering', () => {
         expect.objectContaining({ order_by: 'frac_index', sort_direction: 'asc' })
       );
     }
+  });
+
+  it('follows the collection default order when no sort mode is chosen', async () => {
+    mocks.fetchCollectionItems.mockImplementation((_workspaceId, _collectionId, options) =>
+      Promise.resolve(itemResult(options))
+    );
+    mocks.fetchCollectionBacklog.mockResolvedValue({
+      items: [],
+      pagination: { page: 1, page_size: 100, total_items: 0, total_pages: 0 },
+    });
+    mocks.fetchCollectionItemChanges.mockResolvedValue({ watermark: 1 });
+    mocks.getBoardConfigurationBootstrap.mockResolvedValue({ board_configuration: null });
+
+    mocks.routeSubscriber({ view: 'workspace-board', params: { id: '42' } });
+    await vi.waitFor(() => expect(mocks.fetchCollectionItems).toHaveBeenCalled());
+
+    for (const [, , options] of mocks.fetchCollectionItems.mock.calls) {
+      // No explicit order_by leaves the server's collection default in effect.
+      expect(options.order_by).toBeUndefined();
+      expect(options.sort_direction).toBeUndefined();
+    }
+
+    // Default is the store's starting mode, so re-selecting it must not refetch
+    // the board the mount just loaded.
+    mocks.fetchCollectionItems.mockClear();
+    collectionStore.setBoardSortMode('default');
+    await Promise.resolve();
+    expect(mocks.fetchCollectionItems).not.toHaveBeenCalled();
   });
 
   it('does not log expected connectivity failures from delta polling', async () => {
@@ -924,6 +1431,55 @@ describe('CollectionStore backlog refresh', () => {
     };
   }
 
+  it.each([[46, null], [null, 9]])('keeps closed iteration visibility across paging, refresh and search (%s, %s)', async (ws, col) => {
+    mocks.fetchCollectionBacklog.mockClear();
+    mocks.fetchCollectionBacklog.mockImplementation((_ws, _col, options) =>
+      Promise.resolve(backlogPage(options, { total: options.sub_ql?.includes('iterationId IS NOT NULL') ? 0 : 150 }))
+    );
+    await collectionStore.loadBacklog(ws, col, 'hidden');
+    expect(collectionStore.backlogTotal).toBe(150);
+    await collectionStore.loadMoreBacklog();
+    await collectionStore.refresh();
+    await collectionStore.runSearch('report');
+    const hidden = 'iterationStatus IS NULL OR iterationStatus NOT IN ("completed", "cancelled")';
+    const options = mocks.fetchCollectionBacklog.mock.calls.map(([, , options]) => options);
+    expect(options.every(o => o.sub_ql.includes(hidden))).toBe(true);
+    const remainder = ws ? `(${hidden}) AND (iterationId IS NULL)` : hidden;
+    expect(options).toContainEqual(expect.objectContaining({ page: 2, sub_ql: remainder }));
+    if (ws) expect(options[0].sub_ql).toBe(`(${hidden}) AND (iterationId IS NOT NULL)`);
+    expect(options.at(-1)).toMatchObject({ search: 'report', sub_ql: hidden });
+
+    collectionStore.subFilterQL = 'priority = 1 OR priority = 2';
+    await collectionStore.setBacklogIterationScope('open');
+    await collectionStore.runSearch('report');
+    expect(mocks.fetchCollectionBacklog.mock.lastCall[2].sub_ql).toBe(
+      `(priority = 1 OR priority = 2) AND (${hidden} OR statusCompleted = false)`
+    );
+    await collectionStore.setBacklogIterationScope('all');
+    await collectionStore.runSearch('report');
+    expect(mocks.fetchCollectionBacklog.mock.lastCall[2].sub_ql).toBe('priority = 1 OR priority = 2');
+    collectionStore.reset();
+  });
+
+  it('pages every match exactly once after moving the first match past the loaded page', async () => {
+    const ranked = Array.from({ length: 101 }, (_, i) => ({ id: i + 1 }));
+    mocks.fetchCollectionBacklog.mockImplementation(async (_ws, _col, options) => {
+      const page = backlogPage(options, { total: ranked.length });
+      const offset = (options.page - 1) * options.limit;
+      return { ...page, items: ranked.slice(offset, offset + options.limit) };
+    });
+    await collectionStore.loadBacklog(null, 9, 'all');
+    await collectionStore.runSearch('report');
+    expect(collectionStore.searchItems).toHaveLength(100);
+    const moved = ranked.shift();
+    ranked.push(moved);
+    await collectionStore.moveBacklogItemToBoundary(moved, 'end');
+    await collectionStore.loadMoreSearchItems();
+    expect(collectionStore.searchItems.map((item) => item.id)).toEqual(ranked.map((item) => item.id));
+    expect(collectionStore.searchHasMore).toBe(false);
+    collectionStore.reset();
+  });
+
   it('preserves more than one page of loaded backlog across a background refresh', async () => {
     let titleFor150 = 'Item 150';
     mocks.fetchCollectionBacklog.mockImplementation((_ws, _col, options) =>
@@ -1027,6 +1583,50 @@ describe('CollectionStore list-view sorting', () => {
 });
 
 describe('CollectionStore local reconciliation coalescing', () => {
+  it('defers a scheduled delta read when hidden during its debounce and recovers once', async () => {
+    vi.useFakeTimers();
+    const environment = installBackgroundSyncEnvironment();
+    collectionStore.scheduleLocalReconciliation();
+    environment.visibility(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.fetchCollectionItemChanges).not.toHaveBeenCalled();
+    environment.visibility(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.fetchCollectionItemChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it('defers a trailing delta read until connectivity recovers', async () => {
+    vi.useFakeTimers();
+    const environment = installBackgroundSyncEnvironment();
+    let finish;
+    mocks.fetchCollectionItemChanges.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const first = collectionStore.refreshDeltas();
+    collectionStore.refreshDeltas();
+    environment.connectivity(false);
+    finish({ watermark: 11, changed_item_ids: [], removed_item_ids: [] });
+    await first;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.fetchCollectionItemChanges).toHaveBeenCalledTimes(1);
+    environment.connectivity(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.fetchCollectionItemChanges).toHaveBeenCalledTimes(2);
+  });
+
+  it('removes deferred recovery on navigation away', async () => {
+    vi.useFakeTimers();
+    const environment = installBackgroundSyncEnvironment();
+    environment.visibility(true);
+    collectionStore.scheduleLocalReconciliation();
+    mocks.routeSubscriber({ view: 'home', params: {} });
+    environment.visibility(false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mocks.fetchCollectionItemChanges).not.toHaveBeenCalled();
+  });
   beforeEach(async () => {
     mocks.fetchCollectionItems.mockImplementation((_workspaceId, _collectionId, options) =>
       Promise.resolve(itemResult(options))
@@ -1193,7 +1793,13 @@ describe('CollectionStore hierarchy continuation', () => {
         })),
         collectionName: 'Big hierarchy',
         // collectionService adds `limit` from the response page_size.
-        pagination: { page: options.page, page_size: 250, limit: 250, total_items: 300, total_pages: 2 },
+        pagination: {
+          page: options.page,
+          page_size: 250,
+          limit: 250,
+          total_items: 300,
+          total_pages: 2,
+        },
         watermark: 1,
       })
     );
@@ -1303,7 +1909,49 @@ describe('CollectionStore hierarchy continuation', () => {
   });
 });
 
+describe('CollectionStore list label refresh', () => {
+  afterEach(() => collectionStore.reset());
+
+  it('clears the last label from a refreshed list row when the server omits the array', async () => {
+    collectionStore.invalidate();
+    mocks.fetchCollectionItems.mockResolvedValueOnce({
+      items: [{ id: 1, labels: [{ id: 9, name: 'ready' }] }],
+      pagination: null,
+      watermark: 1,
+    });
+    await collectionStore.load('123', null, 'workspace-list');
+    mocks.fetchCollectionItemChanges.mockResolvedValueOnce({ changed_item_ids: [1], watermark: 2 });
+    mocks.fetchItemsById.mockResolvedValueOnce([{ id: 1 }]);
+    await collectionStore.refreshDeltas();
+    expect(collectionStore.items[0].labels).toEqual([]);
+  });
+});
+
 describe('CollectionStore hierarchy level scope', () => {
+  it('pages filtered tree matches through deeper levels and refreshes the level counts on removal', async () => {
+    collectionStore.invalidate();
+    mocks.fetchCollectionItems.mockImplementation((_ws, _col, options) =>
+      Promise.resolve(itemResult(options))
+    );
+    mocks.getLevelCounts.mockResolvedValue([{ level: 1, total: 1 }]);
+    await collectionStore.load('123', null, 'workspace-tree');
+    collectionStore.setSubFilter('label = "ready"');
+    await vi.waitFor(() => expect(collectionStore.loading).toBe(false));
+    await collectionStore.loadMoreItems();
+    const options = mocks.fetchCollectionItems.mock.calls.at(-1)[2];
+    expect(options).toMatchObject({
+      page: 2,
+      min_level: 1,
+      sub_ql: '(label = "ready") AND status_completed = false',
+    });
+    expect(options).not.toHaveProperty('level');
+    await collectionStore.ensureLevelCounts();
+    mocks.getLevelCounts.mockResolvedValue([]);
+    mocks.fetchCollectionItemChanges.mockResolvedValueOnce({ removed_item_ids: [1], watermark: 2 });
+    await collectionStore.refreshDeltas();
+    await vi.waitFor(() => expect(collectionStore.levelCounts).toEqual([]));
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     collectionStore.collectionTotal = null;
@@ -1316,7 +1964,13 @@ describe('CollectionStore hierarchy level scope', () => {
       Promise.resolve({
         items: [{ id: 1, status_id: 1 }],
         collectionName: 'Tree',
-        pagination: { page: options.page ?? 1, page_size: 100, limit: 100, total_items: 1, total_pages: 1 },
+        pagination: {
+          page: options.page ?? 1,
+          page_size: 100,
+          limit: 100,
+          total_items: 1,
+          total_pages: 1,
+        },
         watermark: 1,
       })
     );
@@ -1352,7 +2006,13 @@ describe('CollectionStore hierarchy level scope', () => {
       Promise.resolve({
         items: [{ id: 1, status_id: 1 }],
         collectionName: 'Tree',
-        pagination: { page: options.page ?? 1, page_size: 100, limit: 100, total_items: 1, total_pages: 1 },
+        pagination: {
+          page: options.page ?? 1,
+          page_size: 100,
+          limit: 100,
+          total_items: 1,
+          total_pages: 1,
+        },
         watermark: 1,
       })
     );
@@ -1431,7 +2091,7 @@ describe('CollectionStore hierarchy level resolution', () => {
     expect(mocks.preferences.viewState['workspace-201'].map.hierarchy_level).toBe(1);
   });
 
-  it('reuses level counts across hierarchy views in one scope', async () => {
+  it('reloads level counts across hierarchy views in one scope', async () => {
     mocks.getLevelCounts.mockResolvedValue(levelCountsResult([1]));
 
     mocks.routeSubscriber({ view: 'workspace-map', params: { id: '202' } });
@@ -1443,7 +2103,7 @@ describe('CollectionStore hierarchy level resolution', () => {
     collectionStore.invalidate();
     mocks.routeSubscriber({ view: 'workspace-tree', params: { id: '202' } });
     await vi.waitFor(() => expect(collectionStore.loading).toBe(false));
-    expect(mocks.getLevelCounts).toHaveBeenCalledTimes(1);
+    expect(mocks.getLevelCounts).toHaveBeenCalledTimes(2);
     expect(collectionStore.hierarchyLevel).toBe(1);
   });
 

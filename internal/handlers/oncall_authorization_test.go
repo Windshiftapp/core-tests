@@ -63,6 +63,7 @@ func TestGetScheduleDeniesRosterAccessToUnrelatedUser(t *testing.T) {
 }
 
 func TestListIncidentsFiltersUnauthorizedTeamsAndItemWorkspaces(t *testing.T) {
+	t.Parallel()
 	tdb := testutils.CreateTestDB(t, true)
 	t.Cleanup(func() { _ = tdb.Close() })
 	setup := newServiceSetup(t, tdb)
@@ -114,26 +115,40 @@ func TestListIncidentsFiltersUnauthorizedTeamsAndItemWorkspaces(t *testing.T) {
 			t.Fatalf("link %s incident: %v", label, err)
 		}
 	}
+	testutils.InsertID(t, tdb.GetDatabase(), `
+		INSERT INTO incidents (item_id, escalation_policy_id, status, urgency, source, resolved_at, resolved_by)
+		VALUES (?, ?, 'resolved', 'high', 'manual', CURRENT_TIMESTAMP, ?)
+	`, visibleItemID, visiblePolicyID, viewerID)
 	openIncident(visibleItemID, visiblePolicyID, "visible")
 	openIncident(hiddenTeamItemID, visiblePolicyID, "hidden-team")
 	openIncident(hiddenWorkspaceItemID, visiblePolicyID, "hidden-workspace")
 
 	handler, permissionService := newOnCallAuthorizationHandler(t, tdb)
 	t.Cleanup(func() { _ = permissionService.Close() })
-	req := testutils.WithAuthContext(
-		httptest.NewRequest(http.MethodGet, "/api/on-call/incidents", nil),
-		testutils.TestUserWithID(viewerID),
-	)
-	recorder := testutils.ExecuteRequest(t, handler.ListIncidents, req)
-	recorder.AssertStatusCode(http.StatusOK)
-
-	var incidents []models.Incident
-	if err := json.NewDecoder(recorder.Body).Decode(&incidents); err != nil {
-		t.Fatalf("decode incidents: %v", err)
+	assertActive := func(query, status string) {
+		t.Helper()
+		req := testutils.WithAuthContext(
+			httptest.NewRequest(http.MethodGet, "/api/on-call/incidents"+query, nil),
+			testutils.TestUserWithID(viewerID),
+		)
+		recorder := testutils.ExecuteRequest(t, handler.ListIncidents, req)
+		recorder.AssertStatusCode(http.StatusOK)
+		var incidents []models.Incident
+		if err := json.NewDecoder(recorder.Body).Decode(&incidents); err != nil {
+			t.Fatalf("decode incidents: %v", err)
+		}
+		if len(incidents) != 1 || incidents[0].Status != status || incidents[0].EscalationPolicyID == nil ||
+			*incidents[0].EscalationPolicyID != visiblePolicyID || incidents[0].ItemID != visibleItemID ||
+			incidents[0].ItemTitle != "Visible incident item" {
+			t.Fatalf("incidents = %+v, want only the authorized %s incident", incidents, status)
+		}
 	}
-	if len(incidents) != 1 || incidents[0].EscalationPolicyID == nil || *incidents[0].EscalationPolicyID != visiblePolicyID || incidents[0].ItemTitle != "Visible incident item" {
-		t.Fatalf("incidents = %+v, want only the authorized team and workspace", incidents)
+	assertActive("", "triggered")
+	if _, err := tdb.ExecWrite(`UPDATE incidents SET status = 'acknowledged', acknowledged_by = ?, acknowledged_at = CURRENT_TIMESTAMP
+		WHERE item_id = ? AND status = 'triggered'`, viewerID, visibleItemID); err != nil {
+		t.Fatal(err)
 	}
+	assertActive(fmt.Sprintf("?policy_id=%d", visiblePolicyID), "acknowledged")
 }
 
 func newOnCallAuthorizationHandler(t *testing.T, tdb *testutils.TestDB) (*OnCallHandler, *services.PermissionService) {

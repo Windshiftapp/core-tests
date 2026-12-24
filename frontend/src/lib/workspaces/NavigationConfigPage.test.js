@@ -31,6 +31,7 @@ vi.mock('../stores/workspaces.svelte.js', () => ({
 vi.mock('../stores/workspacePermissions.svelte.js', () => ({
   workspacePermissions: { canAdminWorkspace: vi.fn(() => true) },
 }));
+vi.mock('../stores/auth.svelte.js', () => ({ authStore: { currentUser: { id: 5 } } }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
   t: (key) => key,
@@ -50,7 +51,7 @@ vi.mock('../stores/viewSettings.svelte.js', () => ({
     load: vi.fn().mockResolvedValue(undefined),
     allNavIds: [
       'backlog', 'board', 'list', 'tree', 'map', 'roadmap',
-      'queue', 'agents', 'iterations', 'milestones', 'analytics', 'actions', 'pages',
+      'queue', 'agents', 'iterations', 'milestones', 'analytics', 'actions', 'pages', 'tests',
     ],
     invalidate: vi.fn(),
     invalidateWorkspace: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('../stores/viewSettings.svelte.js', () => ({
 }));
 
 import NavigationConfigPage from './NavigationConfigPage.svelte';
+import { moduleSettings } from '../stores/moduleSettings.js';
 import { viewSettingsStore } from '../stores/viewSettings.svelte.js';
 import { collections } from '../api/collections.js';
 import { workspaces } from '../api/workspaces.js';
@@ -90,7 +92,7 @@ function collectionConfigResponse() {
     ],
     card_fields: [{ field_identifier: 'title', field_type: 'system', display_order: 0, width: 4 }],
     view_settings: {
-      enabled_views: [...COLLECTION_VIEW_IDS, 'queue', 'milestones'],
+      enabled_views: [...COLLECTION_VIEW_IDS, 'queue', 'milestones', 'tests'],
     },
     view_settings_inherited: false,
   };
@@ -101,19 +103,29 @@ function boardConfigRow(id) {
 }
 
 beforeEach(() => {
+  mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha', created_by: 5 });
   mocks.patchBoardConfiguration.mockImplementation((_collectionId, payload) =>
     Promise.resolve({ ...collectionConfigResponse(), ...payload }));
 });
 
 afterEach(() => {
+  moduleSettings.set({ test_management_enabled: true });
   document.body.innerHTML = '';
   vi.clearAllMocks();
 });
 
 describe('NavigationConfigPage collection scope', () => {
+  test('direct navigation cannot enable writes for an admin who is not the creator', async () => {
+    mocks.getBoardConfiguration.mockResolvedValue(collectionConfigResponse());
+    mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha', created_by: 9 });
+    render(NavigationConfigPage, { props: { workspaceId: 1, collectionId: 7 } });
+    const toggle = await screen.findByTestId('nav-config-toggle-list');
+    await fireEvent.click(toggle);
+    expect(mocks.patchBoardConfiguration).not.toHaveBeenCalled();
+  });
+
   test('renders views and fixed sections but no workspace-only tool rows', async () => {
     mocks.getBoardConfiguration.mockResolvedValue(collectionConfigResponse());
-    mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha' });
 
     render(NavigationConfigPage, { props: { workspaceId: 1, collectionId: 7 } });
 
@@ -126,6 +138,7 @@ describe('NavigationConfigPage collection scope', () => {
     // workspace-scoped queue view nor the fixed workspace affordances.
     expect(screen.queryByTestId('nav-config-row-test-cases')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-config-section-tests')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nav-config-toggle-tests')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-config-section-tools')).not.toBeInTheDocument();
     for (const id of [...WORKSPACE_ONLY_IDS, QUEUE_ID]) {
       expect(screen.queryByTestId(`nav-config-row-${id}`)).not.toBeInTheDocument();
@@ -134,7 +147,6 @@ describe('NavigationConfigPage collection scope', () => {
 
   test('toggling a view patches only view_settings, never the board columns', async () => {
     mocks.getBoardConfiguration.mockResolvedValue(collectionConfigResponse());
-    mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha' });
 
     render(NavigationConfigPage, { props: { workspaceId: 1, collectionId: 7 } });
     await waitFor(() => expect(boardConfigRow('board')).toBeInTheDocument());
@@ -164,7 +176,6 @@ describe('NavigationConfigPage collection scope', () => {
 
   test('a failed save does not discard a later toggle', async () => {
     mocks.getBoardConfiguration.mockResolvedValue(collectionConfigResponse());
-    mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha' });
     mocks.patchBoardConfiguration
       .mockRejectedValueOnce(new Error('offline'))
       .mockImplementation((_collectionId, payload) =>
@@ -187,7 +198,6 @@ describe('NavigationConfigPage collection scope', () => {
 
   test('resetting patches only a null enabled_views override', async () => {
     mocks.getBoardConfiguration.mockResolvedValue(collectionConfigResponse());
-    mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha' });
 
     render(NavigationConfigPage, { props: { workspaceId: 1, collectionId: 7 } });
     await waitFor(() => expect(boardConfigRow('board')).toBeInTheDocument());
@@ -210,7 +220,6 @@ describe('NavigationConfigPage collection scope', () => {
         columns: [],
         view_settings_inherited: true,
       });
-    mocks.getCollection.mockResolvedValue({ id: 7, name: 'Alpha' });
 
     render(NavigationConfigPage, { props: { workspaceId: 1, collectionId: 7 } });
     await waitFor(() => expect(boardConfigRow('board')).toBeInTheDocument());
@@ -229,6 +238,42 @@ describe('NavigationConfigPage collection scope', () => {
 });
 
 describe('NavigationConfigPage workspace scope', () => {
+  test('toggles the entire Tests section without changing other navigation choices', async () => {
+    mocks.getBoardConfiguration.mockResolvedValue({
+      view_settings: { enabled_views: ['board', 'pages', 'tests'] },
+    });
+    mocks.getWorkspace.mockResolvedValue({ id: 1, default_view: 'board' });
+    render(NavigationConfigPage, { props: { workspaceId: 1 } });
+
+    const toggle = await screen.findByTestId('nav-config-toggle-tests');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByTestId('nav-config-row-test-cases')).not.toBeInTheDocument();
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(mocks.patchBoardConfiguration).toHaveBeenCalledWith(
+      null, { view_settings: { enabled_views: ['board', 'pages'] } }, 1
+    ));
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(viewSettingsStore.applyEnabledViews).toHaveBeenLastCalledWith(
+      1, null, ['board', 'pages', 'tests'], false
+    ));
+  });
+
+  test('the global module switch overrides visibility without erasing the workspace choice', async () => {
+    moduleSettings.set({ test_management_enabled: false });
+    mocks.getBoardConfiguration.mockResolvedValue({ id: 5 });
+    mocks.getWorkspace.mockResolvedValue({ id: 1, default_view: 'board' });
+    render(NavigationConfigPage, { props: { workspaceId: 1 } });
+
+    const toggle = await screen.findByTestId('nav-config-toggle-tests');
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(boardConfigRow('tests')).toHaveTextContent('navConfig.moduleHint');
+    await fireEvent.click(screen.getByTestId('nav-config-toggle-agents'));
+    await waitFor(() => expect(mocks.patchBoardConfiguration).toHaveBeenCalledTimes(1));
+    expect(mocks.patchBoardConfiguration.mock.calls[0][1].view_settings.enabled_views).toContain('tests');
+  });
+
   test('renders the workspace-only tools section with toggles', async () => {
     mocks.getBoardConfiguration.mockResolvedValue({ id: 5, columns: [] });
     mocks.getWorkspace.mockResolvedValue({ id: 1, name: 'WS One', default_view: 'board' });

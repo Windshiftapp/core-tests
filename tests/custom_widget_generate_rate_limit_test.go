@@ -13,7 +13,7 @@ func TestCustomWidgetGenerateRateLimit(t *testing.T) {
 	// The black-box harness disables rate limits by default; turn them back on
 	// for this test before the server reads the environment.
 	t.Setenv("WINDSHIFT_E2E_DISABLE_RATE_LIMITS", "0")
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	body := map[string]any{"prompt": "show my open items"}

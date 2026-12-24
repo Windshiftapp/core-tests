@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { canItemTypeBeChildOf, childItemTypesForLevel, childItemTypesForParent, GENERIC_SUBTASK_HIERARCHY_LEVEL, isGenericSubtaskType, sortItemTypesByHierarchy } from "./hierarchy.js";
+import { canHaveChildren, canItemTypeBeChildOf, childItemTypesForLevel, childItemTypesForParent, GENERIC_SUBTASK_HIERARCHY_LEVEL, isGenericSubtaskType, sortItemTypesByHierarchy } from "./hierarchy.js";
 
 const epic = { id: 1, name: "Epic", hierarchy_level: 0, sort_order: 1 };
 const story = { id: 2, name: "Story", hierarchy_level: 1, sort_order: 2 };
@@ -76,5 +76,18 @@ describe("childItemTypesForLevel", () => {
 				GENERIC_SUBTASK_HIERARCHY_LEVEL,
 			),
 		).toEqual([]);
+	});
+});
+
+describe("canHaveChildren", () => {
+	test("is true only when a child type is available", () => {
+		const types = [epic, story, task, genericSubtask];
+		expect(canHaveChildren(types, epic)).toBe(true);
+		// A generic subtask is a valid child of any regular parent.
+		expect(canHaveChildren(types, task)).toBe(true);
+		// Without a next level or a generic subtask, the deepest type is terminal.
+		expect(canHaveChildren([epic, story, task], task)).toBe(false);
+		expect(canHaveChildren(types, genericSubtask)).toBe(false);
+		expect(canHaveChildren(types, undefined)).toBe(false);
 	});
 });

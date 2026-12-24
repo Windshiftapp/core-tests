@@ -10,9 +10,37 @@ vi.mock('../api/core.js', () => ({
 vi.mock('./workspaceDataStore.svelte.js', () => ({ workspaceDataStore: {} }));
 vi.mock('./collectionEditorOptions.svelte.js', () => ({ collectionEditorOptions: {} }));
 
-const { referenceRulesForEndpoint, applyReferenceInvalidation } = await import(
-  './referenceDataInvalidation.js'
-);
+vi.mock('../utils/crossTabSync.js', () => ({ notifyItemMutation: vi.fn() }));
+
+const { notifyItemMutation } = await import('../utils/crossTabSync.js');
+const {
+  registerReferenceDataInvalidation,
+  referenceRulesForEndpoint,
+  applyReferenceInvalidation,
+  invalidateWorkspaceConfiguration,
+} = await import('./referenceDataInvalidation.js');
+
+it('reconciles label assignments locally and across tabs, but not unrelated reads', () => {
+  const invalidate = vi.fn();
+  const unregister = registerReferenceDataInvalidation(invalidate);
+  const mutation = (endpoint) =>
+    window.dispatchEvent(new CustomEvent('windshift:api-mutation', { detail: { endpoint } }));
+  try {
+    mutation('/items/12/labels');
+    mutation('/items/13/labels/4');
+    mutation('/items/bulk-labels');
+    mutation('/items/batch-ancestors');
+    expect(invalidate).toHaveBeenCalledTimes(3);
+    expect(notifyItemMutation.mock.calls).toEqual([
+      [{ itemId: '12' }],
+      [{ itemId: '13' }],
+      [{ itemId: null }],
+    ]);
+  } finally {
+    unregister();
+    notifyItemMutation.mockClear();
+  }
+});
 
 function fakeCaches(workspaceId = 5) {
   return {
@@ -20,6 +48,7 @@ function fakeCaches(workspaceId = 5) {
       workspaceId,
       invalidate: vi.fn().mockResolvedValue(undefined),
       invalidateScreenConfigs: vi.fn(),
+      reloadForConfigurationChange: vi.fn().mockResolvedValue(undefined),
       refresh: vi.fn().mockResolvedValue(undefined),
     },
     editorOptions: {
@@ -80,6 +109,20 @@ describe('applyReferenceInvalidation', () => {
     applyReferenceInvalidation('/workspaces/5/item-types/2', caches);
     expect(caches.store.invalidate).toHaveBeenCalledWith('itemTypes');
     expect(caches.store.invalidateScreenConfigs).toHaveBeenCalled();
+  });
+
+  it('reloads the assigned workspace and resets the editor caches', () => {
+    applyReferenceInvalidation('/workspaces/5/configuration-set', caches);
+    expect(caches.store.reloadForConfigurationChange).toHaveBeenCalledWith(5);
+    expect(caches.editorOptions.reset).toHaveBeenCalled();
+    expect(caches.store.invalidateScreenConfigs).not.toHaveBeenCalled();
+    expect(caches.editorOptions.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('applies the per-workspace configuration invalidation without an API event', () => {
+    expect(invalidateWorkspaceConfiguration(7, caches)).toBe(true);
+    expect(caches.store.reloadForConfigurationChange).toHaveBeenCalledWith(7);
+    expect(caches.editorOptions.reset).toHaveBeenCalled();
   });
 
   it('refreshes the workspace record on a workspace update', () => {

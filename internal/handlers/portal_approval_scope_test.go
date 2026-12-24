@@ -9,6 +9,25 @@ import (
 	"windshift/internal/models"
 )
 
+func TestPortalApprovalVoteKeepsReadAccessAndTargetsRemainingStep(t *testing.T) {
+	t.Parallel()
+	userID, customerID, stepID := 7, 12, 1
+	actor := portalApprovalActor{userID: &userID, customerID: &customerID}
+	req := portalApprovalRequest("pending", "pending", true, true)
+	req.StepInstances[0].ID = stepID
+	req.Decisions = []models.ApprovalDecision{{ApprovalStepInstanceID: &stepID, ActorUserID: &userID, Decision: "approve"}}
+	if !portalActorCanViewRequest(actor, req) || portalActorCanDecide(actor, req) {
+		t.Fatal("a voter still in the pool should have read-only access")
+	}
+	second := req.StepInstances[0]
+	second.ID = 2
+	second.Approvers = []models.ApprovalStepApprover{{PortalCustomerID: &customerID, IsActive: true}}
+	req.StepInstances = append(req.StepInstances, second)
+	if !portalActorCanDecide(actor, req) || portalActorCanActAsUser(actor, req) {
+		t.Fatal("remaining vote belongs to the linked customer")
+	}
+}
+
 func portalApprovalRequest(requestStatus, stepStatus string, approverActive, started bool) *models.ApprovalRequest {
 	userID := 7
 	step := models.ApprovalStepInstance{

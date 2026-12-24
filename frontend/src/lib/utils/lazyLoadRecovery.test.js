@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { findDeployedBuild, hasSessionExpired, LAZY_LOAD_SESSION_CHECK_TIMEOUT_MS, reloadIfBuildChanged, STALE_BUILD_RELOAD_KEY } from './lazyLoadRecovery.js';
+import {
+  findDeployedBuild,
+  hasSessionExpired,
+  isBrowserOffline,
+  LAZY_LOAD_SESSION_CHECK_TIMEOUT_MS,
+  loadRootChunk,
+  reloadIfBuildChanged,
+  reloadPage,
+  STALE_BUILD_RELOAD_KEY,
+} from './lazyLoadRecovery.js';
 
 describe('hasSessionExpired', () => {
   it('identifies an unauthenticated session response', async () => {
@@ -142,7 +151,7 @@ describe('reloadIfBuildChanged', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('still reloads when storage is unavailable', async () => {
+  it('preserves manual recovery when storage is unavailable', async () => {
     storage = {
       getItem: () => {
         throw new Error('denied');
@@ -152,7 +161,76 @@ describe('reloadIfBuildChanged', () => {
       },
     };
 
-    await expect(run('./_app/index-B2i45HSq.js', './_app/index-DCj0I5Rh.js')).resolves.toBe(true);
+    await expect(run('./_app/index-B2i45HSq.js', './_app/index-DCj0I5Rh.js')).resolves.toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('requires a durable reload marker before automatically reloading', async () => {
+    storage.setItem = vi.fn();
+    await expect(run('old.js', 'new.js')).resolves.toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('loadRootChunk', () => {
+  const loaded = { default: 'chunk' };
+
+  function run({ load, deployedEntry, reload = vi.fn() }) {
+    return loadRootChunk(load, {
+      storage: fakeStorage(),
+      reload,
+      fetchImpl: servingShell(deployedEntry),
+      doc: shellDoc('./_app/index-B2i45HSq.js'),
+      url: SHELL_URL,
+    });
+  }
+
+  it('resolves the loaded chunk', async () => {
+    const load = vi.fn().mockResolvedValue(loaded);
+
+    await expect(run({ load, deployedEntry: './_app/index-B2i45HSq.js' })).resolves.toBe(loaded);
+  });
+
+  it('rejects when the running build is still served', async () => {
+    const failure = new Error('Failed to fetch dynamically imported module');
+    const load = vi.fn().mockRejectedValue(failure);
+
+    await expect(run({ load, deployedEntry: './_app/index-B2i45HSq.js' })).rejects.toBe(failure);
+  });
+
+  it('stays pending after a redeploy so no dead-end error flashes', async () => {
+    const load = vi.fn().mockRejectedValue(new Error('chunk unavailable'));
+
+    const reload = vi.fn();
+    const settled = vi.fn();
+    run({ load, deployedEntry: './_app/index-DCj0I5Rh.js', reload }).then(settled, settled);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(settled).not.toHaveBeenCalled();
+  });
+});
+
+describe('isBrowserOffline', () => {
+  it('reads the browser connection hint', () => {
+    expect(isBrowserOffline({ onLine: false })).toBe(true);
+    expect(isBrowserOffline({ onLine: true })).toBe(false);
+    expect(isBrowserOffline(undefined)).toBe(false);
+  });
+});
+
+describe('reloadPage', () => {
+  it('reloads the document', () => {
+    const original = globalThis.location;
+    const reload = vi.fn();
+    Object.defineProperty(globalThis, 'location', {
+      configurable: true,
+      value: { ...original, reload },
+    });
+    try {
+      reloadPage();
+    } finally {
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: original });
+    }
+
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });

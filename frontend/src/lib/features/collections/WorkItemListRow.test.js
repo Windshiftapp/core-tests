@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createRawSnippet } from 'svelte';
 
@@ -99,5 +99,53 @@ describe('WorkItemListRow', () => {
 
     render(WorkItemListRow, { props: baseProps() });
     expect(screen.getByTestId('row-7')).not.toHaveAttribute('draggable');
+  });
+
+  test('toggles selection when the row is clicked in selection mode', async () => {
+    const onselect = vi.fn();
+    render(WorkItemListRow, {
+      props: baseProps({ selectionMode: true, selected: true, onselect }),
+    });
+
+    const row = screen.getByTestId('row-7');
+    expect(row).toHaveAttribute('data-selection-mode', 'true');
+    expect(row).toHaveAttribute('data-selected', 'true');
+
+    await fireEvent.click(row);
+
+    expect(onselect).toHaveBeenCalledWith(7, expect.anything());
+  });
+
+  test('leaves plain clicks to the cells outside selection mode', async () => {
+    const onselect = vi.fn();
+    render(WorkItemListRow, { props: baseProps({ onselect }) });
+
+    const row = screen.getByTestId('row-7');
+    expect(row).toHaveAttribute('data-selection-mode', 'false');
+    expect(row).toHaveAttribute('data-selected', 'false');
+
+    await fireEvent.click(row);
+
+    expect(onselect).not.toHaveBeenCalled();
+  });
+
+  test('ignores a click on the row action menu trigger in selection mode', async () => {
+    const onselect = vi.fn();
+    render(WorkItemListRow, {
+      props: baseProps({ selectionMode: true, onselect }),
+    });
+
+    await fireEvent.click(screen.getByTestId('stub-actions'));
+
+    expect(onselect).not.toHaveBeenCalled();
+  });
+
+  test('extends the selection on shift-click', async () => {
+    const onselect = vi.fn();
+    render(WorkItemListRow, { props: baseProps({ onselect }) });
+
+    await fireEvent.click(screen.getByTestId('row-7'), { shiftKey: true });
+
+    expect(onselect).toHaveBeenCalledWith(7, expect.objectContaining({ shiftKey: true }));
   });
 });

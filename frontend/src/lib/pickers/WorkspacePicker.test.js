@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: {
-        getPage: vi.fn(),
-        get: vi.fn(),
-        getOrCreatePersonal: vi.fn(),
-      },
+    getPage: vi.fn(),
+    get: vi.fn(),
+    getOrCreatePersonal: vi.fn(),
+  },
 }));
 
 import { workspaces } from '../api/workspaces.js';
@@ -25,10 +25,38 @@ afterEach(() => {
 });
 
 function pageDocument(rows, total = rows.length) {
-  return { data: rows, pagination: { page: 1, page_size: 200, total, total_pages: 1 } };
+  return {
+    data: rows,
+    pagination: { page: 1, page_size: 200, total_items: total, total_pages: 1 },
+  };
 }
 
 describe('WorkspacePicker — server-backed search (WI-1445)', () => {
+  test('a permitted match is reachable even when the first search page is entirely denied', async () => {
+    workspaces.getPage.mockImplementation(async ({ search, page, page_size }) => {
+      if (!search) return pageDocument([]);
+      const data =
+        page === 1
+          ? Array.from({ length: 100 }, (_, i) => ({ id: i + 1, name: `Team ${i}` }))
+          : [{ id: 101, name: 'Team West' }];
+      return { data, pagination: { page, page_size, total_items: 101, total_pages: 2 } };
+    });
+    const onSelect = vi.fn();
+    render(WorkspacePicker, {
+      props: { multiple: false, value: null, filterWorkspace: (ws) => ws.id === 101, onSelect },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const input = screen.getByRole('combobox');
+    await fireEvent.click(input);
+    await fireEvent.input(input, { target: { value: 'Team' } });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(screen.queryByText('Team 0')).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('workspace-search-next'));
+    await vi.advanceTimersByTimeAsync(0);
+    await fireEvent.click(screen.getByText('Team West'));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 101 }));
+  });
+
   test('typing beyond the cached page pulls matches from the server', async () => {
     workspaces.getPage.mockImplementation((_filters) => {
       const search = _filters?.search || '';
@@ -40,9 +68,10 @@ describe('WorkspacePicker — server-backed search (WI-1445)', () => {
           ])
         );
       }
-      const matches = search.toLowerCase() === 'zeta'
-        ? [{ id: 9, name: 'Zeta Workspace', is_personal: false }]
-        : [];
+      const matches =
+        search.toLowerCase() === 'zeta'
+          ? [{ id: 9, name: 'Zeta Workspace', is_personal: false }]
+          : [];
       return Promise.resolve(pageDocument(matches, matches.length));
     });
 
@@ -60,7 +89,8 @@ describe('WorkspacePicker — server-backed search (WI-1445)', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(workspaces.getPage).toHaveBeenCalledWith(
-      expect.objectContaining({ search: 'zeta' })
+      expect.objectContaining({ search: 'zeta' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
     expect(document.querySelector('[data-option-value="9"]')).toBeInTheDocument();
     expect(document.querySelector('[data-option-value="1"]')).not.toBeInTheDocument();

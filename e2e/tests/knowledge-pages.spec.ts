@@ -236,11 +236,8 @@ test.describe("Knowledge Pages — happy path", () => {
 		await expect(knowledge.treeItem(destinationId)).toBeVisible();
 	});
 
-	test("move dialog confirms with the Enter hotkey", async ({ page }) => {
-		// WI-203: the dialog used to be mouse-only. The Modal's onSubmit hook
-		// now wires Enter to confirmMove. The picker still owns Enter while
-		// its dropdown is open (it selects the highlighted option), so the
-		// flow is: pick a destination, then Enter fires the move.
+	test("move dialog confirms with the submit shortcut from the picker", async ({ page }) => {
+		// The modal shortcut submits without stealing plain Enter from pickers.
 		await knowledge.gotoIndex(workspaceId);
 		const destinationId = await knowledge.createRootPage(
 			workspaceId,
@@ -251,7 +248,7 @@ test.describe("Knowledge Pages — happy path", () => {
 		await knowledge.selectPage(moverId);
 		await knowledge.openMoveDialog();
 		await knowledge.pickMoveCandidate(destinationId, "Hotkey dest");
-		await knowledge.confirmMoveWithEnter(workspaceId, moverId);
+		await knowledge.confirmMoveWithShortcut(workspaceId, moverId);
 
 		// Success path closes the dialog.
 		await expect(page.locator('[data-testid="page-move-confirm"]')).toHaveCount(

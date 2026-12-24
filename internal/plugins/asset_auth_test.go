@@ -59,6 +59,16 @@ func TestNormalizeAssets(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "dot segment fails",
+			assets:  []Asset{{Path: "admin/./config.html", Auth: RouteAuthAdmin}},
+			wantErr: true,
+		},
+		{
+			name:    "repeated separator fails",
+			assets:  []Asset{{Path: "admin//config.html", Auth: RouteAuthAdmin}},
+			wantErr: true,
+		},
+		{
 			name:    "interior wildcard fails",
 			assets:  []Asset{{Path: "pub/*.js"}},
 			wantErr: true,
@@ -247,5 +257,28 @@ func TestGetAssetAuthRejectsUnknownAndDisabledPlugin(t *testing.T) {
 	}
 	if _, err := m.GetAssetAuth("demo", "index.html"); err == nil {
 		t.Fatal("expected an error for a disabled plugin")
+	}
+}
+
+func TestAssetAccessRejectsNoncanonicalPaths(t *testing.T) {
+	root := t.TempDir()
+	dir := writePluginWithManifest(t, root, "demo", `{
+		"name": "demo", "version": "1.0.0", "entryPoint": "plugin.wasm",
+		"assets": [{"path": "public/*", "auth": "none"}]
+	}`)
+	m := NewManager(root, WithAllowPublicRoutes(true))
+	t.Cleanup(func() { _ = m.Close() })
+	if err := m.LoadPlugin(dir); err != nil {
+		t.Fatalf("load plugin: %v", err)
+	}
+	for _, asset := range []string{"public/../admin/config.html", "public/./app.js", "public//app.js", "/public/app.js", `public\..\admin\config.html`, "", ".", "public/", "public/*"} {
+		t.Run(asset, func(t *testing.T) {
+			if auth, err := m.GetAssetAuth("demo", asset); err == nil || auth != "" {
+				t.Errorf("GetAssetAuth(%q) = %q, %v; want no policy and an error", asset, auth, err)
+			}
+			if data, mime, err := m.GetAsset("demo", asset); err == nil || data != nil || mime != "" {
+				t.Errorf("GetAsset(%q) = %q, %q, %v; want no content and an error", asset, data, mime, err)
+			}
+		})
 	}
 }

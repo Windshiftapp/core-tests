@@ -122,6 +122,13 @@ func TestPortalOrganisationRequestSharingAPI(t *testing.T) {
 		if ownRow := myRequests(creatorCookie)[shared]; ownRow["shared"] == true {
 			t.Fatalf("creator's own ticket must not be labelled shared")
 		}
+
+		// A qualifying organisation peer actively engages with a shared request,
+		// so they may upload attachments too (WI-2332).
+		upload := makePortalMultipartRequest(t, server, colleagueCookie,
+			fmt.Sprintf("/portal/%s/requests/%d/attachments", portalSlug, shared), "peer-evidence.png", validTestPNG(t))
+		defer upload.Body.Close()
+		AssertStatusCode(t, upload, http.StatusCreated)
 	})
 
 	t.Run("bootstrap exposes the sharing mode", func(t *testing.T) {

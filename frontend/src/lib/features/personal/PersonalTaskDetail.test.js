@@ -3,36 +3,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../api/items.js', () => ({
   items: {
-        get: vi.fn(),
-        update: vi.fn(),
-      },
-}))
+    get: vi.fn(),
+    update: vi.fn(),
+  },
+}));
 
 vi.mock('../../api/misc.js', () => ({
   attachments: {
-        getByItem: vi.fn(),
-      },
-}))
+    getByItem: vi.fn(),
+  },
+}));
 
 vi.mock('../../api/configuration.js', () => ({
   hierarchyLevels: {
-        getAll: vi.fn(),
-      },
+    getAll: vi.fn(),
+  },
 }));
 
-vi.mock('../../stores/aiStore.svelte.js', async () => {
-  const { writable } = await import('svelte/store');
-  return {
-    aiStore: { available: false },
-  };
-})
+vi.mock('../../stores/aiStore.svelte.js', () => ({ aiStore: { available: false } }));
 
-vi.mock('../../stores/attachmentStatus.svelte.js', async () => {
-  const { writable } = await import('svelte/store');
-  return {
-    attachmentStatus: { enabled: false },
-  };
-})
+vi.mock('../../stores/attachmentStatus.svelte.js', () => ({
+  attachmentStatus: { enabled: false },
+}));
 
 vi.mock('../../stores/workspaces.svelte.js', async () => {
   const { writable } = await import('svelte/store');
@@ -62,6 +54,10 @@ vi.mock('../items/ItemDetailBreadcrumbs.svelte', () => ({
   default: function MockItemDetailBreadcrumbs() {},
 }));
 
+vi.mock('../../editors/PluginEditorHost.svelte', async () => ({
+  default: (await import('./PersonalTaskEditorStub.svelte')).default,
+}));
+
 vi.mock('../../editors/LazyMilkdownEditor.svelte', async () => ({
   default: (await import('./PersonalTaskEditorStub.svelte')).default,
 }));
@@ -75,12 +71,12 @@ vi.mock('runed', () => ({
   useEventListener: vi.fn(),
 }));
 
-import { items } from '../../api/items.js';
 import { hierarchyLevels } from '../../api/configuration.js';
+import { items } from '../../api/items.js';
 import { attachments } from '../../api/misc.js';
 import PersonalTaskDetail from './PersonalTaskDetail.svelte';
 
-describe('PersonalTaskDetail description editing', () => {
+describe('PersonalTaskDetail', () => {
   beforeEach(() => {
     items.get.mockResolvedValue({
       id: 42,
@@ -90,6 +86,20 @@ describe('PersonalTaskDetail description editing', () => {
       workspace_item_number: 12,
     });
     hierarchyLevels.getAll.mockResolvedValue([]);
+  });
+
+  it('keeps the task open on a backdrop click and closes on Escape', async () => {
+    const onclose = vi.fn();
+    render(PersonalTaskDetail, { props: { itemId: 42, workspaceId: 7, isModal: true, onclose } });
+    const dialog = await screen.findByRole('dialog', { name: 'Pack rucksack for England' });
+
+    await fireEvent.click(dialog);
+    expect(onclose).not.toHaveBeenCalled();
+    expect(dialog).toBeVisible();
+
+    await fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onclose).toHaveBeenCalledOnce();
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it('opens the description editor when the empty description is clicked', async () => {
@@ -137,14 +147,18 @@ describe('PersonalTaskDetail item navigation (WI-1378/WI-1389)', () => {
 
     expect(await screen.findByText('Task 42')).toBeInTheDocument();
     expect(items.get).toHaveBeenLastCalledWith(42);
+    await fireEvent.click(screen.getByTestId('item-description-empty'));
+    expect(screen.getByTestId('item-description-editor')).toBeVisible();
 
     // Navigate /personal/items/42 -> /personal/items/43: the component is
     // reused, so it must reload rather than keep the previous task.
-    await rerender({ props: { itemId: 43, workspaceId: 7, isModal: false } });
+    await rerender({ itemId: 43, workspaceId: 7, isModal: false });
 
     expect(await screen.findByText('Task 43')).toBeInTheDocument();
     expect(items.get).toHaveBeenLastCalledWith(43);
     expect(screen.queryByText('Task 42')).not.toBeInTheDocument();
+    expect(screen.getByTestId('item-description-empty')).toBeVisible();
+    expect(screen.queryByTestId('item-description-editor')).not.toBeInTheDocument();
   });
 
   it('saves against the currently displayed task after navigation', async () => {
@@ -158,7 +172,7 @@ describe('PersonalTaskDetail item navigation (WI-1378/WI-1389)', () => {
     });
     await screen.findByText('Task 42');
 
-    await rerender({ props: { itemId: 43, workspaceId: 7, isModal: false } });
+    await rerender({ itemId: 43, workspaceId: 7, isModal: false });
     await screen.findByText('Task 43');
 
     await fireEvent.click(screen.getByText('Task 43'));
@@ -189,7 +203,7 @@ describe('PersonalTaskDetail item navigation (WI-1378/WI-1389)', () => {
     expect(initialize).not.toHaveBeenCalled();
 
     // The workspaces store resolves after the deep link renders.
-    await rerender({ props: { itemId: 42, workspaceId: 7, isModal: false } });
+    await rerender({ itemId: 42, workspaceId: 7, isModal: false });
 
     await waitFor(() => {
       expect(initialize).toHaveBeenCalledWith(7);
@@ -226,7 +240,7 @@ describe('PersonalTaskDetail attachments across navigation (WI-1418)', () => {
     });
     expect(await screen.findByTestId('stub-attachment')).toHaveTextContent('file-42.pdf');
 
-    await rerender({ props: { itemId: 43, workspaceId: 7, isModal: false } });
+    await rerender({ itemId: 43, workspaceId: 7, isModal: false });
 
     expect(await screen.findByTestId('stub-attachment')).toHaveTextContent('file-43.pdf');
     expect(attachments.getByItem).toHaveBeenCalledWith(43);
@@ -249,7 +263,7 @@ describe('PersonalTaskDetail attachments across navigation (WI-1418)', () => {
     const { rerender } = render(PersonalTaskDetail, {
       props: { itemId: 42, workspaceId: 7, isModal: false },
     });
-    await rerender({ props: { itemId: 43, workspaceId: 7, isModal: false } });
+    await rerender({ itemId: 43, workspaceId: 7, isModal: false });
     expect(await screen.findByTestId('stub-attachment')).toHaveTextContent('file-43.pdf');
 
     // Task 42's slow response lands after the user moved on to task 43;
@@ -271,7 +285,7 @@ describe('PersonalTaskDetail attachments across navigation (WI-1418)', () => {
     });
     expect(await screen.findByTestId('stub-comments')).toHaveTextContent('comments-42');
 
-    await rerender({ props: { itemId: 43, workspaceId: 7, isModal: false } });
+    await rerender({ itemId: 43, workspaceId: 7, isModal: false });
 
     expect(await screen.findByTestId('stub-comments')).toHaveTextContent('comments-43');
     expect(screen.queryByText('comments-42')).not.toBeInTheDocument();

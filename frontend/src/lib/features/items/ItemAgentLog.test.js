@@ -1,4 +1,6 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { confirm } from '../../composables/useConfirm.js';
+import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../api/agentRuns.js', () => ({
@@ -41,8 +43,8 @@ beforeEach(() => {
   agentRuns.listForItem.mockResolvedValue([run]);
   agentRuns.get.mockResolvedValue(run);
   agentRuns.usage.mockResolvedValue(null);
-  agentRuns.listEventsAfter
-    .mockResolvedValueOnce([
+  agentRuns.listEventsAfter.mockReset()
+    .mockResolvedValueOnce({ cursor: 'first', events: [
       {
         id: 1,
         type: 'stdout',
@@ -87,8 +89,8 @@ beforeEach(() => {
           error: 'server returned 403 Forbidden',
         }),
       },
-    ])
-    .mockResolvedValue([]);
+    ] })
+    .mockResolvedValue({ events: [], cursor: 'first' });
 });
 
 afterEach(() => {
@@ -98,6 +100,56 @@ afterEach(() => {
 });
 
 describe('ItemAgentLog', () => {
+  it('does not restart polling from a late initial response', async () => {
+    const list = Promise.withResolvers();
+    agentRuns.listForItem.mockReturnValueOnce(list.promise);
+    const view = render(ItemAgentLog, { props: { itemId: 33, workspaceId: 4 } });
+    view.unmount();
+    list.resolve([run]);
+    await vi.dynamicImportSettled();
+    expect(agentRuns.listEventsAfter).not.toHaveBeenCalled();
+  });
+
+  it('does not cancel a replacement run after confirmation', async () => {
+    vi.useFakeTimers();
+    const decision = Promise.withResolvers();
+    confirm.mockReturnValueOnce(decision.promise);
+    workspacePermissions.canAdminWorkspace.mockReturnValue(true);
+    try {
+      const active = { ...run, status: 'running' };
+      agentRuns.get.mockResolvedValue(active);
+      agentRuns.listForItem.mockResolvedValueOnce([active]).mockResolvedValue([{ ...active, id: 18 }]);
+      render(ItemAgentLog, { props: { itemId: 33, workspaceId: 4 } });
+      await vi.advanceTimersByTimeAsync(0);
+      await fireEvent.click(screen.getByTestId('agent-cancel-button'));
+      expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('#17') }));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(screen.getByTestId('agent-log-run-18')).toBeInTheDocument();
+      decision.resolve(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(agentRuns.cancel).not.toHaveBeenCalled();
+    } finally {
+      workspacePermissions.canAdminWorkspace.mockReturnValue(false);
+    }
+  });
+
+  it('drains every event page of an already completed run', async () => {
+    const events = Array.from({ length: 501 }, (_, i) => ({
+      id: i + 1, type: 'stdout',
+      payload_json: JSON.stringify({ type: 'message', text: `line ${i + 1}` }),
+    }));
+    agentRuns.listEventsAfter.mockReset()
+      .mockResolvedValueOnce({ events: events.slice(0, 200), cursor: 'a', hasMore: true })
+      .mockResolvedValueOnce({ events: events.slice(200, 400), cursor: 'b', hasMore: true })
+      .mockResolvedValueOnce({ events: events.slice(400), cursor: 'c', hasMore: false })
+      .mockResolvedValue({ events: [], cursor: 'c', hasMore: false });
+    render(ItemAgentLog, { props: { itemId: 33, workspaceId: 4 } });
+    const transcript = await screen.findByTestId('agent-log-transcript');
+    await waitFor(() => expect(transcript.textContent.split('\n')).toHaveLength(501));
+    expect(transcript.textContent).toMatch(/line 501$/);
+    expect(agentRuns.listEventsAfter.mock.calls.map(([, cursor]) => cursor)).toEqual(['', 'a', 'b', 'c']);
+  });
+
   it('shows read paths, failed tool output, and automatic comment errors in the transcript', async () => {
     render(ItemAgentLog, { props: { itemId: 33, workspaceId: 4 } });
 
@@ -124,13 +176,13 @@ describe('ItemAgentLog tail recovery (WI-1620)', () => {
     agentRuns.listForItem.mockResolvedValue([runningRun]);
     agentRuns.listEventsAfter.mockReset();
     agentRuns.listEventsAfter
-      .mockResolvedValueOnce([
+      .mockResolvedValueOnce({ cursor: 'first', events: [
         { id: 1, type: 'stdout', payload_json: JSON.stringify({ type: 'message', text: 'first' }) },
-      ])
-      .mockResolvedValueOnce([
+      ] })
+      .mockResolvedValueOnce({ cursor: 'second', events: [
         { id: 2, type: 'stdout', payload_json: JSON.stringify({ type: 'message', text: 'second' }) },
-      ])
-      .mockResolvedValue([]);
+      ] })
+      .mockResolvedValue({ events: [], cursor: 'second' });
     agentRuns.get.mockReset();
     agentRuns.get
       .mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'NETWORK_ERROR' }))
@@ -138,12 +190,17 @@ describe('ItemAgentLog tail recovery (WI-1620)', () => {
 
     render(ItemAgentLog, { props: { itemId: 33, workspaceId: 4 } });
     await vi.advanceTimersByTimeAsync(0);
+    const transcript = screen.getByTestId('agent-log-transcript');
+    const selection = document.createRange();
+    const firstText = document.createTreeWalker(transcript, NodeFilter.SHOW_TEXT).nextNode();
+    selection.setStart(firstText, 0);
+    selection.setEnd(firstText, 1);
     await vi.advanceTimersByTimeAsync(1500);
 
     expect(agentRuns.listEventsAfter).toHaveBeenCalledTimes(3);
     // The retry resumes from the last delivered event instead of replaying it.
-    expect(agentRuns.listEventsAfter).toHaveBeenNthCalledWith(2, 17, 1, 200);
-    const transcript = screen.getByTestId('agent-log-transcript');
+    expect(agentRuns.listEventsAfter).toHaveBeenNthCalledWith(2, 17, 'first');
+    expect(selection.toString()).toBe('f');
     expect(transcript.textContent).toContain('first');
     expect(transcript.textContent).toContain('second');
   });
@@ -166,7 +223,7 @@ describe('ItemAgentLog tail recovery (WI-1620)', () => {
     vi.useFakeTimers();
     agentRuns.listForItem.mockResolvedValue([runningRun]);
     agentRuns.listEventsAfter.mockReset();
-    agentRuns.listEventsAfter.mockResolvedValue([]);
+    agentRuns.listEventsAfter.mockResolvedValue({ events: [], cursor: '' });
     agentRuns.get.mockReset();
     agentRuns.get.mockResolvedValue(runningRun);
 

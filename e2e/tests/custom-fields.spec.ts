@@ -87,6 +87,27 @@ test.describe('Custom Fields', () => {
       await customFieldsPage.closeModal();
     });
 
+    test('saves a cascading field with a required child', async ({ page }) => {
+      const { name } = generateCustomField('select');
+      createdFieldNames.push(name);
+      await customFieldsPage.goto();
+      await customFieldsPage.clickCreateField();
+      await customFieldsPage.fillFieldName(name);
+      await customFieldsPage.selectFieldType('cascading_select');
+      await page.getByTestId('custom-field-add-option').click();
+      await page.getByTestId('custom-field-option-1').fill('Sales / Marketing');
+      await page.getByTestId('cascading-add-child-1').click();
+      await page.getByTestId('custom-field-option-2').fill('EU');
+      await page.getByTestId('custom-field-require-child').click();
+      await customFieldsPage.clickSave();
+      await expect(page.getByTestId('custom-field-dialog')).toBeHidden();
+      await customFieldsPage.openFieldForEdit(name);
+      const parent = page.getByTestId('cascading-option-1');
+      await expect(parent.getByTestId('custom-field-option-1')).toHaveValue('Sales / Marketing');
+      await expect(parent.getByTestId('custom-field-option-2')).toHaveValue('EU');
+      await expect(page.getByTestId('custom-field-require-child')).toHaveAttribute('aria-checked', 'true');
+    });
+
     test('should create a multiselect field with options', async () => {
       const data = generateCustomField('multiselect');
       createdFieldNames.push(data.name);

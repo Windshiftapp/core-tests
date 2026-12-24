@@ -7,7 +7,7 @@ vi.mock('../../stores/i18n.svelte.js', () => ({
       'items.storyPoints': 'Story Points',
       'common.none': 'None',
       'items.enterField': `Enter ${params.field}`,
-      'items.storyPointsChildRollup': `${params.points} pts rolled up from ${params.count} child item${params.plural}`,
+      'items.storyPointsChildRollup': `${params.points} pts rolled up from ${params.count} child ${params.count === 1 ? 'item' : 'items'}`,
     };
     return translations[key] ?? key;
   },

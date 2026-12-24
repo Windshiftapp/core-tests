@@ -356,8 +356,6 @@ func TestEmailSchedulerPollsMailboxesConcurrently(t *testing.T) {
 	}()
 
 	deadline := time.Now().Add(2 * time.Second)
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
 	for {
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE channel_id = ?`, fastChannelID).Scan(&count); err != nil {
@@ -371,7 +369,7 @@ func TestEmailSchedulerPollsMailboxesConcurrently(t *testing.T) {
 			<-done
 			t.Fatal("fast mailbox was blocked by the slow mailbox")
 		}
-		<-tick.C
+		<-time.After(10 * time.Millisecond)
 	}
 
 	close(release)

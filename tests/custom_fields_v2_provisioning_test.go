@@ -12,7 +12,7 @@ import (
 // system-default read-only contract through
 // services.CustomFieldProvisioningService.
 func TestCustomFieldsV2Provisioning(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	t.Run("create_requires_scope_and_admin", func(t *testing.T) {
@@ -93,6 +93,33 @@ func TestCustomFieldsV2Provisioning(t *testing.T) {
 		getResp := MakeBearerRequest(t, server, http.MethodGet, fmt.Sprintf("/rest/api/v2/custom-fields/%d", fieldID), nil)
 		defer getResp.Body.Close()
 		AssertStatusCode(t, getResp, http.StatusNotFound)
+	})
+
+	t.Run("create_richtext_and_reject_indexing", func(t *testing.T) {
+		createResp := MakeBearerRequest(t, server, http.MethodPost, "/rest/api/v2/custom-fields", map[string]interface{}{
+			"name": "Release notes v2", "field_type": "richtext",
+		})
+		defer createResp.Body.Close()
+		AssertStatusCode(t, createResp, http.StatusCreated)
+		var created struct {
+			Data struct {
+				CustomField struct {
+					ID        int    `json:"id"`
+					FieldType string `json:"field_type"`
+				} `json:"custom_field"`
+			} `json:"data"`
+		}
+		DecodeJSON(t, createResp, &created)
+		if created.Data.CustomField.ID == 0 || created.Data.CustomField.FieldType != "richtext" {
+			t.Fatalf("created = %#v", created.Data)
+		}
+
+		// Richtext stores long Markdown and is not a B-tree indexable type.
+		indexResp := MakeBearerRequest(t, server, http.MethodPatch, fmt.Sprintf("/rest/api/v2/custom-fields/%d", created.Data.CustomField.ID), map[string]interface{}{
+			"indexed": map[string]interface{}{"items": true},
+		})
+		defer indexResp.Body.Close()
+		AssertStatusCode(t, indexResp, http.StatusBadRequest)
 	})
 
 	t.Run("settings_reject_out_of_range_limit", func(t *testing.T) {

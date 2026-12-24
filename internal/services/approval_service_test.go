@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,11 @@ func newApprovalTestEnv(t *testing.T) *approvalTestEnv {
 		t.Fatalf("init schema: %v", err)
 	}
 
+	return approvalEnvWithDB(t, db)
+}
+
+func approvalEnvWithDB(t *testing.T, db database.Database) *approvalTestEnv {
+	t.Helper()
 	env := &approvalTestEnv{t: t, db: db}
 	permService, err := NewPermissionService(db, DefaultPermissionCacheConfig())
 	if err != nil {
@@ -358,6 +364,217 @@ func TestApproval_Sequential_QuorumAny_Approves(t *testing.T) {
 	}
 	if got := env.itemStatusID(); got != env.statusApprovedID {
 		t.Fatalf("item status = %d, want %d (Approved)", got, env.statusApprovedID)
+	}
+}
+
+func TestApprovalNotificationAuditRoutesOnlyNewApprovers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := newApprovalTestEnv(t)
+	env.createApprovalSet(approvalSetSpec{steps: []approvalStepSpec{userStep(0, "First", env.approver1)}})
+
+	if _, err := env.db.Exec(`INSERT INTO user_workspace_roles (user_id, workspace_id, role_id)
+		SELECT ?, ?, id FROM workspace_roles WHERE name = 'Viewer'`, env.approver1, env.workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if visible, err := env.permService.HasWorkspacePermission(env.approver2, env.workspaceID, models.PermissionItemView); err != nil || visible {
+		t.Fatalf("delegate must not have workspace view: allowed=%t error=%v", visible, err)
+	}
+	settingID := insertNotificationSetting(t, env.db, env.requestor)
+	if _, err := env.db.Exec(`INSERT INTO configuration_set_notification_settings (configuration_set_id, notification_setting_id) VALUES (?, ?)`,
+		env.configurationSetID, settingID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.Exec(`INSERT INTO notification_event_rules
+		(notification_setting_id, event_type, is_enabled, notify_assignee) VALUES (?, ?, true, true)`,
+		settingID, models.EventApprovalStepStarted); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newDedupNotificationManager()
+	notifications := NewNotificationService(env.db, manager, env.permService, DefaultNotificationServiceConfig())
+	t.Cleanup(func() { _ = notifications.Close() })
+	coordinator := NewEventCoordinator(env.db)
+	coordinator.SetNotificationService(notifications)
+	env.approvalService.SetEventCoordinator(coordinator)
+
+	req, err := env.approvalService.RequestApproval(ctx, env.itemID, env.statusReviewID, env.statusOpenID, env.requestor)
+	if err != nil || req == nil || len(req.StepInstances) != 1 {
+		t.Fatalf("start approval = %+v, %v", req, err)
+	}
+	if err := env.approvalService.RefreshApprovers(ctx, req.StepInstances[0].ID, env.requestor, "No changes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.approvalService.Delegate(ctx, req.ID, env.approver1, env.approver2, "Please take over"); err != nil {
+		t.Fatal(err)
+	}
+	if err := notifications.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(manager.rows) != 2 {
+		t.Fatalf("expected only the first start and new delegate delivery, got %+v", manager.rows)
+	}
+	for _, row := range manager.rows {
+		snapshot, err := notifications.notificationAuth.Snapshot(row.UserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		visible, err := snapshot.Visible(row)
+		if err != nil || visible != (row.UserID == env.approver2) || row.Title != "Approval Required" {
+			t.Fatalf("row = %+v, visible = %t, error = %v; only current delegate may see the request", row, visible, err)
+		}
+	}
+}
+
+type approvalEmailCapture struct{ recipients []string }
+
+func (*approvalEmailCapture) IsSMTPConfigured() bool { return true }
+
+func (m *approvalEmailCapture) SendTransactional(to, _, _ string, _ any) error {
+	m.recipients = append(m.recipients, to)
+	return nil
+}
+
+func TestApprovalNotificationAuditPortalPoolsAndRuleAudience(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                              string
+		startsWithPortal, removeWorkspace bool
+	}{{"portal start", true, false}, {"reassignment", false, false}, {"reassignment after workspace removal", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			env := newApprovalTestEnv(t)
+			const portalEmail = "approver@portal.example"
+			customerID := testutils.InsertID(t, env.db, `INSERT INTO portal_customers (name, email) VALUES ('Portal approver', ?)`, portalEmail)
+			channelID := testutils.InsertID(t, env.db, `INSERT INTO channels (name, type, direction, status, config)
+				VALUES ('Approval portal', 'portal', 'inbound', 'enabled', ?)`,
+				fmt.Sprintf(`{"portal_slug":"approvals","portal_workspace_ids":[%d]}`, env.workspaceID))
+			if _, err := env.db.Exec(`UPDATE items SET channel_id = ?, creator_portal_customer_id = ? WHERE id = ?`, channelID, customerID, env.itemID); err != nil {
+				t.Fatal(err)
+			}
+			step := userStep(0, "Approval", env.approver1, func(s *approvalStepSpec) {
+				s.escalateAction = models.ApprovalEscalationActionReassign
+				s.escalateTarget = models.ApprovalSourceCreator
+			})
+			if tc.startsWithPortal {
+				step.source = models.ApprovalSourceCreator
+			}
+			env.createApprovalSet(approvalSetSpec{steps: []approvalStepSpec{step}})
+
+			settingID := insertNotificationSetting(t, env.db, env.requestor)
+			if _, err := env.db.Exec(`INSERT INTO configuration_set_notification_settings (configuration_set_id, notification_setting_id) VALUES (?, ?)`, env.configurationSetID, settingID); err != nil {
+				t.Fatal(err)
+			}
+			for _, eventType := range []string{models.EventApprovalStepStarted, models.EventApprovalEscalated} {
+				if _, err := env.db.Exec(`INSERT INTO notification_event_rules
+					(notification_setting_id, event_type, is_enabled, custom_recipients) VALUES (?, ?, true, ?)`,
+					settingID, eventType, fmt.Sprintf("[%d]", env.approver3)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manager := newDedupNotificationManager()
+			notifications := NewNotificationService(env.db, manager, nil, DefaultNotificationServiceConfig())
+			t.Cleanup(func() { _ = notifications.Close() })
+			mail := &approvalEmailCapture{}
+			coordinator := NewEventCoordinator(env.db)
+			coordinator.SetMagicLinkService(NewMagicLinkService(env.db, mail, "http://example.test"))
+			coordinator.SetNotificationService(notifications)
+			env.approvalService.SetEventCoordinator(coordinator)
+
+			req, err := env.approvalService.RequestApproval(ctx, env.itemID, env.statusReviewID, env.statusOpenID, env.requestor)
+			if err != nil || req == nil || len(req.StepInstances) != 1 {
+				t.Fatalf("start approval = %+v, %v", req, err)
+			}
+			stepID := req.StepInstances[0].ID
+			if tc.removeWorkspace {
+				away := testutils.InsertID(t, env.db, `INSERT INTO workspaces (name, key) VALUES ('Other workspace', 'AWAY')`)
+				if _, err := env.db.Exec(`UPDATE channels SET config = ? WHERE id = ?`,
+					fmt.Sprintf(`{"portal_slug":"approvals","portal_workspace_ids":[%d]}`, away), channelID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.startsWithPortal {
+				if err := env.approvalService.Escalate(ctx, stepID, env.requestor, "Reassign to portal creator"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := notifications.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.removeWorkspace {
+				var links int
+				err := env.db.QueryRow(`SELECT COUNT(*) FROM portal_customer_magic_links WHERE portal_customer_id = ?`, customerID).Scan(&links)
+				if len(mail.recipients) != 0 || links != 0 || err != nil {
+					t.Fatalf("out-of-scope customer: emails=%v links=%d err=%v, want no delivery or link", mail.recipients, links, err)
+				}
+			} else if len(mail.recipients) != 1 || mail.recipients[0] != portalEmail {
+				t.Fatalf("portal email recipients = %v, want %s once", mail.recipients, portalEmail)
+			}
+			var started, escalated int
+			for _, row := range manager.rows {
+				if row.UserID == env.approver3 {
+					switch row.SourceType {
+					case models.EventApprovalStepStarted:
+						started++
+					case models.EventApprovalEscalated:
+						escalated++
+					}
+				}
+			}
+			if started != 1 || (tc.startsWithPortal && escalated != 0) || (!tc.startsWithPortal && escalated != 1) {
+				t.Fatalf("internal observer inbox: starts=%d escalations=%d, rows=%+v", started, escalated, manager.rows)
+			}
+		})
+	}
+}
+
+func TestApprovalNotificationAuditIdentifiesEachEscalatedStep(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := newApprovalTestEnv(t)
+	env.createApprovalSet(approvalSetSpec{steps: []approvalStepSpec{
+		userStep(0, "First", env.approver1, func(s *approvalStepSpec) { s.escalateAction = models.ApprovalEscalationActionSkipStep }),
+		userStep(1, "Second", env.approver2, func(s *approvalStepSpec) { s.escalateAction = models.ApprovalEscalationActionAutoReject }),
+	}})
+	settingID := insertNotificationSetting(t, env.db, env.requestor)
+	if _, err := env.db.Exec(`INSERT INTO configuration_set_notification_settings (configuration_set_id, notification_setting_id) VALUES (?, ?)`, env.configurationSetID, settingID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.Exec(`INSERT INTO notification_event_rules
+		(notification_setting_id, event_type, is_enabled, custom_recipients, message_template)
+		VALUES (?, ?, true, ?, '{event.type}: {approval.step_instance}')`,
+		settingID, models.EventApprovalEscalated, fmt.Sprintf("[%d]", env.approver3)); err != nil {
+		t.Fatal(err)
+	}
+	manager := newDedupNotificationManager()
+	notifications := NewNotificationService(env.db, manager, nil, DefaultNotificationServiceConfig())
+	t.Cleanup(func() { _ = notifications.Close() })
+	coordinator := NewEventCoordinator(env.db)
+	coordinator.SetNotificationService(notifications)
+	env.approvalService.SetEventCoordinator(coordinator)
+
+	req, err := env.approvalService.RequestApproval(ctx, env.itemID, env.statusReviewID, env.statusOpenID, env.requestor)
+	if err != nil || req == nil || len(req.StepInstances) != 2 {
+		t.Fatalf("start approval = %+v, %v", req, err)
+	}
+	want := make(map[string]int)
+	for _, step := range req.StepInstances {
+		if err := env.approvalService.Escalate(ctx, step.ID, env.requestor, "Timed out"); err != nil {
+			t.Fatal(err)
+		}
+		want[fmt.Sprintf("approval.escalated: %d", step.ID)]++
+	}
+	if err := notifications.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]int)
+	for _, row := range manager.rows {
+		if row.UserID == env.approver3 {
+			got[row.Message]++
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("escalations = %v, want %v", got, want)
 	}
 }
 
@@ -1463,6 +1680,28 @@ func TestApproval_QuorumAllAndPercentRejection(t *testing.T) {
 }
 
 func TestApproval_DelegateRefreshAndEscalationReassign(t *testing.T) {
+	t.Run("all quorum counts an existing delegate once", func(t *testing.T) {
+		ctx := context.Background()
+		env := newApprovalTestEnv(t)
+		roleID := env.insertApprovalRole(env.approver1, env.approver2)
+		env.createApprovalSet(approvalSetSpec{steps: []approvalStepSpec{{
+			name: "All", quorumMode: models.ApprovalQuorumModeAll, source: models.ApprovalSourceRole, roleID: &roleID,
+		}}})
+		req, err := env.approvalService.RequestApproval(ctx, env.itemID, env.statusReviewID, env.statusOpenID, env.requestor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.approvalService.Delegate(ctx, req.ID, env.approver1, env.approver2, "handoff"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := env.approvalService.Decide(ctx, req.ID, env.approver1, models.ApprovalDecisionApprove, "", DecideOptions{}); err == nil {
+			t.Fatal("delegator could still vote")
+		}
+		if _, out, err := env.approvalService.Decide(ctx, req.ID, env.approver2, models.ApprovalDecisionApprove, "", DecideOptions{}); err != nil || out.Status != models.ApprovalRequestStatusApproved {
+			t.Fatalf("one vote from the sole distinct approver: request=%+v err=%v, want approved", out, err)
+		}
+	})
+
 	t.Run("delegate", func(t *testing.T) {
 		env := newApprovalTestEnv(t)
 		env.createApprovalSet(approvalSetSpec{steps: []approvalStepSpec{userStep(0, "First", env.approver1)}})

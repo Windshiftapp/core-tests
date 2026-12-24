@@ -20,6 +20,8 @@
     data-testid="filter-builder-stub"
     data-can-share={String(canShare)}
     data-save-mode={String(startInSaveMode)}
+    data-invalid={String(initialRows.some((row) => row.invalid === true))}
+    data-field-ids={initialRows.map((row) => row?.field?.id || '').join(',')}
   >
     <button type="button" data-testid="stub-apply" onclick={() => onApply(initialRows)}>apply</button>
     <button

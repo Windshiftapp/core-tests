@@ -189,3 +189,45 @@ func TestPortalUserBootstrapReturnsAnonymousSnapshotWithoutSession(t *testing.T)
 		t.Fatal("anonymous badge datasets must encode as empty arrays, not null")
 	}
 }
+
+// The bootstrap customer projection must carry the same preference fields as
+// /me so the profile hydrates from either response (WI-2342).
+func TestPortalUserBootstrapCarriesProfilePreferences(t *testing.T) {
+	handler, request := customerBootstrapRequest(t)
+	recorder := httptest.NewRecorder()
+	handler.GetUserBootstrap(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var response PortalUserBootstrapResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Customer["language"] != "de" || response.Customer["timezone"] != "Europe/Berlin" {
+		t.Fatalf("customer = %+v, want persisted language and timezone", response.Customer)
+	}
+}
+
+func customerBootstrapRequest(t *testing.T) (*PortalHandler, *http.Request) {
+	t.Helper()
+	db, channelID, _ := setupPortalBootstrapTest(t)
+
+	var customerID int
+	if err := db.QueryRowWrite(`
+		INSERT INTO portal_customers (name, email, language, timezone)
+		VALUES ('Ada', 'ada@example.test', 'de', 'Europe/Berlin') RETURNING id
+	`).Scan(&customerID); err != nil {
+		t.Fatalf("insert portal customer: %v", err)
+	}
+
+	handler := NewPortalHandler(db, nil, nil, nil, blobstore.Disabled())
+	request := httptest.NewRequest(http.MethodGet, "/api/portal/support/user-bootstrap", nil)
+	request.SetPathValue("slug", "support")
+	ctx := context.WithValue(request.Context(), middleware.ContextKeyPortalCustomerID, customerID)
+	ctx = context.WithValue(ctx, middleware.ContextKeyPortalSession, &auth.PortalSession{
+		PortalCustomerID: customerID,
+		ChannelID:        &channelID,
+		Customer:         &auth.PortalCustomer{ID: customerID, Name: "Ada", Email: "ada@example.test"},
+	})
+	return handler, request.WithContext(ctx)
+}

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { selectCalendarDate } from '../../test-support/calendar.js';
 
 vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key }));
 
@@ -9,7 +10,7 @@ afterEach(cleanup);
 
 async function startEditing(fieldKey = 'due_date') {
   await fireEvent.click(screen.getByTestId(`sidebar-date-${fieldKey.replaceAll('_', '-')}`));
-  return screen.findByTestId(`sidebar-date-${fieldKey.replaceAll('_', '-')}-input`);
+  return screen.findByTestId(`sidebar-date-${fieldKey.replaceAll('_', '-')}-input-calendar`);
 }
 
 describe('SidebarDateField', () => {
@@ -31,7 +32,7 @@ describe('SidebarDateField', () => {
 
     await fireEvent.click(field);
     expect(onStartEdit).toHaveBeenCalledOnce();
-    expect(await screen.findByTestId('sidebar-date-due-date-input')).toBeInTheDocument();
+    expect(await screen.findByTestId('sidebar-date-due-date-input-calendar')).toBeInTheDocument();
   });
 
   it('saves a changed value and closes the editor', async () => {
@@ -46,11 +47,11 @@ describe('SidebarDateField', () => {
       },
     });
 
-    const input = await startEditing('start_date');
-    await fireEvent.change(input, { target: { value: '2026-09-15' } });
+    await startEditing('start_date');
+    await selectCalendarDate('sidebar-date-start-date-input', '2026-09-15');
 
     expect(onSave).toHaveBeenCalledWith('2026-09-15');
-    expect(screen.queryByTestId('sidebar-date-start-date-input')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-date-start-date-input-calendar')).not.toBeInTheDocument();
   });
 
   it('saves a cleared value', async () => {
@@ -65,8 +66,8 @@ describe('SidebarDateField', () => {
       },
     });
 
-    const input = await startEditing('due_date');
-    await fireEvent.change(input, { target: { value: '' } });
+    await startEditing('due_date');
+    await fireEvent.click(screen.getByTestId('sidebar-date-due-date-input-footer-clear'));
 
     expect(onSave).toHaveBeenCalledWith(null);
   });
@@ -86,7 +87,7 @@ describe('SidebarDateField', () => {
     await fireEvent.click(document.body);
 
     expect(onCancel).toHaveBeenCalledOnce();
-    expect(screen.queryByTestId('sidebar-date-end-date-input')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-date-end-date-input-calendar')).not.toBeInTheDocument();
   });
 
   it('does not start editing when disabled', async () => {

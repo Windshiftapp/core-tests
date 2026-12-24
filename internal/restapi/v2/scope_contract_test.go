@@ -99,6 +99,7 @@ func TestV2RoutesDeclareDeliberateExposure(t *testing.T) {
 		wantScopes   []string
 	}{
 		{method: http.MethodGet, path: "/users/me", wantExposure: ExposureBoth, wantScopes: []string{"users:read"}},
+		{method: http.MethodGet, path: "/admin/diagnostics/proxy-trust", wantExposure: ExposureBoth, wantScopes: []string{"admin:operator-controls:read"}},
 		{method: http.MethodGet, path: "/admin/groups", wantExposure: ExposureSession},
 		{method: http.MethodPatch, path: "/admin/users/{user_id}", wantExposure: ExposureSession},
 		{method: http.MethodPost, path: "/asset-sets", wantExposure: ExposureSession},

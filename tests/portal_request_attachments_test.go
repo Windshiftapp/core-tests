@@ -212,7 +212,7 @@ func TestPortalRequestAttachments(t *testing.T) {
 }
 
 func TestPortalCustomerReplyNotifiesAssignee(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	workspaceID, _ := CreateTestWorkspace(t, server, "Portal Notify Workspace", shortKey("PNW"))

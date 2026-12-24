@@ -3,7 +3,12 @@ import { items } from '../api/items.js';
 import { collections } from '../api/collections.js';
 
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), backlog: vi.fn(), changes: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  list: vi.fn(),
+  backlog: vi.fn(),
+  changes: vi.fn(),
+  collection: vi.fn(async (id) => ({ id, name: 'Collection' })),
+}));
 vi.mock('../api/items.js', () => ({
   items: {
     getAll: mocks.list,
@@ -15,7 +20,7 @@ vi.mock('../api/items.js', () => ({
 
 vi.mock('../api/collections.js', () => ({
   collections: {
-        get: async () => ({ name: 'Collection' }),
+        get: mocks.collection,
         getBoardConfigurationBootstrap: async () => null,
       },
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
@@ -53,6 +58,27 @@ afterEach(() => {
 afterAll(() => collectionStore.destroy());
 
 describe('collection membership counts', () => {
+  it('fetches the total when a same-scope load supersedes the initial rows', async () => {
+    let releaseFirst;
+    let started;
+    const firstStarted = new Promise((resolve) => { started = resolve; });
+    mocks.list.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseFirst = () => resolve(response(80));
+      started();
+    }));
+    const first = collectionStore.load(null, 'overlapping-count', 'collection-list');
+    await firstStarted;
+    try {
+      await collectionStore.load(null, 'overlapping-count', 'collection-list');
+      await vi.waitFor(() => expect(collectionStore.collectionTotal).toBe(300));
+      expect(mocks.list.mock.calls.filter(([filters]) => filters.limit === 1)).toHaveLength(1);
+    } finally {
+      releaseFirst();
+      await first;
+    }
+    expect(collectionStore.collectionTotal).toBe(300);
+  });
+
   it.each(['board', 'list', 'tree', 'map', 'roadmap', 'backlog'])(
     'keeps the collection total separate from %s results',
     async (view) => {
@@ -133,9 +159,10 @@ describe('collection membership counts', () => {
     );
   });
 
-  it('refreshes totals after deletion of an unloaded item', async () => {
+  it('refreshes totals without reloading collection metadata when an unloaded item is deleted', async () => {
     await collectionStore.load(null, 'delete', 'collection-list');
     await vi.waitFor(() => expect(collectionStore.collectionTotal).toBe(300));
+    mocks.collection.mockClear();
 
     mocks.list.mockImplementation(async (filters) => response(filters.limit === 1 ? 299 : 79));
     mocks.changes.mockResolvedValue({
@@ -147,6 +174,7 @@ describe('collection membership counts', () => {
 
     await vi.waitFor(() => expect(collectionStore.collectionTotal).toBe(299));
     expect(collectionStore.itemsPagination.total_items).toBe(79);
+    expect(mocks.collection).not.toHaveBeenCalled();
   });
 
   it('retains the total when a delta removes an unrelated item', async () => {

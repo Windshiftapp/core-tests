@@ -18,6 +18,9 @@ vi.mock('../router.js', async () => {
 });
 
 const apiMocks = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn() }));
+vi.mock('../stores/workspacePermissions.svelte.js', () => ({
+  workspacePermissions: { canEdit: (id) => id === 20 },
+}));
 vi.mock('../api/items.js', () => ({
   items: { get: apiMocks.get, update: apiMocks.update },
 }));
@@ -38,6 +41,7 @@ import MobileItemEditPage from './MobileItemEditPage.svelte';
 
 const ITEM = {
   id: 5,
+  workspace_id: 20,
   workspace_key: 'WI',
   workspace_item_number: 5,
   title: 'Original',

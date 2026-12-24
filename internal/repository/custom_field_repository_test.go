@@ -1,10 +1,15 @@
 package repository
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
+	"windshift/internal/cql"
+	"windshift/internal/models"
 	"windshift/internal/testutils"
 )
 
@@ -67,5 +72,56 @@ func assertRowCustomFields(t *testing.T, repo *CustomFieldRepository, itemID int
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("custom fields = %v, want %v", got, want)
+	}
+}
+
+// TestCQLCustomFieldMapKeepsEveryIDForDuplicateNames pins that the generator's
+// custom-field catalog indexes every definition by id. Two live fields may share
+// a name, and deleting one must invalidate only its own cfid_<id>.
+func TestCQLCustomFieldMapKeepsEveryIDForDuplicateNames(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	db := tdb.GetDatabase()
+
+	repo := NewCustomFieldRepository(db)
+	now := time.Now().UTC()
+	firstID, err := repo.Create(&models.CustomFieldDefinition{Name: "Risk", FieldType: "text"}, now)
+	if err != nil {
+		t.Fatalf("create first Risk: %v", err)
+	}
+	secondID, err := repo.Create(&models.CustomFieldDefinition{Name: "Risk", FieldType: "text"}, now)
+	if err != nil {
+		t.Fatalf("create second Risk: %v", err)
+	}
+
+	itemRepo := NewItemRepository(db)
+	cfMap, err := itemRepo.GetCQLCustomFieldMapContext(context.Background())
+	if err != nil {
+		t.Fatalf("build custom field map: %v", err)
+	}
+
+	compile := func(id int64) error {
+		_, _, err := cql.NewEvaluator(nil, cfMap, "sqlite").EvaluateToSQL(fmt.Sprintf("cfid_%d = \"high\"", id))
+		return err
+	}
+	if err := compile(firstID); err != nil {
+		t.Fatalf("first live id should compile: %v", err)
+	}
+	if err := compile(secondID); err != nil {
+		t.Fatalf("second live id should compile: %v", err)
+	}
+
+	if err := repo.Delete(int(firstID)); err != nil {
+		t.Fatalf("delete first Risk: %v", err)
+	}
+	cfMap, err = itemRepo.GetCQLCustomFieldMapContext(context.Background())
+	if err != nil {
+		t.Fatalf("rebuild custom field map: %v", err)
+	}
+	if err := compile(firstID); err == nil {
+		t.Fatalf("deleted id %d should not compile", firstID)
+	}
+	if err := compile(secondID); err != nil {
+		t.Fatalf("surviving id %d should still compile: %v", secondID, err)
 	}
 }

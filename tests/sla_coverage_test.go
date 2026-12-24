@@ -14,7 +14,7 @@ import (
 // state, the compliance report, and the config-time preview compare the SLA's
 // scheduling calendar against the bound team's service hours.
 func TestSLACoverageBlocks(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "SLA Coverage Workspace", shortKey("SCW"))
 

@@ -91,8 +91,17 @@ test.describe('Chat live-reload of work item detail', () => {
     // not on the 30s poll.
     await expect(page.getByTestId('item-title-edit')).toContainText(originalTitle);
 
+    // Opening the panel starts a conversation asynchronously, which disables
+    // the textarea while it loads and discards anything typed in the meantime.
+    // Wait for that load to settle before filling so the draft survives.
+    const conversationStarted = page.waitForResponse((response) =>
+      response.url().includes('/api/ai/sessions/general')
+    );
     await page.locator('#chat-toggle-button').click();
+    await conversationStarted;
+    await expect(page.getByTestId('chat-input')).toBeEnabled();
     await page.getByTestId('chat-input').fill('Refresh the item');
+    await expect(page.getByTestId('chat-input')).toHaveValue('Refresh the item');
     await page.getByTestId('chat-send').click();
 
     await expect(page.getByTestId('item-title-edit')).toContainText(updatedTitle, {

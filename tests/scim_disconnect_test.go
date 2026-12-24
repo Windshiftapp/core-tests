@@ -14,7 +14,7 @@ import (
 // released users must be manageable through the normal admin surfaces that
 // previously refused them.
 func TestSCIM_Disconnect(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	scimToken := CreateSCIMToken(t, server, "Disconnect Test Token")

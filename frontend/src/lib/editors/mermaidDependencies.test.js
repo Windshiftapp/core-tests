@@ -1,3 +1,5 @@
+import { parseMermaidToExcalidraw } from '@excalidraw/mermaid-to-excalidraw';
+import mermaid from 'mermaid';
 import { describe, expect, it } from 'vitest';
 import { parseMermaidToExcalidrawElements } from './mermaidConversion.js';
 
@@ -44,9 +46,8 @@ async function withMermaidDomStubs(fn) {
 }
 
 describe('Mermaid dependency alignment', () => {
-  it('renders ordinary diagrams while strict mode neutralizes executable label markup', async () => {
+  it('renders ordinary flowcharts', async () => {
     await withMermaidDomStubs(async () => {
-      const { default: mermaid } = await import('mermaid');
       mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
 
       const flowchart = await mermaid.render(
@@ -55,7 +56,12 @@ describe('Mermaid dependency alignment', () => {
       );
       expect(flowchart.svg).toContain('Hello');
       expect(flowchart.svg).toContain('World');
+    });
+  });
 
+  it('neutralizes executable label markup in strict mode', async () => {
+    await withMermaidDomStubs(async () => {
+      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
       const sequence = await mermaid.render(
         'mermaid-security-probe',
         'sequenceDiagram\nA->>B: <img src=x onerror=alert(1)>'
@@ -65,8 +71,11 @@ describe('Mermaid dependency alignment', () => {
 
       expect(host.querySelectorAll('script, [onerror], [onclick]')).toHaveLength(0);
       expect(host.querySelectorAll('img')).toHaveLength(0);
+    });
+  });
 
-      const { parseMermaidToExcalidraw } = await import('@excalidraw/mermaid-to-excalidraw');
+  it('converts ordinary flowcharts with the upstream converter', async () => {
+    await withMermaidDomStubs(async () => {
       const excalidrawScene = await parseMermaidToExcalidraw('flowchart TD\nA[Hello] --> B[World]');
       expect(excalidrawScene.elements.length).toBeGreaterThan(0);
     });

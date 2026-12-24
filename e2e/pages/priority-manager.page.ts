@@ -129,7 +129,7 @@ export class PriorityManagerPage {
     await this.page.waitForSelector(this.modal, { timeout: 5000 });
 
     if (newData.name !== undefined) {
-      await this.page.getByTestId(/^localized-object-name-/).fill(newData.name);
+      await this.page.getByTestId('localized-object-name-en').fill(newData.name);
     }
 
     if (newData.description !== undefined) {

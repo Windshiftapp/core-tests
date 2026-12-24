@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 	"testing"
 
 	"windshift/internal/jira"
@@ -43,7 +43,7 @@ func TestCompleteIssueCommentsPreservesFetchedPagesAndReportsIncomplete(t *testi
 			Key: "APP-1",
 			Fields: jira.JiraIssueFields{
 				Comment: &jira.JiraCommentContainer{
-					Comments:   []jira.JiraComment{comment("c1")},
+					Comments:   []jira.JiraComment{comment("c3")},
 					Total:      3,
 					MaxResults: 1,
 				},
@@ -67,24 +67,24 @@ func TestCompleteIssueCommentsPreservesFetchedPagesAndReportsIncomplete(t *testi
 		{
 			name: "later-page failure preserves earlier pages",
 			pages: func(startAt int) (*jira.JiraCommentContainer, error) {
-				if startAt == 1 {
-					return &jira.JiraCommentContainer{Comments: []jira.JiraComment{comment("c2")}, Total: 3}, nil
+				if startAt == 0 {
+					return &jira.JiraCommentContainer{Comments: []jira.JiraComment{comment("c1")}, Total: 3}, nil
 				}
 				return nil, errors.New("comments page unavailable")
 			},
 			wantErr:      true,
-			wantComments: []string{"c1", "c2"},
+			wantComments: []string{"c1", "c3"},
 		},
 		{
 			name: "premature empty page preserves earlier pages",
 			pages: func(startAt int) (*jira.JiraCommentContainer, error) {
-				if startAt == 1 {
-					return &jira.JiraCommentContainer{Comments: []jira.JiraComment{comment("c2")}, Total: 3}, nil
+				if startAt == 0 {
+					return &jira.JiraCommentContainer{Comments: []jira.JiraComment{comment("c1")}, Total: 3}, nil
 				}
 				return &jira.JiraCommentContainer{}, nil
 			},
 			wantErr:      true,
-			wantComments: []string{"c1", "c2"},
+			wantComments: []string{"c1", "c3"},
 		},
 	}
 
@@ -103,7 +103,7 @@ func TestCompleteIssueCommentsPreservesFetchedPagesAndReportsIncomplete(t *testi
 			for _, c := range issue.Fields.Comment.Comments {
 				got = append(got, c.ID)
 			}
-			if strings.Join(got, ",") != strings.Join(tt.wantComments, ",") {
+			if !slices.Equal(got, tt.wantComments) {
 				t.Fatalf("comments = %v, want %v", got, tt.wantComments)
 			}
 		})
@@ -118,8 +118,8 @@ func TestCompleteIssueWorklogsPreservesFetchedPagesAndReportsIncomplete(t *testi
 			Key: "APP-1",
 			Fields: jira.JiraIssueFields{
 				Worklog: &jira.JiraWorklogContainer{
-					Worklogs:   []jira.JiraWorklog{worklog("w1")},
-					Total:      2,
+					Worklogs:   []jira.JiraWorklog{worklog("w3")},
+					Total:      3,
 					MaxResults: 1,
 				},
 			},
@@ -129,30 +129,36 @@ func TestCompleteIssueWorklogsPreservesFetchedPagesAndReportsIncomplete(t *testi
 	t.Run("later-page failure preserves earlier pages", func(t *testing.T) {
 		t.Parallel()
 		issue := newIssue()
-		client := &fakeJiraSubresourceClient{getWorklogs: func(int) (*jira.JiraWorklogContainer, error) {
+		client := &fakeJiraSubresourceClient{getWorklogs: func(startAt int) (*jira.JiraWorklogContainer, error) {
+			if startAt == 0 {
+				return &jira.JiraWorklogContainer{Worklogs: []jira.JiraWorklog{worklog("w1")}, Total: 3}, nil
+			}
 			return nil, errors.New("worklogs page unavailable")
 		}}
 		handler := &JiraImportHandler{}
 		if err := handler.completeIssueWorklogs(t.Context(), issue, client); err == nil {
 			t.Fatal("completeIssueWorklogs() error = nil, want later-page failure")
 		}
-		if len(issue.Fields.Worklog.Worklogs) != 1 || issue.Fields.Worklog.Worklogs[0].ID != "w1" {
-			t.Fatalf("worklogs = %#v, want the embedded page preserved", issue.Fields.Worklog.Worklogs)
+		rows := issue.Fields.Worklog.Worklogs
+		if len(rows) != 2 || rows[0].ID != "w1" || rows[1].ID != "w3" {
+			t.Fatalf("worklogs = %#v, want the fetched and embedded rows", rows)
 		}
 	})
 
 	t.Run("successful pagination keeps every page", func(t *testing.T) {
 		t.Parallel()
 		issue := newIssue()
-		client := &fakeJiraSubresourceClient{getWorklogs: func(int) (*jira.JiraWorklogContainer, error) {
-			return &jira.JiraWorklogContainer{Worklogs: []jira.JiraWorklog{worklog("w2")}, Total: 2}, nil
+		client := &fakeJiraSubresourceClient{getWorklogs: func(startAt int) (*jira.JiraWorklogContainer, error) {
+			rows := []jira.JiraWorklog{worklog("w1"), worklog("w2"), worklog("w3")}
+			return &jira.JiraWorklogContainer{Worklogs: rows[startAt : startAt+1], Total: len(rows)}, nil
 		}}
 		handler := &JiraImportHandler{}
 		if err := handler.completeIssueWorklogs(t.Context(), issue, client); err != nil {
 			t.Fatalf("completeIssueWorklogs() error = %v", err)
 		}
-		if len(issue.Fields.Worklog.Worklogs) != 2 {
-			t.Fatalf("worklogs = %#v, want 2", issue.Fields.Worklog.Worklogs)
+		rows := issue.Fields.Worklog.Worklogs
+		if len(rows) != 3 || rows[0].ID != "w1" || rows[1].ID != "w2" || rows[2].ID != "w3" {
+			t.Fatalf("worklogs = %#v, want w1, w2, w3", rows)
 		}
 	})
 }

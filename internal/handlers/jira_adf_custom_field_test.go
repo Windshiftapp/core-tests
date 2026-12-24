@@ -82,12 +82,12 @@ func TestExtractCustomFieldValueRendersADFTextareaAsMarkdown(t *testing.T) {
 			wantOK: false,
 		},
 		{
-			name:      "explicit PreserveRaw keeps JSON",
-			value:     adfRichTextDoc(),
-			preserve:  true,
-			wantOK:    true,
-			wantHas:   []string{`"type":"doc"`},
-			wantNot:   []string{"**notes**"},
+			name:     "explicit PreserveRaw keeps JSON",
+			value:    adfRichTextDoc(),
+			preserve: true,
+			wantOK:   true,
+			wantHas:  []string{`"type":"doc"`},
+			wantNot:  []string{"**notes**"},
 		},
 		{
 			name:      "non-ADF option object still uses its label",
@@ -132,5 +132,33 @@ func TestExtractCustomFieldValueRendersADFTextareaAsMarkdown(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// WI-2269: richtext is the native mapping for Jira textarea fields, so an ADF
+// document must render as Markdown there too.
+func TestExtractCustomFieldValueRendersADFRichTextAsMarkdown(t *testing.T) {
+	t.Parallel()
+
+	fields := &jira.JiraIssueFields{CustomFields: map[string]any{"customfield_rich": adfRichTextDoc()}}
+	got, ok := extractCustomFieldValueWithOptions(CustomFieldMapping{
+		JiraID:        "customfield_rich",
+		WindshiftType: "richtext",
+		Action:        "create",
+	}, fields, nil, nil, nil)
+	if !ok {
+		t.Fatal("ADF document was not resolved for a richtext mapping")
+	}
+	s, isString := got.(string)
+	if !isString {
+		t.Fatalf("value = %#v, want a string", got)
+	}
+	for _, want := range []string{"Deployment", "**notes**", "step one"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("value = %q, want to contain %q", s, want)
+		}
+	}
+	if strings.Contains(s, `"type":"doc"`) {
+		t.Errorf("value = %q leaked the ADF document JSON", s)
 	}
 }

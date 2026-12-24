@@ -1,18 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { items } from '../../api/items.js';
 import { collections } from '../../api/collections.js';
-
-
+import { items } from '../../api/items.js';
 
 vi.mock('../../api/items.js', () => ({
   items: { getAll: vi.fn(), getBacklog: vi.fn() },
-}))
+}));
 
 vi.mock('../../api/collections.js', () => ({
   collections: { get: vi.fn() },
   collectionCategories: { getAll: vi.fn().mockResolvedValue([]) },
 }));
-
 
 const {
   fetchCollectionItems,
@@ -27,6 +24,45 @@ const {
 beforeEach(() => {
   vi.resetAllMocks();
   collections.get.mockResolvedValue({ name: 'Everything', ql_query: '' });
+});
+
+describe('failed collection metadata', () => {
+  it('rejects foreign preloaded metadata but keeps a global collection query workspace-independent', async () => {
+    collections.get.mockResolvedValue({ id: 9, name: 'Global', workspace_id: null });
+    items.getAll.mockResolvedValue({
+      data: [
+        { id: 1, workspace_id: 4 },
+        { id: 2, workspace_id: 5 },
+      ],
+    });
+    const result = await fetchCollectionItems(null, 9, {
+      collection: { id: 8, name: 'Foreign' },
+      page: 2,
+    });
+    expect(result.collectionName).toBe('Global');
+    expect(result.items.map((item) => item.workspace_id)).toEqual([4, 5]);
+    expect(collections.get).toHaveBeenCalledWith('9', {});
+    expect(items.getAll).toHaveBeenCalledExactlyOnceWith(
+      { collection_id: 9, page: 2, omit_descriptions: true, include_watermark: true },
+      {}
+    );
+  });
+  it('keeps the item query collection-scoped instead of falling back to workspace rows', async () => {
+    collections.get.mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
+    const denial = Object.assign(new Error('Not found'), { status: 404, code: 'not_found' });
+    items.getAll.mockRejectedValue(denial);
+    await expect(fetchCollectionItems(4, 9, { page: 1, limit: 50 })).rejects.toBe(denial);
+    expect(items.getAll).toHaveBeenCalledWith(
+      {
+        collection_id: 9,
+        page: 1,
+        limit: 50,
+        omit_descriptions: true,
+        include_watermark: true,
+      },
+      {}
+    );
+  });
 });
 
 describe('canConfigureListColumns', () => {
@@ -95,17 +131,16 @@ describe('buildCollectionAssociationUpdate', () => {
   it('omits public-sharing fields so association does not require publishing permission', () => {
     const payload = buildCollectionAssociationUpdate({
       collection,
-      qlQuery: 'status_id = 1',
-      filterState: null,
       workspaceId: 3,
     });
     expect(payload).not.toHaveProperty('is_public');
     expect(payload).not.toHaveProperty('public_slug');
+    // The query is omitted: a merge-patch leaves the stored predicate untouched.
+    expect(payload).not.toHaveProperty('ql_query');
+    expect(payload).not.toHaveProperty('filter_state');
     expect(payload).toEqual({
       name: 'Scoped',
       description: 'Desc',
-      ql_query: 'status_id = 1',
-      filter_state: null,
       workspace_id: 3,
       category_id: null,
       is_private: true,
@@ -115,8 +150,6 @@ describe('buildCollectionAssociationUpdate', () => {
   it('preserves the category when moving back to the global scope', () => {
     const payload = buildCollectionAssociationUpdate({
       collection,
-      qlQuery: 'status_id = 1',
-      filterState: null,
       workspaceId: null,
     });
     expect(payload.workspace_id).toBeNull();
@@ -158,10 +191,7 @@ describe('resolveCreatedItemMembership', () => {
     items.getAll.mockResolvedValue({ data: [] });
 
     await expect(
-      resolveCreatedItemMembership(
-        { id: 5, workspace_id: 1 },
-        { workspaceId: 1, collectionId: 9 }
-      )
+      resolveCreatedItemMembership({ id: 5, workspace_id: 1 }, { workspaceId: 1, collectionId: 9 })
     ).resolves.toBe('nonmember');
     expect(items.getAll).toHaveBeenCalledWith({ collection_id: 9, id: 5 });
   });
@@ -186,10 +216,7 @@ describe('resolveCreatedItemMembership', () => {
     items.getAll.mockRejectedValue(new Error('offline'));
 
     await expect(
-      resolveCreatedItemMembership(
-        { id: 5, workspace_id: 1 },
-        { workspaceId: 1, collectionId: 9 }
-      )
+      resolveCreatedItemMembership({ id: 5, workspace_id: 1 }, { workspaceId: 1, collectionId: 9 })
     ).resolves.toBe('unknown');
   });
 });

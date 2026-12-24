@@ -175,11 +175,8 @@ go test -v -timeout 5m
 3. **TestMiniStressTest** (`stress_test_mini_test.go`) - Lightweight stress test
 4. **TestSimpleRankingTest** (`simple_rank_test.go`) - Basic ranking operations
 5. **TestQuickRankingTest** (`quick_rank_test.go`) - Quick ranking validation
-6. **TestRankingDemo** (`ranking_demo_test.go`) - Ranking demonstration
 
 ## Test Coverage Summary
-
-**Total:** 39 test functions across multiple test files
 
 ### Core API Tests
 - ✅ TestWorkspaceOperations (5 subtests)
@@ -216,7 +213,6 @@ go test -v -timeout 5m
 - ✅ TestMiniStressTest
 - ✅ TestSimpleRankingTest
 - ✅ TestQuickRankingTest
-- ✅ TestRankingDemo
 
 ## Writing New Tests
 

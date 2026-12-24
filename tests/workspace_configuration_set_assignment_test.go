@@ -156,3 +156,34 @@ func TestWorkspaceConfigurationSetAssignment(t *testing.T) {
 		}
 	})
 }
+
+func TestConfigurationSetMigrationAnalysisRequiresWorkspaceAdmin(t *testing.T) {
+	server, cleanup := StartTestServer(t, GetDBType())
+	defer cleanup()
+
+	CreateBearerToken(t, server)
+	allowedWorkspaceID, _ := CreateTestWorkspace(t, server, "Migration Analysis Allowed", shortKey("MAA"))
+	otherWorkspaceID, _ := CreateTestWorkspace(t, server, "Migration Analysis Other", shortKey("MAO"))
+	userID, username, password := CreateTestUserWithCredentials(t, server, "migration_analysis_admin", "migration-analysis@test.local")
+	AssignWorkspaceRole(t, server, userID, allowedWorkspaceID, "Administrator")
+	userToken := CreateBearerTokenForUser(t, server, username, password)
+
+	createResp := MakeBearerRequest(t, server, http.MethodPost, "/rest/api/v2/configuration-sets", map[string]interface{}{
+		"name": "Migration Analysis Access Set",
+	})
+	defer createResp.Body.Close()
+	AssertStatusCode(t, createResp, http.StatusCreated)
+	var created struct {
+		Data struct {
+			ConfigurationSet struct {
+				ID int `json:"id"`
+			} `json:"configuration_set"`
+		} `json:"data"`
+	}
+	DecodeJSON(t, createResp, &created)
+
+	resp := MakeAuthRequestWithToken(t, server, userToken, http.MethodGet,
+		fmt.Sprintf("/configuration-sets/%d/analyze-comprehensive-migration?workspace_id=%d", created.Data.ConfigurationSet.ID, otherWorkspaceID), nil)
+	defer resp.Body.Close()
+	AssertStatusCode(t, resp, http.StatusNotFound)
+}

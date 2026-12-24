@@ -1,4 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
+import { toStore } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('../sla/slaState.js', () => ({
@@ -9,6 +11,7 @@ vi.mock('../sla/slaState.js', () => ({
 
 import { getItemSLA, getSLAThresholds } from '../sla/slaState.js';
 import BoardItemCard from './BoardItemCard.svelte';
+import { createBoardCardRegistry } from './boardCardRegistry.js';
 
 function flushEffects() {
   return new Promise((resolve) => queueMicrotask(resolve));
@@ -160,46 +163,85 @@ describe('BoardItemCard viewport gating', () => {
     expect(getSLAThresholds).not.toHaveBeenCalled();
   });
 
-  test('reports intersection changes once and disconnects on unmount', async () => {
+  test('shares one observer and publishes a single visibility update per batch', async ({
+    onTestFinished,
+  }) => {
     let callback;
-    let disconnected = false;
+    const observers = new Set();
+    const disconnect = vi.fn();
+    const unobserve = vi.fn();
     let options;
     const observed = [];
     class FakeIntersectionObserver {
+      unobserve = unobserve;
+      disconnect = disconnect;
+
       constructor(next, nextOptions) {
         callback = next;
         options = nextOptions;
       }
       observe(element) {
+        observers.add(this);
         observed.push(element);
-      }
-      disconnect() {
-        disconnected = true;
       }
     }
     vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
-    const onvisibilitychange = vi.fn();
+    const cards = createBoardCardRegistry();
+    const update = vi.fn();
+    const unsubscribe = toStore(() => [...cards.visibleIds]).subscribe(update);
+    onTestFinished(unsubscribe);
 
     const { unmount } = render(BoardItemCard, {
-      props: { item, visible: true, onvisibilitychange },
+      props: { item, registerElement: cards.register },
+    });
+    render(BoardItemCard, {
+      props: { item: { ...item, id: 43 }, registerElement: cards.register },
     });
     await flushEffects();
 
     const element = screen.getByTestId('board-item-42');
-    expect(observed).toEqual([element]);
+    const second = screen.getByTestId('board-item-43');
+    expect(observed).toEqual([element, second]);
+    expect(observers.size).toBe(1);
     expect(options).toEqual({ rootMargin: '200px', threshold: 0 });
 
-    callback([{ target: element, isIntersecting: true }]);
-    callback([{ target: element, isIntersecting: true }]);
-    expect(onvisibilitychange).toHaveBeenCalledTimes(1);
-    expect(onvisibilitychange).toHaveBeenCalledWith(42, true);
-
-    callback([{ target: element, isIntersecting: false }]);
-    expect(onvisibilitychange).toHaveBeenCalledTimes(2);
-    expect(onvisibilitychange).toHaveBeenLastCalledWith(42, false);
+    update.mockClear();
+    callback([
+      { target: element, isIntersecting: true },
+      { target: second, isIntersecting: true },
+    ]);
+    flushSync();
+    callback([{ target: second, isIntersecting: true }]);
+    flushSync();
+    expect(update.mock.calls).toEqual([[[42, 43]]]);
 
     unmount();
-    expect(disconnected).toBe(true);
+    expect(unobserve).toHaveBeenCalledWith(element);
+    expect(disconnect).not.toHaveBeenCalled();
+    expect([...cards.visibleIds]).toEqual([43]);
+    callback([
+      { target: element, isIntersecting: true },
+      { target: second, isIntersecting: false },
+    ]);
+    expect(cards.visibleIds.size).toBe(0);
+    expect(cards.get(43)).toBe(second);
+    cards.destroy();
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  test('keeps a moved card registered when its old lane unmounts without observer support', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const cards = createBoardCardRegistry();
+    const first = cards.register(document.createElement('div'), item.id);
+    const replacement = document.createElement('div');
+    const second = cards.register(replacement, item.id);
+    first.destroy();
+    expect(cards.get(item.id)).toBe(replacement);
+    expect([...cards.visibleIds]).toEqual([item.id]);
+    second.destroy();
+    expect(cards.get(item.id)).toBeUndefined();
+    expect(cards.visibleIds.size).toBe(0);
+    cards.destroy();
   });
 });
 
@@ -295,5 +337,138 @@ describe('BoardItemCard selection mode', () => {
 
     expect(onopen).toHaveBeenCalledTimes(1);
     expect(onselect).not.toHaveBeenCalled();
+  });
+});
+
+describe('BoardItemCard action menu trigger', () => {
+  const item = {
+    id: 42,
+    workspace_key: 'WIND',
+    workspace_item_number: 42,
+    title: 'Card with action menu',
+  };
+
+  test('does not open the card when the move menu trigger is clicked', async () => {
+    const onopen = vi.fn();
+    render(BoardItemCard, { props: { item, onopen } });
+
+    await fireEvent.click(screen.getByTestId('board-card-move-menu-42'));
+
+    expect(onopen).not.toHaveBeenCalled();
+  });
+
+  test('does not toggle selection when the move menu trigger is clicked in selection mode', async () => {
+    const onselect = vi.fn();
+    render(BoardItemCard, { props: { item, onselect, selectionMode: true } });
+
+    await fireEvent.click(screen.getByTestId('board-card-move-menu-42'));
+
+    expect(onselect).not.toHaveBeenCalled();
+  });
+});
+
+describe('BoardItemCard user field avatars', () => {
+  const users = [
+    { id: 1, first_name: 'Black', last_name: 'Jack', username: 'blackjack', avatar_url: null },
+    { id: 2, first_name: 'Bob', last_name: 'Smith', username: 'bob', avatar_url: null },
+    { id: 3, first_name: 'Cara', last_name: 'Jones', username: 'cara', avatar_url: null },
+    { id: 4, first_name: 'Dana', last_name: 'Lee', username: 'dana', avatar_url: null },
+  ];
+  const reviewers = { id: 5, name: 'Reviewers', field_type: 'multi_user' };
+
+  function userCardField(displayMode) {
+    return {
+      field_identifier: 'custom_field_5',
+      field_type: 'custom',
+      display_order: 0,
+      display_mode: displayMode,
+    };
+  }
+
+  function renderCard({ displayMode = 'avatar', assigneeId = null, userIds = [] } = {}) {
+    return render(BoardItemCard, {
+      props: {
+        item: {
+          id: 42,
+          workspace_key: 'WIND',
+          workspace_item_number: 42,
+          title: 'User field card',
+          assignee_id: assigneeId,
+          custom_field_values: {
+            5: userIds.map((id) => ({
+              id,
+              name: users.find((user) => user.id === id)?.first_name,
+            })),
+          },
+        },
+        cardFields: [userCardField(displayMode)],
+        customFieldDefinitions: [reviewers],
+        users,
+      },
+    });
+  }
+
+  test('renders user-field users as footer avatars instead of a text chip', () => {
+    renderCard({ assigneeId: 1, userIds: [2] });
+
+    const group = screen.getByTestId('board-card-avatars-42');
+    expect(within(group).getByTitle('Black Jack')).toBeInTheDocument();
+    expect(within(group).getByTitle('Bob Smith')).toBeInTheDocument();
+    expect(screen.queryByText('Bob Smith')).not.toBeInTheDocument();
+  });
+
+  test('keeps text labels when the field display mode is text', () => {
+    renderCard({ displayMode: 'text', assigneeId: 1, userIds: [2] });
+
+    expect(screen.getByText('Bob Smith')).toBeInTheDocument();
+    const group = screen.getByTestId('board-card-avatars-42');
+    expect(within(group).queryByTitle('Bob Smith')).not.toBeInTheDocument();
+  });
+
+  test('does not duplicate a user who is both assignee and in the user field', () => {
+    renderCard({ assigneeId: 1, userIds: [1, 2] });
+
+    const group = screen.getByTestId('board-card-avatars-42');
+    expect(within(group).getAllByTitle('Black Jack')).toHaveLength(1);
+    expect(within(group).getByTitle('Bob Smith')).toBeInTheDocument();
+    expect(group.children).toHaveLength(2);
+  });
+
+  test('caps the avatar group and shows how many more users are assigned', () => {
+    renderCard({ assigneeId: 1, userIds: [2, 3, 4] });
+
+    const group = screen.getByTestId('board-card-avatars-42');
+    expect(group.children).toHaveLength(4);
+    expect(screen.getByTestId('board-card-avatar-overflow-42')).toHaveTextContent('+1');
+    expect(screen.getByTestId('board-card-avatar-overflow-42')).toHaveAttribute(
+      'title',
+      'Dana Lee'
+    );
+  });
+
+  test('keeps distinct accounts that share a display name', () => {
+    const sameNameUsers = [
+      { id: 1, first_name: 'Alex', last_name: 'Lee', username: 'alex.one' },
+      { id: 6, first_name: 'Alex', last_name: 'Lee', username: 'alex.two' },
+    ];
+    render(BoardItemCard, {
+      props: {
+        item: {
+          id: 7,
+          workspace_key: 'WIND',
+          workspace_item_number: 7,
+          title: 'Same-name card',
+          assignee_id: 1,
+          custom_field_values: { 5: [{ id: 6, name: 'Alex Lee' }] },
+        },
+        cardFields: [userCardField('avatar')],
+        customFieldDefinitions: [reviewers],
+        users: sameNameUsers,
+      },
+    });
+
+    const group = screen.getByTestId('board-card-avatars-7');
+    expect(group.children).toHaveLength(2);
+    expect(within(group).getAllByTitle('Alex Lee')).toHaveLength(2);
   });
 });

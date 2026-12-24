@@ -13,7 +13,7 @@ import (
 // API-created personal workspace's key directly in the database. The legacy
 // dashed shape is exactly the state under test.
 func TestItemV2GetByKeyResolvesLegacyDashedWorkspaceKey(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

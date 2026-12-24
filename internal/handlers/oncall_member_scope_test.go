@@ -92,6 +92,67 @@ func (f *onCallMemberScopeFixture) createOverrideRequest(t *testing.T, userID, o
 	return testutils.WithAuthContext(req, testutils.TestUserWithID(f.managerID))
 }
 
+func TestOnCallLayerMutationsRejectCrossSchedule(t *testing.T) {
+	t.Parallel()
+	f := newOnCallMemberScopeFixture(t)
+	repo := f.handler.onCallRepo
+	teamID, err := f.handler.teamRepo.Create("Other team", "", "", "", "", f.outsiderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduleID, err := repo.CreateSchedule(teamID, "Other schedule", "", "UTC", f.outsiderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignID, err := repo.AddLayer(scheduleID, "Other layer", 1, "daily", 1, "00:00", "2026-01-01", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetLayerMembers(scheduleID, foreignID, []int{f.outsiderID}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, method, suffix string
+		handler              testutils.TestHandler
+		body                 any
+		success              int
+	}{
+		{"update", http.MethodPut, "", f.handler.UpdateLayer, map[string]any{
+			"name": "Changed", "priority": 2, "rotation_type": "daily", "rotation_interval_days": 1,
+			"handoff_time": "09:00", "start_date": "2026-01-01",
+		}, http.StatusOK},
+		{"replace members", http.MethodPut, "/members", f.handler.SetLayerMembers,
+			map[string]any{"user_ids": []int{f.memberID}}, http.StatusOK},
+		{"delete", http.MethodDelete, "", f.handler.DeleteLayer, nil, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := func(layerID int) *http.Request {
+				path := fmt.Sprintf("/api/on-call/schedules/%d/layers/%d%s", f.scheduleID, layerID, tc.suffix)
+				req := testutils.CreateJSONRequest(t, tc.method, path, tc.body)
+				req.SetPathValue("scheduleId", fmt.Sprint(f.scheduleID))
+				req.SetPathValue("layerId", fmt.Sprint(layerID))
+				return testutils.WithAuthContext(req, testutils.TestUserWithID(f.managerID))
+			}
+			testutils.ExecuteRequest(t, tc.handler, request(foreignID)).AssertStatusCode(http.StatusNotFound)
+			layer, err := repo.GetLayerByID(foreignID)
+			if err != nil || layer.Name != "Other layer" || layer.ScheduleID != scheduleID {
+				t.Fatalf("foreign layer = %+v, err = %v", layer, err)
+			}
+			members, err := repo.GetLayerMembers(foreignID)
+			if err != nil || len(members) != 1 || members[0].UserID != f.outsiderID {
+				t.Fatalf("foreign members = %+v, err = %v", members, err)
+			}
+
+			localID, err := repo.AddLayer(f.scheduleID, "Local", 1, "daily", 1, "00:00", "2026-01-01", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			testutils.ExecuteRequest(t, tc.handler, request(localID)).AssertStatusCode(tc.success)
+		})
+	}
+}
+
 func TestSetLayerMembersRejectsUserOutsideTeam(t *testing.T) {
 	f := newOnCallMemberScopeFixture(t)
 

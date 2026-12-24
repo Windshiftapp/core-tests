@@ -4,6 +4,7 @@ import {
 } from "../fixtures/api-helpers";
 import { expect, test } from "../fixtures/context-path";
 import { generateWorkspace } from "../fixtures/test-data";
+import { selectCreateWorkspace } from "../helpers/mobile-workspace";
 
 test.describe("Browser mutation, bootstrap, and offline recovery (WI-699)", () => {
 	test("failed item save retains input and writes exactly once on retry", async ({
@@ -214,8 +215,13 @@ test.describe("Browser mutation, bootstrap, and offline recovery (WI-699)", () =
 	test("mobile offline retry preserves route and unsent create input", async ({
 		context,
 		page,
+		request,
 	}) => {
 		const stamp = Date.now();
+		const workspace = await createWorkspaceViaAPI(
+			request,
+			generateWorkspace(`mobile-offline-${stamp}`),
+		);
 		const title = `Offline mobile item ${stamp}`;
 		const description = `Draft survives offline ${stamp}`;
 		let successfulCreates = 0;
@@ -239,10 +245,7 @@ test.describe("Browser mutation, bootstrap, and offline recovery (WI-699)", () =
 		await page.getByTestId("mobile-create-fab").click();
 		await expect(page.getByTestId("mobile-create-page")).toBeVisible();
 
-		// The workspace directory is capped, so a freshly created workspace can
-		// fall outside it under full-suite load. Use whatever workspace the create
-		// form defaults to; the flow under test does not depend on which one.
-		await expect(page.getByTestId("create-workspace")).not.toHaveValue("");
+		await selectCreateWorkspace(page, workspace);
 		await expect(page.getByTestId("create-type")).not.toHaveValue("");
 		await page.getByTestId("create-title").fill(title);
 		await page.getByTestId("create-description").fill(description);

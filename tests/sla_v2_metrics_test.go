@@ -184,7 +184,7 @@ func TestSLAManualRecalculationRejectsMetricFromAnotherWorkspace(t *testing.T) {
 
 // TestWSCLISLAMetrics drives the metric CLI against the v2 API.
 func TestWSCLISLAMetrics(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, ts)
 	world := SeedWorld(t, ts)
 	calendarID, metricID := seedSLACalendarAndMetric(t, ts, world.Alpha.ID)

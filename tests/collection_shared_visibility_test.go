@@ -11,7 +11,7 @@ import (
 // global collections are visible to every authenticated caller. A private
 // collection stays with its owner.
 func TestV2CollectionVisibility(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	sharedWS, _ := CreateTestWorkspace(t, server, "Shared collection workspace", shortKey("CSW"))

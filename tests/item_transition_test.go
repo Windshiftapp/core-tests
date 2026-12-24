@@ -37,7 +37,7 @@ func TestTransitionEndpoint_HappyPath(t *testing.T) {
 // TestTransitionEndpoint_PersonalTask verifies workflow-free personal tasks
 // can be completed and reopened through the shared transition endpoint.
 func TestTransitionEndpoint_PersonalTask(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

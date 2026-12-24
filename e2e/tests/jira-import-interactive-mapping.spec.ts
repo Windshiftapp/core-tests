@@ -1,4 +1,5 @@
 import { expect, test } from "../fixtures/context-path";
+import { expectImportStepsVisible } from "../helpers/import-stepper";
 
 // Interactive mapping is a user workflow: the operator must be able to land a
 // Jira project in an existing workspace and reuse existing item types, statuses,
@@ -86,9 +87,16 @@ test("Jira import maps onto existing workspace, item type, status, and custom fi
 					},
 				],
 				mapping_targets: {
-					workspaces: [{ id: 7, key: "EXST", name: "Existing target" }],
-					item_types: [{ id: 11, name: "Existing type", hierarchy_level: 0 }],
+					workspaces: [
+						{ id: 7, key: "EXST", name: "Existing target" },
+						{ id: 8, key: "APP", name: "Application" },
+					],
+					item_types: [
+						{ id: 11, name: "Existing type", hierarchy_level: 0 },
+						{ id: 21, name: "Story", hierarchy_level: 2 },
+					],
 					statuses: [
+						{ id: 22, name: "In Progress", category_id: 2 },
 						{
 							id: 12,
 							name: "Existing status",
@@ -97,7 +105,10 @@ test("Jira import maps onto existing workspace, item type, status, and custom fi
 							color: "#cccccc",
 						},
 					],
-					custom_fields: [{ id: 13, name: "Existing field", field_type: "text" }],
+					custom_fields: [
+						{ id: 13, name: "Existing field", field_type: "text" },
+						{ id: 23, name: "Environment", field_type: "text" },
+					],
 				},
 				versions: [],
 				users: [],
@@ -152,7 +163,15 @@ test("Jira import maps onto existing workspace, item type, status, and custom fi
 	await page.getByTestId("jira-import-project-APP").click();
 	await page.getByTestId("jira-import-next").click();
 
-	await expect(page.getByTestId("jira-import-step-mapping")).toBeVisible();
+	await page.setViewportSize({ width: 1280, height: 600 });
+	await expectImportStepsVisible(page.getByTestId("jira-import-step-mapping"));
+	await expect(page.getByTestId("jira-import-workspace-name-APP")).toBeVisible();
+	for (const kind of ["issue-type", "status", "custom-field"]) {
+		await expect(page.getByTestId(`jira-import-${kind}-mapping`)).toHaveAttribute(
+			"data-mapping-action",
+			"map",
+		);
+	}
 
 	await page.locator("#jira-import-workspace-target-APP").click();
 	await page.locator("#jira-import-workspace-target-APP-option-existing-7").click();

@@ -16,7 +16,7 @@ import (
 )
 
 func TestWSCLI_Test_RunLifecycle(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 

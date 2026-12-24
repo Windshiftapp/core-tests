@@ -15,7 +15,7 @@ import (
 //   - a `q` that parses as a CQL filter is auto-detected and evaluated as CQL;
 //   - a `q` that is plain text still falls through to full-text matching.
 func TestV1SearchCQL(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	workspaceID, _ := CreateTestWorkspace(t, server, "CQL Search Test", "CQLS")

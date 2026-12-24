@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +10,7 @@ vi.mock('../api/support.js', () => ({
 }));
 
 vi.mock('../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en' },
   t: (key) => key,
 }));
 
@@ -18,7 +19,7 @@ vi.mock('@lucide/svelte', () => ({
 }));
 
 import SupportMetricsWidget from './SupportMetricsWidget.svelte';
-import { support } from '../api/support.js';
+import { installBackgroundSyncEnvironment } from '../utils/backgroundSyncTestEnvironment.js';
 
 beforeAll(() => {
   window.ResizeObserver = class MockResizeObserver {
@@ -69,6 +70,40 @@ beforeEach(() => {
 });
 
 describe('SupportMetricsWidget', () => {
+  it('defers an SSE metrics read when hidden during its delay and refreshes once on return', async () => {
+    vi.useFakeTimers();
+    const environment = installBackgroundSyncEnvironment();
+    const streams = [];
+    vi.stubGlobal('EventSource', class extends EventTarget {
+      constructor() { super(); streams.push(this); }
+      close() {}
+    });
+    try {
+      mocks.getMetricsAggregate.mockResolvedValue(aggregateDoc);
+      const { unmount } = render(SupportMetricsWidget, { workspaceId: 5 });
+      await vi.advanceTimersByTimeAsync(0);
+      streams[0].dispatchEvent(new Event('changed'));
+      await vi.advanceTimersByTimeAsync(1000);
+      environment.visibility(true);
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mocks.getMetricsAggregate).toHaveBeenCalledTimes(1);
+      environment.visibility(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.getMetricsAggregate).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('support-metrics-summary')).toHaveTextContent('75%');
+      environment.visibility(true);
+      unmount();
+      environment.visibility(false);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mocks.getMetricsAggregate).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
   it('renders the summary, trend, and export from the aggregate document', async () => {
     mocks.getMetricsAggregate.mockResolvedValue(aggregateDoc);
 

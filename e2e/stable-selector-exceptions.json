@@ -33,8 +33,8 @@
     },
     "pages/group.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 21,
-      "fingerprint": "c6caf0840047da16c809d979c50bf38d5577e36cb727ee717cbabd6ef88dc856"
+      "violations": 20,
+      "fingerprint": "3fc18fd23f6627d2dec73f5c5ddc03603fc5da1dfdaf25e933b3e4fbe1567858"
     },
     "pages/item-links.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -48,8 +48,8 @@
     },
     "pages/iteration.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 18,
-      "fingerprint": "fa7ad943ee3ffb004d9ecd81df6d8c3b120790162c9d973bb8d9920d2f7f1d4a"
+      "violations": 16,
+      "fingerprint": "b287ec9a47f5701e6e8961fc990081573854a0cce89be313088d51201aeebf0b"
     },
     "pages/knowledge.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -68,8 +68,8 @@
     },
     "pages/milestone.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 15,
-      "fingerprint": "548144a8d0ae65996aeafd31ed6475def250a79dd44b1110b86721e8204514cc"
+      "violations": 14,
+      "fingerprint": "ecbc82b8575d07e94dde5f3ca728c6e0892153a62b91e661d9787edc699b2597"
     },
     "pages/priority-manager.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -98,13 +98,13 @@
     },
     "pages/workspace-settings.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 16,
-      "fingerprint": "d2f67918fce77540b761f6baaff6a6bb7eca531a128e563394007249da7c2104"
+      "violations": 13,
+      "fingerprint": "5bac0615371ce8e1adf79f52f7172a0f3ed98628074cefb8727a001b72e1dedd"
     },
     "pages/workspace.page.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 17,
-      "fingerprint": "8e70195d8650f822559d865af386e007a53d194bd438040798407346e41900a1"
+      "violations": 16,
+      "fingerprint": "cec2425dc5fa4817eb0287d7d04a7e4a9664cfa0b3a201ae50a2bf1f38460a12"
     },
     "tests/action-templates-editor-shape.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -181,11 +181,6 @@
       "violations": 8,
       "fingerprint": "21ce2f1d5bcabd69198fe5b47c9e37add48d8fc483fbdfec2488b04c01fafd90"
     },
-    "tests/board-swimlane-quick-add-types.spec.ts": {
-      "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 5,
-      "fingerprint": "ff5569e3b73fe27ca807cff1b468e57ead9dddbfbd32d38f3d3cfe7f433efc35"
-    },
     "tests/board-view.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
       "violations": 1,
@@ -193,8 +188,8 @@
     },
     "tests/button-smoke.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 9,
-      "fingerprint": "eeaee9edc3bf39f4ddefd166a51fe138cc982ba55d5f93dfa57993b5c5250dfd"
+      "violations": 8,
+      "fingerprint": "5d827df1178d05688f3f6cb316272440173d7e93da8d5c4cbcf88252e6095642"
     },
     "tests/canned-responses-journey.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -221,15 +216,10 @@
       "violations": 5,
       "fingerprint": "7f275e4027dbcbb402f57a0d50700ee69ec8c9943bcff10a49842cfb8f054d18"
     },
-    "tests/create-modal-workspace-permissions.spec.ts": {
-      "reason": "Picker options expose no per-option test id; filtering by the workspace key text is the only stable probe. Replace when the workspace picker grows stable option selectors.",
+    "tests/create-modal-parent-picker.spec.ts": {
+      "reason": "The parent and workspace pickers render one shared option test ID with no per-item ID, so options are disambiguated by their title/key text.",
       "violations": 2,
-      "fingerprint": "d153f4cafabb37942c87f3cdaed03ec46abe433888dafc4bc76123f36e6054cc"
-    },
-    "tests/create-modal-workspace-switch.spec.ts": {
-      "reason": "The workspace chip renders one shared option test ID with no per-workspace ID, so the option is disambiguated by its workspace key text.",
-      "violations": 1,
-      "fingerprint": "b9e3e25904b9032d5ae0434f52a42a7b0ef03af2e66fff55937d4639d39945eb"
+      "fingerprint": "830e7c20c42b300cf0f1214c21db46344b9c9722e73d72b3a35d88630bdf81a0"
     },
     "tests/critical-browser-page.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -308,8 +298,8 @@
     },
     "tests/iterations.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 8,
-      "fingerprint": "74e18143577f4f3fae7239849f9526b82bb87c96359541ac8297d675f2dba2c9"
+      "violations": 6,
+      "fingerprint": "f9a468c3f60836eeac70891469818ea92e0dd9a4e0303a0dfaa5c0d408a4c3cc"
     },
     "tests/knowledge-pages.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
@@ -323,8 +313,8 @@
     },
     "tests/mobile-surface.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",
-      "violations": 11,
-      "fingerprint": "8ad501d940d34cd2489eab309edf0f66f22e582dc6f856ca7a2d75b39718b12b"
+      "violations": 10,
+      "fingerprint": "c25392ad40d3d7e036d352ca05790a4f9ecb351849dd08f730ec09a5702e142c"
     },
     "tests/navigation-config.spec.ts": {
       "reason": "Legacy selector debt; replace with production test IDs when this surface changes.",

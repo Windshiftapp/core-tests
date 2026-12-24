@@ -7,7 +7,7 @@ import (
 )
 
 func TestGlobalPlanningListsIncludeVisibleWorkspaceItems(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "Global planning list", shortKey("GPL"))
 

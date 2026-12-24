@@ -124,7 +124,9 @@ func (s *fakeStore) DeleteTask(itemID int) error {
 
 func newSyncHarness(t *testing.T) (*TodoistSyncService, database.Database) {
 	t.Helper()
-	db, err := database.NewSQLiteDB("file::memory:?cache=shared&mode=memory")
+	// A named, per-test DSN: the anonymous shared-cache database is
+	// process-wide, so parallel tests would race on CREATE TABLE.
+	db, err := database.NewSQLiteDB(fmt.Sprintf("file:todoist-sync-%d?mode=memory&cache=shared", time.Now().UnixNano()))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

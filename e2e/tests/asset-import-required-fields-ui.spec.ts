@@ -1,4 +1,5 @@
 import { expect, test } from "../fixtures/context-path";
+import { expectImportStepsVisible } from "../helpers/import-stepper";
 
 const SEC_FETCH = { "Sec-Fetch-Site": "same-origin" };
 
@@ -88,6 +89,8 @@ test("CSV import UI rejects a row whose mapped required field is blank", async (
 	const next = page.getByTestId("asset-import-next");
 	await expect(next).toBeEnabled();
 	await next.click();
+	await page.setViewportSize({ width: 1280, height: 420 });
+	await expectImportStepsVisible(page.getByTestId("asset-import-auto-map"));
 	await page.getByTestId("asset-import-auto-map").click();
 	await expect(next).toBeEnabled();
 	await next.click();

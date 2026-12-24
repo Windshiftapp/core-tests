@@ -283,6 +283,7 @@ func TestUploadSVG_RejectedForNonThemeTargets(t *testing.T) {
 		{name: "avatar", entityType: "avatar"},
 		{name: "hub logo", entityType: "hub_logo"},
 		{name: "portal logo", entityType: "portal_logo", extra: map[string]string{"entity_id": "1"}},
+		{name: "form logo", entityType: "form_logo", extra: map[string]string{"entity_id": "1"}},
 	}
 
 	for _, tc := range cases {

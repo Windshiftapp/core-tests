@@ -103,14 +103,14 @@ test.describe("collection directory paint barrier", () => {
 				.getByTestId(/^board-column-add-/)
 				.first()
 				.click();
-			await expect(page.getByTestId("quick-add-workspace")).toBeDisabled();
+			await expect(page.getByTestId("create-workspace-chip")).toBeDisabled();
 
 			held.releaseDirectory();
 			await held.done;
-			await expect(page.getByTestId("quick-add-workspace")).toBeEnabled();
-			await page.getByTestId("quick-add-workspace").click();
+			await expect(page.getByTestId("create-workspace-chip")).toBeEnabled();
+			await page.getByTestId("create-workspace-chip").click();
 			await expect(
-				page.getByTestId(`quick-add-workspace-option-${scope.workspace.id}`),
+				page.getByTestId(`create-workspace-name-${scope.workspace.id}`),
 			).toBeVisible();
 		} finally {
 			await page.unroute(isDirectoryRequest);

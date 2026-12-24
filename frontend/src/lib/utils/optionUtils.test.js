@@ -12,6 +12,19 @@ import { parseFieldOptions, resolveOptionLabel, resolveOptionLabels, serializeOp
 // nothing.
 
 describe('parseFieldOptions', () => {
+  test('preserves required children and resolves repeated labels under the right parent', () => {
+    const items = [
+      { id: 1, label: 'Sales' },
+      { id: 2, label: 'Marketing' },
+      { id: 3, label: 'EU', parent_id: 1 },
+      { id: 4, label: 'EU', parent_id: 2 },
+    ];
+    const options = serializeOptions(5, items, true);
+    expect(parseFieldOptions(options)).toEqual({ nextId: 5, items, requireChild: true });
+    expect(resolveOptionLabel(options, 3)).toBe('Sales › EU');
+    expect(resolveOptionLabel(options, 4)).toBe('Marketing › EU');
+  });
+
   test('returns empty shape for null / empty string', () => {
     expect(parseFieldOptions(null)).toEqual({ nextId: 1, items: [] });
     expect(parseFieldOptions('')).toEqual({ nextId: 1, items: [] });

@@ -117,5 +117,15 @@ test.describe('Portal magic-link deep-link preservation', () => {
     await expect(page.getByTestId('portal-request-detail-title')).toHaveText(title, {
       timeout: 10000,
     });
+    await page.getByTestId('portal-request-detail-back').click();
+    await expect(page.getByTestId('portal-my-requests-list')).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId('portal-request-detail-title')).toHaveText(title);
+    await page.goForward();
+    await expect(page.getByTestId('portal-my-requests-list')).toBeVisible();
+    await page.goto(`/portal/${slug}?view=requests#next=%E0`);
+    await page.reload();
+    await expect(page.getByTestId('portal-my-requests-list')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/portal/${slug}\\?view=requests$`));
   });
 });

@@ -23,7 +23,7 @@ type itemSummary struct {
 }
 
 func TestMCP_ListItems(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -106,7 +106,7 @@ func TestMCP_ListItems(t *testing.T) {
 }
 
 func TestMCP_GetItem(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -131,7 +131,7 @@ func TestMCP_GetItem(t *testing.T) {
 }
 
 func TestMCP_SearchItems(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -159,7 +159,7 @@ func TestMCP_SearchItems(t *testing.T) {
 }
 
 func TestMCP_CreateItem_RoundTrip(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -208,7 +208,7 @@ func TestMCP_CreateItem_RoundTrip(t *testing.T) {
 }
 
 func TestMCP_UpdateItem(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -235,7 +235,7 @@ func TestMCP_UpdateItem(t *testing.T) {
 }
 
 func TestMCP_DeleteItem(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -258,7 +258,7 @@ func TestMCP_DeleteItem(t *testing.T) {
 }
 
 func TestMCP_GetItemChildren(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -280,7 +280,7 @@ func TestMCP_GetItemChildren(t *testing.T) {
 }
 
 func TestMCP_TransitionItem(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

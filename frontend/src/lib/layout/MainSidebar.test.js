@@ -44,6 +44,9 @@ vi.mock('../stores/workspaces.svelte.js', async () => {
 vi.mock('../stores/homepageStore.svelte.js', () => ({
   homepageStore: { getSnapshot: mocks.getSnapshot },
 }));
+vi.mock('../stores/timeLogStore.svelte.js', () => ({
+  timeLogStore: { refreshDrafts: vi.fn().mockResolvedValue(undefined) },
+}));
 
 vi.mock('../stores/i18n.svelte.js', () => ({ t: (key) => key }));
 
@@ -72,6 +75,7 @@ vi.mock('../features/notifications/NotificationTray.svelte', () => ({
   },
 }));
 
+import { brandStore } from '../stores/brand.svelte.js';
 import MainSidebar from './MainSidebar.svelte';
 
 function renderSidebar(activeSurface = null) {
@@ -89,6 +93,16 @@ function renderSidebar(activeSurface = null) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The brand store is a module singleton, so reset it to the default lockup
+  // before each test to keep the alignment assertions isolated.
+  brandStore.hydrate({
+    site_title: 'Windshift',
+    brand_layout: 'mark_text',
+    logo_url: '',
+    logo_url_dark: '',
+    logo_full_url: '',
+    logo_full_url_dark: '',
+  });
   mocks.getSnapshot.mockResolvedValue({
     recent_workspaces: [
       { workspace_id: 2, last_visited: '2024-01-02T00:00:00Z' },
@@ -114,5 +128,35 @@ describe('MainSidebar workspace recency', () => {
 
     const items = screen.getAllByTestId('workspace-dropdown-item');
     expect(items.map((item) => item.textContent.trim())).toEqual(['Bravo', 'Alpha']);
+  });
+});
+
+describe('MainSidebar brand lockup alignment', () => {
+  it('centers the full-logo wordmark in the expanded sidebar', () => {
+    brandStore.hydrate({
+      site_title: 'Windshift',
+      brand_layout: 'full_logo',
+      logo_full_url: '/full.png',
+    });
+
+    renderSidebar();
+
+    const link = screen.getByTestId('nav-logo-link');
+    expect(link.classList.contains('justify-center')).toBe(true);
+    expect(link.classList.contains('justify-start')).toBe(false);
+  });
+
+  it('left-aligns the mark and title lockup with the navigation', () => {
+    brandStore.hydrate({
+      site_title: 'Windshift',
+      brand_layout: 'mark_text',
+      logo_url: '/mark.png',
+    });
+
+    renderSidebar();
+
+    const link = screen.getByTestId('nav-logo-link');
+    expect(link.classList.contains('justify-start')).toBe(true);
+    expect(link.classList.contains('justify-center')).toBe(false);
   });
 });

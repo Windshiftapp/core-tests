@@ -723,6 +723,8 @@ func TestCompactCatalogContainsExactlyRetainedMigrations(t *testing.T) {
 		"20261216_issue_sync_progress",
 		"20261216_user_item_activity_recency",
 		"20261218_approval_trigger_nullable",
+		"20261218_workspace_alert_rules",
+		"20261218_user_workspace_alert_optouts",
 	}
 	if len(database.Catalog) != len(want) {
 		t.Fatalf("catalog length = %d, want %d", len(database.Catalog), len(want))

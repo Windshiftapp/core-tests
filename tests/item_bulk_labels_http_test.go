@@ -272,3 +272,51 @@ func TestItemBulkLabelsHTTPForbidden(t *testing.T) {
 		t.Fatalf("denied request changed labels: %v", got)
 	}
 }
+
+func TestItemBulkLabelsHTTPMixedWorkspaceDelta(t *testing.T) {
+	server, _ := StartTestServer(t, GetDBType())
+	CreateBearerToken(t, server)
+	editable, _ := CreateTestWorkspace(t, server, "Editable labels", shortKey("LBE"))
+	readonly, _ := CreateTestWorkspace(t, server, "Readonly labels", shortKey("LBR"))
+	LockDownWorkspace(t, server, editable)
+	LockDownWorkspace(t, server, readonly)
+	allowedItem := CreateTestItem(t, server, editable, "Editable label delta")
+	deniedItem := CreateTestItem(t, server, readonly, "Readonly label delta")
+	retained := createLabelFx(t, server, editable, "delta-retained", "#123456")
+	added := createLabelFx(t, server, editable, "delta-added", "#654321")
+	setItemLabels(t, server, allowedItem, []int{retained.ID})
+	setItemLabels(t, server, deniedItem, []int{retained.ID})
+	userID, username, password := CreateTestUserWithCredentials(t, server, "label_delta_editor", "label_delta_editor@test.com")
+	AssignWorkspaceRole(t, server, userID, editable, "Editor")
+	AssignWorkspaceRole(t, server, userID, readonly, "Viewer")
+	token := CreateBearerTokenForUser(t, server, username, password)
+	response := MakeAuthRequestWithToken(t, server, token, http.MethodPost, "/v2/items/bulk-labels", map[string]any{
+		"item_ids": []int{allowedItem, deniedItem, allowedItem}, "add": []int{added.ID, added.ID},
+	})
+	AssertStatusCode(t, response, http.StatusOK)
+	var result bulkLabelResponse
+	DecodeJSON(t, response, &result)
+	response.Body.Close()
+	if result.RequestedCount != 2 || result.UpdatedCount != 1 || result.UnchangedCount != 0 || result.FailedCount != 1 || len(result.Failures) != 1 || result.Failures[0].ItemID != deniedItem || result.Failures[0].Code != "forbidden" {
+		t.Fatalf("mixed permission result: %+v", result)
+	}
+	if got := itemLabelIDs(t, server, allowedItem); len(got) != 2 || !hasLabelID(got, added.ID) || !hasLabelID(got, retained.ID) {
+		t.Fatalf("allowed labels: %v", got)
+	}
+	if got := itemLabelIDs(t, server, deniedItem); len(got) != 1 || got[0] != retained.ID {
+		t.Fatalf("denied labels changed: %v", got)
+	}
+	for i := 0; i < 2; i++ {
+		response := MakeAuthRequestWithToken(t, server, token, http.MethodPost, "/v2/items/bulk-labels", map[string]any{"item_ids": []int{allowedItem}, "set": []int{}})
+		AssertStatusCode(t, response, http.StatusOK)
+		var cleared bulkLabelResponse
+		DecodeJSON(t, response, &cleared)
+		response.Body.Close()
+		if cleared.UpdatedCount != 1-i || cleared.UnchangedCount != i || cleared.FailedCount != 0 {
+			t.Fatalf("clear %d: %+v", i, cleared)
+		}
+	}
+	if got := itemLabelIDs(t, server, allowedItem); len(got) != 0 {
+		t.Fatalf("clear retained labels: %v", got)
+	}
+}

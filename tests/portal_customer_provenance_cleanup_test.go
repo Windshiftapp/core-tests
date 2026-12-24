@@ -35,7 +35,7 @@ func attachPortalSession(t *testing.T, testServer *TestServer, channelID, custom
 // candidates that hold ticket content, records one batch audit event listing
 // the erased set, and leaves non-matching customers untouched.
 func TestPortalCustomerBulkCleanup(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	wsID, _ := CreateTestWorkspace(t, server, "Bulk Cleanup WS", shortKey("BCL"))
@@ -105,7 +105,7 @@ func TestPortalCustomerBulkCleanup(t *testing.T) {
 			Email  string `json:"email"`
 			Reason string `json:"reason"`
 		} `json:"skipped"`
-		Failed       []struct {
+		Failed []struct {
 			ID int `json:"id"`
 		} `json:"failed"`
 		ScannedCount int `json:"scanned_count"`

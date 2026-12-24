@@ -196,3 +196,41 @@ func TestHubPortalRequestTypeCountShowsAllForAdmin(t *testing.T) {
 		t.Errorf("admin request_type_count = %d, want 2", got.Portals[0].RequestTypeCount)
 	}
 }
+
+// A request type with malformed audience JSON must be hidden, not treated as
+// unrestricted, and must not fail the hub listing (WI-2329).
+func TestHubHidesRequestTypeWithMalformedVisibility(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	data := tdb.SeedTestData(t)
+
+	channelID := seedPortalChannel(t, tdb, "support")
+	seedRequestType(t, tdb, channelID, data.WorkspaceID, "Public request", "")
+	seedRequestType(t, tdb, channelID, data.WorkspaceID, "Invalid group IDs", `["not-an-id"]`)
+	if tdb.Engine == "sqlite" {
+		// Only SQLite can store syntactically invalid JSON in this column.
+		seedRequestType(t, tdb, channelID, data.WorkspaceID, "Broken request", "not-json")
+	}
+
+	nonAdminID := newServiceSetup(t, tdb).CreateUser("member-malformed@example.test", "member", "Member", "User")
+
+	permissionService, _, _ := createTestServices(t, *tdb)
+	handler := NewHubHandler(tdb.GetDatabase(), permissionService, nil)
+
+	getReq := testutils.CreateJSONRequest(t, http.MethodGet, "/api/hub", nil)
+	getResp := testutils.ExecuteAuthenticatedRequest(t, handler.GetHub, getReq, testutils.TestUserWithID(nonAdminID))
+	getResp.AssertStatusCode(http.StatusOK)
+
+	var got models.HubResponse
+	getResp.AssertJSONResponse(&got)
+	if len(got.Portals) != 1 {
+		t.Fatalf("portals = %d, want 1: %+v", len(got.Portals), got.Portals)
+	}
+	portal := got.Portals[0]
+	if portal.RequestTypeCount != 1 || len(portal.RequestTypes) != 1 {
+		t.Fatalf("request types = %+v (count %d), want only the valid public request", portal.RequestTypes, portal.RequestTypeCount)
+	}
+	if portal.RequestTypes[0].Name != "Public request" {
+		t.Fatalf("request type = %q, want Public request", portal.RequestTypes[0].Name)
+	}
+}

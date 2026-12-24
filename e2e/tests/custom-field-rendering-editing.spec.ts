@@ -13,6 +13,7 @@ import {
 } from "../fixtures/context-path";
 import { generateWorkspace } from "../fixtures/test-data";
 import { shot } from "../helpers/screenshot";
+import { chooseCalendarDate } from "../helpers/calendar";
 import { ItemPage } from "../pages/item.page";
 
 const SEC_FETCH = { "Sec-Fetch-Site": "same-origin" };
@@ -71,6 +72,16 @@ test.describe("Custom field rendering and editing", () => {
 				"multiselect",
 				JSON.stringify(SELECT_OPTIONS),
 			),
+			createField(request, createdFieldIds, `Region ${suffix}`, "cascading_select", JSON.stringify({
+				next_id: 5,
+				require_child: true,
+				items: [
+					{ id: 1, label: "Sales / Marketing" },
+					{ id: 2, label: "Support" },
+					{ id: 3, label: "EU", parent_id: 1 },
+					{ id: 4, label: "EU", parent_id: 2 },
+				],
+			})),
 		]);
 		const [
 			textField,
@@ -80,6 +91,7 @@ test.describe("Custom field rendering and editing", () => {
 			dateField,
 			selectField,
 			multiselectField,
+			cascadingField,
 		] = fields;
 
 		await updateScreenFields(
@@ -115,6 +127,7 @@ test.describe("Custom field rendering and editing", () => {
 				[dateField.id]: "2026-05-15",
 				[selectField.id]: 2,
 				[multiselectField.id]: [1, 3],
+				[cascadingField.id]: 3,
 			},
 		});
 
@@ -143,6 +156,15 @@ test.describe("Custom field rendering and editing", () => {
 			await expect(dialog).toContainText("Medium");
 			await expect(dialog).toContainText(`E2E Multiselect ${suffix}`);
 			await expect(dialog).toContainText("Low, High");
+			const region = dialog.getByTestId(`item-custom-field-edit-${cascadingField.id}`);
+			await expect(region).toContainText("Sales / Marketing › EU");
+			await region.click();
+			await page.getByTestId(`custom-field-${cascadingField.id}-option-2`).click();
+			const child = page.getByTestId(`custom-field-${cascadingField.id}-option-4`);
+			await expect(child).toBeVisible();
+			await expect(page.getByTestId(`custom-field-${cascadingField.id}-option-3`)).toHaveCount(0);
+			await child.click();
+			await expect(region).toContainText("Support › EU");
 
 			const longTextValue = dialog.getByTestId(
 				`item-custom-field-edit-${textField.id}`,
@@ -185,6 +207,7 @@ test.describe("Custom field rendering and editing", () => {
 				`reload item: ${refreshed.status()} ${await refreshed.text()}`,
 			).toBeTruthy();
 			const refreshedItem = (await refreshed.json()).data;
+			expect(refreshedItem.custom_field_values[String(cascadingField.id)]).toBe(4);
 			expect(refreshedItem.custom_field_values[String(textField.id)]).toBe(
 				"Edited text value",
 			);
@@ -209,6 +232,124 @@ test.describe("Custom field rendering and editing", () => {
 			for (const fieldId of createdFieldIds.reverse()) {
 				await deleteCustomFieldViaAPI(request, fieldId).catch(() => {});
 			}
+		}
+	});
+
+	test("multi-value sidebar fields save once on switching fields and discard on Escape", async ({
+		page,
+		request,
+	}) => {
+		const suffix = Date.now();
+		const ids: number[] = [];
+		const workspace = await createWorkspaceViaAPI(
+			request,
+			generateWorkspace(`cf-multi-${suffix}`),
+		);
+		const screen = await createScreen(request, `E2E multi ${suffix}`);
+		const users = await createField(
+			request,
+			ids,
+			`Reviewers ${suffix}`,
+			"multi_user",
+		);
+		const tags = await createField(
+			request,
+			ids,
+			`Tags ${suffix}`,
+			"multiselect",
+			JSON.stringify(SELECT_OPTIONS),
+		);
+		await updateScreenFields(
+			request,
+			screen.id,
+			ids.map((id, index) => ({
+				field_type: "custom",
+				field_identifier: String(id),
+				display_order: index,
+				is_required: false,
+				field_width: "full",
+			})),
+		);
+		const config = await createConfigurationSet(request, {
+			name: `E2E multi config ${suffix}`,
+			description: "Multi-value sidebar editing",
+			workspace_ids: [workspace.id],
+			create_screen_id: screen.id,
+			edit_screen_id: screen.id,
+			view_screen_id: screen.id,
+		});
+		const item = await createItemViaAPI(request, workspace.id, {
+			title: `E2E multi item ${suffix}`,
+			custom_field_values: { [tags.id]: [1] },
+		});
+		try {
+			const itemPage = new ItemPage(page);
+			await itemPage.gotoWorkspaceBacklog(String(workspace.id));
+			await itemPage.openItemDetailModal(item.title);
+			const dialog = page.getByTestId("item-detail");
+			const tagField = dialog.getByTestId(`item-custom-field-edit-${tags.id}`);
+			const reviewers = dialog.getByTestId(
+				`item-custom-field-display-${users.id}`,
+			);
+			const tag = (id: number) =>
+				page.getByTestId(`custom-field-${tags.id}-option-${id}`);
+			const updates: unknown[] = [];
+			page.on("request", (req) => {
+				if (
+					req.method() === "PATCH" &&
+					req.url().endsWith(`/api/v2/items/${item.id}`)
+				) {
+					updates.push(req.postDataJSON().custom_field_values);
+				}
+			});
+
+			await tagField.click();
+			await tag(2).click();
+			await expect(tag(2)).toHaveAttribute("aria-selected", "true");
+			await tag(1).click();
+			await expect(tag(1)).toHaveAttribute("aria-selected", "false");
+			await tag(3).click();
+			expect(updates).toEqual([]);
+
+			await reviewers.click();
+			await expect(tagField).toHaveText("Medium, High");
+			const search = page.getByTestId("user-picker-search");
+			await expect(search).toBeFocused();
+			const user = page.getByTestId(/^user-picker-option-\d+$/).first();
+			await user.click();
+			await expect(user).toHaveAttribute("aria-selected", "true");
+			await expect(search).toBeFocused();
+			await page.keyboard.press("Tab");
+			await expect(search).not.toBeFocused();
+			await expect(user).toBeVisible();
+			await page.keyboard.press("Escape");
+			await expect(reviewers).toBeVisible();
+
+			await tagField.click();
+			await tag(1).click();
+			await page.keyboard.press("Tab");
+			await expect(tag(1)).toBeVisible();
+			await page.keyboard.press("Escape");
+			await expect(tagField).toHaveText("Medium, High");
+
+			await tagField.click();
+			await tag(1).click();
+			await page.getByTestId("item-title-edit").click();
+			await expect(tagField).toHaveText("Medium, High, Low");
+			expect(updates).toEqual([
+				{ [tags.id]: [2, 3] },
+				{ [tags.id]: [2, 3, 1] },
+			]);
+		} finally {
+			for (const path of [
+				`/api/v2/workspaces/${workspace.id}`,
+				`/api/configuration-sets/${config.id}`,
+				`/api/screens/${screen.id}`,
+			]) {
+				const response = await request.delete(path, { headers: SEC_FETCH });
+				expect(response.ok(), `delete ${path}: ${response.status()}`).toBe(true);
+			}
+			for (const id of ids) await deleteCustomFieldViaAPI(request, id);
 		}
 	});
 
@@ -268,14 +409,15 @@ test.describe("Custom field rendering and editing", () => {
 			await dialog.getByTestId(`item-custom-field-edit-${dateField.id}`).click();
 			const input = dialog.getByTestId(`custom-field-input-${dateField.id}`);
 			await expect(input).toBeVisible();
-			await expect(input).toHaveAttribute("type", "date");
+			await expect(input).toHaveAttribute("role", "combobox");
 
 			const savePromise = page.waitForResponse(
 				(res) =>
 					res.request().method() === "PATCH" &&
 					/\/api\/v2\/items\/\d+$/.test(res.url()),
 			);
-			await input.fill("2026-06-20");
+			await input.click();
+			await chooseCalendarDate(page, `custom-field-input-${dateField.id}`, "2026-06-20");
 			const save = await savePromise;
 			expect(
 				save.ok(),
@@ -398,6 +540,115 @@ test.describe("Custom field rendering and editing", () => {
 			}
 		}
 	});
+
+	// WI-2269: richtext stores Markdown and renders formatted content instead of
+	// the raw source. Editing goes through the Milkdown editor, which must
+	// initialize in the production bundle and commit the deferred draft.
+	test("renders and edits a richtext custom field", async ({ page, request }) => {
+		const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+		const createdFieldIds: number[] = [];
+
+		const workspace = await createWorkspaceViaAPI(
+			request,
+			generateWorkspace(`cf-richtext-${suffix}`),
+		);
+		const screen = await createScreen(
+			request,
+			`E2E CF richtext screen ${suffix}`,
+		);
+		const field = await createField(
+			request,
+			createdFieldIds,
+			`E2E Rich text ${suffix}`,
+			"richtext",
+		);
+		await updateScreenFields(request, screen.id, [
+			{
+				field_type: "custom",
+				field_identifier: String(field.id),
+				display_order: 0,
+				is_required: false,
+				field_width: "full",
+			},
+		]);
+		const configSet = await createConfigurationSet(request, {
+			name: `E2E CF richtext config ${suffix}`,
+			description: "Exercises richtext rendering/editing in browser",
+			workspace_ids: [workspace.id],
+			create_screen_id: screen.id,
+			edit_screen_id: screen.id,
+			view_screen_id: screen.id,
+		});
+
+		const item = await createItemViaAPI(request, workspace.id, {
+			title: `E2E richtext item ${suffix}`,
+			description: "Seeded via API so the browser test focuses on richtext.",
+			custom_field_values: {
+				[field.id]: "# Release notes\n\n**bold** content",
+			},
+		});
+
+		try {
+			const itemPage = new ItemPage(page);
+			await itemPage.gotoWorkspaceBacklog(String(workspace.id));
+			await itemPage.openItemDetailModal(item.title);
+			const dialog = page.getByTestId("item-detail");
+
+			// Formatted Markdown, not the raw source.
+			const display = dialog.getByTestId(`custom-field-display-${field.id}`);
+			await expect(display).toBeVisible();
+			await expect(display).toContainText("Release notes");
+			await expect(display).toContainText("bold");
+			await expect(display).not.toContainText("**");
+			await shot(page, "01-richtext-rendered", { fullPage: true });
+
+			// Editing mounts the Milkdown editor in the production bundle.
+			const editTrigger = dialog.getByTestId(`item-custom-field-edit-${field.id}`);
+			await editTrigger.click();
+			const editor = dialog.getByTestId(`custom-field-input-${field.id}`);
+			await expect(editor).toBeVisible();
+			await editor.click();
+			await page.keyboard.press("ControlOrMeta+End");
+			await page.keyboard.type(" updated");
+
+			// Clicking the field label (outside the editor) commits the draft.
+			const responsePromise = page.waitForResponse(
+				(res) =>
+					res.request().method() === "PATCH" &&
+					/\/api\/v2\/items\/\d+$/.test(res.url()),
+			);
+			await editTrigger.click();
+			const response = await responsePromise;
+			expect(
+				response.ok(),
+				`richtext save: ${response.status()} ${await response.text()}`,
+			).toBeTruthy();
+
+			const refreshed = await request.get(`/api/v2/items/${item.id}`, {
+				headers: SEC_FETCH,
+			});
+			expect(
+				refreshed.ok(),
+				`reload item: ${refreshed.status()} ${await refreshed.text()}`,
+			).toBeTruthy();
+			const refreshedItem = (await refreshed.json()).data;
+			const stored = refreshedItem.custom_field_values[String(field.id)] as string;
+			expect(stored).toContain("updated");
+			expect(stored).toContain("Release notes");
+		} finally {
+			await request
+				.delete(`/api/configuration-sets/${configSet.id}`, {
+					headers: SEC_FETCH,
+				})
+				.catch(() => {});
+			await request
+				.delete(`/api/screens/${screen.id}`, { headers: SEC_FETCH })
+				.catch(() => {});
+			for (const fieldId of createdFieldIds.reverse()) {
+				await deleteCustomFieldViaAPI(request, fieldId).catch(() => {});
+			}
+		}
+	});
 });
 
 async function createField(
@@ -486,7 +737,8 @@ async function editTextLikeField(
 		(res) =>
 			res.request().method() === "PATCH" && /\/api\/v2\/items\/\d+$/.test(res.url()),
 	);
-	await input.fill(value);
+	await input.click();
+	await chooseCalendarDate(page, `custom-field-input-${fieldId}`, value);
 	const response = await responsePromise;
 	expect(
 		response.ok(),

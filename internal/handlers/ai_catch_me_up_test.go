@@ -3,14 +3,57 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"windshift/internal/contextkeys"
+	"windshift/internal/llm"
 	"windshift/internal/models"
 	"windshift/internal/repository"
 	"windshift/internal/services"
+	"windshift/internal/testutils/factory"
 )
+
+func TestCatchMeUpReturnsBriefingOrNoAnswerError(t *testing.T) {
+	handler, user, db, _ := newConversationHandler(t)
+	itemID, err := factory.NewTestFactory(db).CreateItem(factory.CreateItemOpts{WorkspaceID: 1, Title: "Release planning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, answer string
+		status       int
+	}{
+		{"briefing", "## Next steps\n\nShip the release.", http.StatusOK},
+		{"no visible answer", " \n", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler.llmManager = llm.NewConnectionManager(db, nil, &stubLLMClient{responses: []string{tc.answer}})
+			req := httptest.NewRequest(http.MethodPost, "/api/ai/items/"+strconv.Itoa(itemID)+"/catch-me-up", nil)
+			req.SetPathValue("id", strconv.Itoa(itemID))
+			req = req.WithContext(context.WithValue(req.Context(), contextkeys.User, user))
+			rec := httptest.NewRecorder()
+			handler.CatchMeUp(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body.String())
+			}
+			if tc.status == http.StatusOK {
+				var body CatchMeUpResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Briefing != tc.answer || !strings.HasPrefix(body.ItemKey, "CHAT-") {
+					t.Fatalf("briefing response = %#v, err = %v", body, err)
+				}
+			} else if !strings.Contains(rec.Body.String(), "AI service returned no briefing text.") {
+				t.Fatalf("expected a no-text error, got: %s", rec.Body.String())
+			}
+		})
+	}
+}
 
 // appendHierarchyContext is the formatting boundary for the Catch Me Up
 // briefing's hierarchy context. It must stay additive: a leaf item with no
@@ -145,5 +188,51 @@ func TestAppendHierarchyContextMarksTruncatedChildren(t *testing.T) {
 	withoutNote := strings.Join(appendHierarchyContext(nil, nil, nil, children, false), "\n")
 	if strings.Contains(withoutNote, "more exist") {
 		t.Errorf("did not expect a truncation note, got:\n%s", withoutNote)
+	}
+}
+
+// formatSCMLinkSummary renders each source-control link type for the
+// briefing: pull requests by number, branches by name, commits by short SHA.
+// A missing title or state must not leave dangling separators.
+func TestFormatSCMLinkSummary(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		link repository.ItemSCMLinkSummary
+		want string
+	}{
+		{
+			name: "pull request with title and state",
+			link: repository.ItemSCMLinkSummary{LinkType: models.SCMLinkTypePullRequest, ExternalID: "12", Title: "Fix importer", State: "open"},
+			want: "- PR #12: Fix importer (open)",
+		},
+		{
+			name: "pull request without title or state",
+			link: repository.ItemSCMLinkSummary{LinkType: models.SCMLinkTypePullRequest, ExternalID: "13"},
+			want: "- PR #13",
+		},
+		{
+			name: "branch is named without title or state",
+			link: repository.ItemSCMLinkSummary{LinkType: models.SCMLinkTypeBranch, ExternalID: "feature/x", Title: "ignored", State: "ignored"},
+			want: "- Branch: feature/x",
+		},
+		{
+			name: "commit uses a short SHA",
+			link: repository.ItemSCMLinkSummary{LinkType: models.SCMLinkTypeCommit, ExternalID: "0123456789abcdef", Title: "Parse empty rows"},
+			want: "- Commit 0123456: Parse empty rows",
+		},
+		{
+			name: "unknown type falls back to the raw type",
+			link: repository.ItemSCMLinkSummary{LinkType: models.SCMLinkType("tag"), ExternalID: "v1.2.3"},
+			want: "- tag v1.2.3",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatSCMLinkSummary(tc.link); got != tc.want {
+				t.Fatalf("formatSCMLinkSummary(%+v) = %q, want %q", tc.link, got, tc.want)
+			}
+		})
 	}
 }

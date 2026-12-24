@@ -64,44 +64,42 @@ test.describe("Board swimlane quick-add item types", () => {
 		await boardPage.verifyBoardVisible();
 
 		// Group by the parent's item type so its item becomes a swimlane.
-		await page.locator('[data-testid="board-group-by-menu"]').click();
+		await page.getByTestId("board-group-by-menu").click();
 		await page
-			.locator(`[data-testid="board-group-by-type-${parentType.id}"]`)
+			.getByTestId(`board-group-by-type-${parentType.id}`)
 			.click();
 
-		const lane = page.locator(`[data-board-swimlane^="parent-"]`).first();
+		const lane = page.getByTestId(/^board-lane-parent-/).first();
 		await expect(lane).toBeVisible();
 
-		await lane.locator('[data-testid^="board-column-add-"]').first().click();
-		await lane.locator('[data-testid="quick-add-type"]').click();
+		await lane.getByTestId(/^board-column-add-/).first().click();
+		await page.getByTestId("create-item-type-chip").click();
 
-		const options = page.locator(
-			'[data-quick-add-menu] [data-testid^="quick-add-type-option-"]',
-		);
+		const options = page.getByTestId("create-item-type-chip-option");
 		await expect(options).toHaveCount(expectedChildTypes.length);
 		for (const childType of expectedChildTypes) {
 			await expect(
-				page.locator(`[data-testid="quick-add-type-option-${childType.id}"]`),
+				page.getByTestId(`create-item-type-name-${childType.id}`),
 			).toBeVisible();
 		}
 
-		// The unassigned lane parents nothing, so it offers all regular types but
-		// not the generic Sub-task type, which must have a parent.
-		await lane.locator('[data-testid="quick-add-cancel"]').click();
-		const unassignedLane = page.locator('[data-board-swimlane="unassigned"]');
+		await options.first().click();
+		const childTitle = `Child of ${workspace.key}`;
+		await page.locator("#work-item-title").fill(childTitle);
+		await page.locator("#create-modal-submit").click();
+		await expect(lane).toContainText(childTitle);
+		const unassignedLane = page.getByTestId("board-lane-unassigned");
 		await unassignedLane
-			.locator('[data-testid^="board-column-add-"]')
+			.getByTestId(/^board-column-add-/)
 			.first()
 			.click();
-		await unassignedLane.locator('[data-testid="quick-add-type"]').click();
-		await expect(options).toHaveCount(
-			itemTypes.length - genericSubtaskTypes.length,
-		);
+		await page.getByTestId("create-item-type-chip").click();
+		// The grouping type creates a lane rather than a card.
+		await expect(options).toHaveCount(itemTypes.length - genericSubtaskTypes.length - 1);
+		await expect(page.getByTestId(`create-item-type-name-${parentType.id}`)).toHaveCount(0);
 		for (const genericSubtaskType of genericSubtaskTypes) {
 			await expect(
-				page.locator(
-					`[data-testid="quick-add-type-option-${genericSubtaskType.id}"]`,
-				),
+				page.getByTestId(`create-item-type-name-${genericSubtaskType.id}`),
 			).toHaveCount(0);
 		}
 	});

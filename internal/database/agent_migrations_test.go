@@ -162,6 +162,30 @@ func TestMigration_AgentConversations_SchemaSanity(t *testing.T) {
 	`); err == nil {
 		t.Fatal("expected Standard scope CHECK violation")
 	}
+	var draftText string
+	if err := db.QueryRow(`SELECT draft_text FROM agent_sessions WHERE id = ?`, generalID).Scan(&draftText); err != nil {
+		t.Fatal(err)
+	}
+	if draftText != "" {
+		t.Fatalf("General draft default = %q, want empty", draftText)
+	}
+	if _, err := db.Exec(`
+		UPDATE agent_sessions SET archived_at = CURRENT_TIMESTAMP WHERE id = ?
+	`, generalID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO agent_sessions(session_type, owner_user_id, title)
+		VALUES ('general', 10, 'replacement')
+	`); err != nil {
+		t.Fatalf("expected a replacement General session after archiving: %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO agent_sessions(session_type, owner_user_id, title)
+		VALUES ('general', 10, 'second active')
+	`); err == nil {
+		t.Fatal("expected one active General session per owner")
+	}
 	if _, err := db.Exec(`DELETE FROM agent_sessions WHERE id = ?`, generalID); err != nil {
 		t.Fatal(err)
 	}

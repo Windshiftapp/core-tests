@@ -110,3 +110,33 @@ describe('page permission helpers', () => {
     expect(workspacePermissions.canDeletePages(9)).toBe(false);
   });
 });
+
+describe('canCreateAnywhere', () => {
+  test('reads the full permission profile beyond the cached workspace page', async () => {
+    permissions.getUserPermissions.mockResolvedValue(
+      profileFor([[25, 'item.view'], [25, 'item.create']]),
+    );
+    await workspacePermissions.loadPermissions(7);
+
+    expect(
+      workspacePermissions.canCreateAnywhere({
+        workspaces: [{ id: 1, is_personal: false }],
+        excludeWorkspaceIds: [3],
+      }),
+    ).toBe(true);
+  });
+
+  test('excludes the personal workspace create grant', async () => {
+    permissions.getUserPermissions.mockResolvedValue(
+      profileFor([[3, 'item.create'], [25, 'item.view']]),
+    );
+    await workspacePermissions.loadPermissions(7);
+
+    expect(
+      workspacePermissions.canCreateAnywhere({
+        workspaces: [],
+        excludeWorkspaceIds: [3],
+      }),
+    ).toBe(false);
+  });
+});

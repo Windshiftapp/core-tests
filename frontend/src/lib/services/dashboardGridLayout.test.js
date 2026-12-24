@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getDashboardResizeBounds, resizeDashboardWidgetRow } from "./dashboardGridLayout.js";
+import { getDashboardResizeBounds, moveDashboardWidget, resizeDashboardWidgetRow } from "./dashboardGridLayout.js";
 
 const minimums = {
 	primary: 3,
@@ -7,6 +7,55 @@ const minimums = {
 	compact: 2,
 };
 const getMinWidth = (type) => minimums[type] ?? 3;
+
+describe("dashboard widget moves", () => {
+	const sections = [
+		{ id: "a", widget_ids: ["first", "second"] },
+		{ id: "b", widget_ids: ["third"] },
+		{ id: "c", widget_ids: [] },
+	];
+	const widgets = [
+		{ id: "second", section_id: "a", position: 20, type: "custom-widget", config: { customWidgetId: 8 }, width: 6 },
+		{ id: "third", section_id: "b", position: 0 },
+		{ id: "first", section_id: "a", position: 10 },
+	];
+
+	it("inserts after a card using displayed positions and preserves the configured instance", () => {
+		const result = moveDashboardWidget(sections, widgets, {
+			widgetId: "second", sectionId: "b", targetId: "third", after: true,
+		});
+		expect(result.sections.map(s => s.widget_ids)).toEqual([["first"], ["third", "second"], []]);
+		expect(result.widgets.map(w => w.id)).toEqual(["first", "third", "second"]);
+		expect(result.widgets[2]).toEqual({ ...widgets[0], section_id: "b", position: 1 });
+		expect(widgets[0].section_id).toBe("a");
+		expect(sections[0].widget_ids).toEqual(["first", "second"]);
+	});
+
+	it("moves forward within a section without skipping the anchor", () => {
+		const result = moveDashboardWidget(sections, widgets, {
+			widgetId: "first", sectionId: "a", targetId: "second", after: true,
+		});
+		expect(result.widgets.map(w => [w.id, w.position])).toEqual([["second", 0], ["first", 1], ["third", 0]]);
+	});
+
+	it("steps into adjacent sections at a boundary, including empty sections", () => {
+		const result = moveDashboardWidget(sections, widgets, { widgetId: "third", step: 1 });
+		expect(result.sections.map(s => s.widget_ids)).toEqual([["first", "second"], [], ["third"]]);
+		const previous = moveDashboardWidget(sections, widgets, { widgetId: "third", step: -1 });
+		expect(previous.sections.map(s => s.widget_ids)).toEqual([["first", "second", "third"], [], []]);
+	});
+
+	it.each([
+		{ widgetId: "first", step: -1 },
+		{ widgetId: "first", sectionId: "a", targetId: "first" },
+		{ widgetId: "first", sectionId: "a", targetId: "second" },
+		{ widgetId: "first", sectionId: "missing" },
+		{ widgetId: "missing", sectionId: "a" },
+		{ widgetId: "first", sectionId: "b", targetId: "second" },
+	])("ignores stale and unchanged moves: %j", move => {
+		expect(moveDashboardWidget(sections, widgets, move)).toBeNull();
+	});
+});
 
 describe("dashboard row resizing", () => {
 	it("transfers the width delta to the next widget and preserves 12 columns", () => {

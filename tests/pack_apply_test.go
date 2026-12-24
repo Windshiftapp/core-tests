@@ -219,7 +219,7 @@ func stageByName(t *testing.T, stages []map[string]any, name string) map[string]
 }
 
 func TestPackApply(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

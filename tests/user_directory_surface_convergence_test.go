@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
+
+	"windshift/internal/server"
 )
 
 type surfaceDirectoryUser struct {
@@ -14,6 +17,47 @@ type surfaceDirectoryUser struct {
 	LastName  string `json:"last_name"`
 	FullName  string `json:"full_name"`
 	IsActive  bool   `json:"is_active"`
+}
+
+func TestRegionalChangesRefreshExistingSessions(t *testing.T) {
+	s, cleanup := StartTestServerWithConfig(t, GetDBType(), func(cfg *server.Config) {
+		cfg.Auth.SessionValidationCacheTTL = time.Minute
+	})
+	t.Cleanup(cleanup)
+	CreateBearerToken(t, s)
+	id, username, password := CreateTestUserWithCredentials(t, s, "regional", "regional@example.test")
+	cookie := CreateBearerTokenForUser(t, s, username, password)
+	type settings struct {
+		Timezone string `json:"timezone"`
+		Language string `json:"language"`
+	}
+	readSession := func() settings {
+		t.Helper()
+		resp := MakeAuthRequestWithToken(t, s, cookie, http.MethodGet, "/auth/me", nil)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusOK)
+		var result struct{ User settings }
+		DecodeJSON(t, resp, &result)
+		return result.User
+	}
+	readSession()
+	australia := settings{Timezone: "Australia/Sydney", Language: "en-AU"}
+	denied := MakeAuthRequestWithToken(t, s, cookie, http.MethodPut, fmt.Sprintf("/users/%d/regional-settings", adminUserID(t, s)), australia)
+	AssertStatusCode(t, denied, http.StatusForbidden)
+	denied.Body.Close()
+	update := MakeAuthRequestWithToken(t, s, cookie, http.MethodPut, fmt.Sprintf("/users/%d/regional-settings", id), australia)
+	AssertStatusCode(t, update, http.StatusOK)
+	update.Body.Close()
+	if got := readSession(); got != australia {
+		t.Errorf("session after self-service update = %+v, want %+v", got, australia)
+	}
+	berlin := settings{Timezone: "Europe/Berlin", Language: "de"}
+	admin := MakeAuthRequest(t, s, http.MethodPatch, fmt.Sprintf("/v2/admin/users/%d", id), berlin)
+	AssertStatusCode(t, admin, http.StatusOK)
+	admin.Body.Close()
+	if got := readSession(); got != berlin {
+		t.Errorf("session after admin update = %+v, want %+v", got, berlin)
+	}
 }
 
 func TestV2UserReadAllowsTheAuthenticatedUserWithoutUserList(t *testing.T) {

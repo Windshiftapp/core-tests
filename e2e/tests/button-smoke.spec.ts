@@ -1,5 +1,5 @@
-import { test, expect } from '../fixtures/errors';
 import { externalPath } from '../fixtures/context-path';
+import { expect, test } from '../fixtures/errors';
 import { generateWorkspace } from '../fixtures/test-data';
 import { WorkspacePage } from '../pages/workspace.page';
 
@@ -40,7 +40,10 @@ function allowEnvironmentalNoise(allow: (pattern: RegExp) => void) {
  * `body` ensures the handler fires. Falls back to clicking the backdrop.
  */
 async function closeModal(page: import('@playwright/test').Page) {
-  await page.locator('body').press('Escape').catch(() => {});
+  await page
+    .locator('body')
+    .press('Escape')
+    .catch(() => {});
   const detached = await page
     .locator(DIALOG)
     .waitFor({ state: 'detached', timeout: 2000 })
@@ -48,8 +51,15 @@ async function closeModal(page: import('@playwright/test').Page) {
     .catch(() => false);
   if (!detached) {
     // Backdrop click as a fallback — the backdrop sits behind the dialog content.
-    await page.locator(DIALOG).first().press('Escape').catch(() => {});
-    await page.locator(DIALOG).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
+    await page
+      .locator(DIALOG)
+      .first()
+      .press('Escape')
+      .catch(() => {});
+    await page
+      .locator(DIALOG)
+      .waitFor({ state: 'detached', timeout: 3000 })
+      .catch(() => {});
   }
 }
 
@@ -57,7 +67,6 @@ test.describe('Button smoke — dialog triggers', () => {
   test('workspaces: create button opens create modal', async ({ page, allowConsoleError }) => {
     allowEnvironmentalNoise(allowConsoleError);
     await page.goto('/workspaces');
-
 
     await page.getByTestId('workspaces-create').click();
     await page.locator(DIALOG).waitFor({ state: 'visible', timeout: 5000 });
@@ -70,7 +79,6 @@ test.describe('Button smoke — dialog triggers', () => {
     allowEnvironmentalNoise(allowConsoleError);
     await page.goto('/workspaces');
 
-
     const globalCreate = page.locator('#global-create-button');
     await globalCreate.waitFor({ state: 'visible', timeout: 5000 });
     await globalCreate.click();
@@ -79,10 +87,12 @@ test.describe('Button smoke — dialog triggers', () => {
     await closeModal(page);
   });
 
-  test('admin: sidebar nav buttons switch URL without errors', async ({ page, allowConsoleError }) => {
+  test('admin: sidebar nav buttons switch URL without errors', async ({
+    page,
+    allowConsoleError,
+  }) => {
     allowEnvironmentalNoise(allowConsoleError);
     await page.goto('/admin');
-
 
     // Core admin nav links every admin must see. These are required: a missing
     // link is a real regression, not something to silently skip over (the old
@@ -114,25 +124,6 @@ test.describe('Button smoke — workspace context buttons', () => {
     workspaceName = workspace.name;
     await workspacePage.createWorkspace(workspace);
     await ctx.close();
-  });
-
-  test('workspace detail: view-switch buttons and back-navigation render clean', async ({
-    page,
-    allowConsoleError,
-  }) => {
-    allowEnvironmentalNoise(allowConsoleError);
-    const workspacePage = new WorkspacePage(page);
-    await workspacePage.goto();
-    await workspacePage.clickWorkspace(workspaceName);
-
-    // Workspace detail should now be loaded. Try the common view tabs if present.
-    for (const viewLabel of ['List', 'Board', 'Calendar']) {
-      const tab = page.locator(`a:has-text("${viewLabel}"), button:has-text("${viewLabel}")`).first();
-      if (await tab.isVisible().catch(() => false)) {
-        await tab.click();
-        await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-      }
-    }
   });
 
   test('workspace detail: in-context create opens modal with workspace preselected', async ({

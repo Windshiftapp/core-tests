@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -130,6 +131,54 @@ func TestLeaveHandler_Create_InvalidDates(t *testing.T) {
 	req.SetPathValue("userId", "1")
 	rr := testutils.ExecuteAuthenticatedRequest(t, handler.Create, req, nil)
 	rr.AssertStatusCode(http.StatusBadRequest)
+}
+
+func TestLeaveHandlerCalendarDates(t *testing.T) {
+	t.Parallel()
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	tdb.SeedTestData(t)
+	handler := createLeaveHandler(t, tdb)
+
+	for _, tc := range []struct{ start, end, field string }{
+		{"2026-02-29", "2026-03-01", "start_date"},
+		{"2026-02-01", "2026-02-30", "end_date"},
+		{"0000-01-01", "2026-03-01", "start_date"},
+		{"2026-02-01", "2026-3-1", "end_date"},
+	} {
+		t.Run(tc.start+"_"+tc.end, func(t *testing.T) {
+			req := testutils.CreateJSONRequest(t, "POST", "/api/users/1/leave", models.UserLeavePeriodRequest{
+				StartDate: tc.start, EndDate: tc.end,
+			})
+			req.SetPathValue("userId", "1")
+			rr := testutils.ExecuteAuthenticatedRequest(t, handler.Create, req, nil)
+			testutils.AssertValidationError(t, rr, tc.field+" must be a valid date (YYYY-MM-DD)")
+		})
+	}
+	req := testutils.CreateJSONRequest(t, "POST", "/api/users/1/leave", models.UserLeavePeriodRequest{
+		StartDate: "2028-02-29", EndDate: "2028-02-29",
+	})
+	req.SetPathValue("userId", "1")
+	testutils.ExecuteAuthenticatedRequest(t, handler.Create, req, nil).AssertStatusCode(http.StatusCreated)
+	periods, err := handler.leaveRepo.GetForUser(1)
+	if err != nil || len(periods) != 1 || !strings.HasPrefix(periods[0].StartDate, "2028-02-29") {
+		t.Fatalf("expected only leap day to persist, got %+v, err=%v", periods, err)
+	}
+	id := strconv.Itoa(periods[0].ID)
+	for _, end := range []string{"2028-02-30", periods[0].EndDate} {
+		req := testutils.CreateJSONRequest(t, "PUT", "/api/users/1/leave/"+id, models.UserLeavePeriodRequest{
+			StartDate: periods[0].StartDate, EndDate: end, Reason: "Updated",
+		})
+		req.SetPathValue("userId", "1")
+		req.SetPathValue("leaveId", id)
+		rr := testutils.ExecuteAuthenticatedRequest(t, handler.Update, req, nil)
+		if end == periods[0].EndDate {
+			rr.AssertStatusCode(http.StatusOK)
+			rr.AssertBodyContains("Updated")
+		} else {
+			testutils.AssertValidationError(t, rr, "end_date must be a valid date (YYYY-MM-DD)")
+		}
+	}
 }
 
 func TestLeaveHandler_Create_MissingStartDate(t *testing.T) {

@@ -432,6 +432,57 @@ func TestGenerator_LabelsAliasResolvesLikeLabel(t *testing.T) {
 	}
 }
 
+// Asset queries do not have item_labels. A bare `label` name there must
+// resolve to the asset custom field, not item-side label membership.
+func TestGenerator_AssetLabelNullUsesAssetCustomField(t *testing.T) {
+	ast, err := parseQL(t, `label IS NULL`)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	cfMap := CustomFieldMap{"label": {ID: 9, Kind: CFKindScalar}}
+	sqlStr, _, err := NewAssetSQLGenerator(map[string]int{}, cfMap, nil, "sqlite").GenerateSQL(ast)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if strings.Contains(sqlStr, "item_labels") || strings.Contains(sqlStr, "lbl_null") {
+		t.Fatalf("asset label null check must not use item_labels: %s", sqlStr)
+	}
+	if !strings.Contains(sqlStr, `'$."9"'`) {
+		t.Fatalf("expected asset custom field extraction for label, got: %s", sqlStr)
+	}
+}
+
+// The completion catalog offers IS NULL / IS NOT NULL for labels, so the
+// generator must treat label nullness as membership in item_labels.
+func TestGenerator_LabelNullChecksUseItemLabels(t *testing.T) {
+	tests := []struct {
+		query  string
+		negate bool
+	}{
+		{query: `labels IS NULL`, negate: true},
+		{query: `labels IS NOT NULL`, negate: false},
+		{query: `label IS NULL`, negate: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			ast, err := parseQL(t, tt.query)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			sqlStr, _, err := NewSQLGenerator(map[string]int{}, nil, "sqlite").GenerateSQL(ast)
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			if !strings.Contains(sqlStr, "item_labels") {
+				t.Fatalf("expected label null check to use item_labels, got: %s", sqlStr)
+			}
+			if got := strings.HasPrefix(strings.TrimSpace(sqlStr), "NOT "); got != tt.negate {
+				t.Fatalf("negated = %v, want %v (SQL: %s)", got, tt.negate, sqlStr)
+			}
+		})
+	}
+}
+
 // `milestone IN (...)` with string values should compare by milestone name
 // instead of by id — the UI emits names for multi-select milestone pickers.
 func TestGenerator_MilestoneInWithStringsCoercesToName(t *testing.T) {
@@ -956,5 +1007,23 @@ func TestParser_ItemTypeNamesWithSpacesRequireQuotes(t *testing.T) {
 	}
 	if _, err := parseQL(t, `itemtype = "Bug Fix"`); err != nil {
 		t.Fatalf("expected a quoted item type name with spaces to parse: %v", err)
+	}
+}
+
+// A cfid_<id> that the supplied catalog does not define must error instead of
+// resolving to an always-NULL JSON extract (which would match every row for
+// IS NULL). A nil catalog keeps the legacy id-keyed fallback.
+func TestGenerator_UndefinedCustomFieldIDRequiresKnownCatalog(t *testing.T) {
+	ast, err := parseQL(t, `cfid_987654 IS NULL`)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	known := CustomFieldMap{"stage": {ID: 7, Kind: CFKindScalar, FieldType: "text"}}
+	if _, _, err := NewSQLGenerator(nil, known, "sqlite").GenerateSQL(ast); err == nil {
+		t.Fatal("expected an undefined custom field id to error with a known catalog")
+	}
+	if _, _, err := NewSQLGenerator(nil, nil, "sqlite").GenerateSQL(ast); err != nil {
+		t.Fatalf("nil catalog should keep compiling id-keyed rows: %v", err)
 	}
 }

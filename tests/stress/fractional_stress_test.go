@@ -27,7 +27,7 @@ func TestFractionalIndexingStressTest(t *testing.T) {
 		t.Skip("direct-database stress fixture is SQLite-only; PostgreSQL append concurrency has dedicated coverage")
 	}
 
-	server, _ := tests.StartTestServer(t, "sqlite")
+	server, _ := tests.StartIsolatedTestServer(t, "sqlite")
 	tests.CreateBearerToken(t, server)
 
 	// Open database connection via database wrapper for proper placeholder handling

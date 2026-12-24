@@ -28,7 +28,7 @@ func pgPlaceholders(query string) string {
 	return b.String()
 }
 
-func assertEventPlanAvoidsTableScan(t *testing.T, db database.Database, table, query string, args ...any) {
+func captureEventPlan(t *testing.T, db database.Database, query string, args ...any) string {
 	t.Helper()
 	var sqlQuery string
 	if db.GetDriverName() == "postgres" {
@@ -75,8 +75,13 @@ func assertEventPlanAvoidsTableScan(t *testing.T, db database.Database, table, q
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate plan: %v", err)
 	}
-	plan := strings.Join(lines, "\n")
-	for _, line := range lines {
+	return strings.Join(lines, "\n")
+}
+
+func assertEventPlanAvoidsTableScan(t *testing.T, db database.Database, table, query string, args ...any) {
+	t.Helper()
+	plan := captureEventPlan(t, db, query, args...)
+	for _, line := range strings.Split(plan, "\n") {
 		if strings.Contains(line, "Seq Scan on "+table) {
 			t.Fatalf("%s plan uses a sequential scan:\n%s", table, plan)
 		}
@@ -127,6 +132,6 @@ func TestDurableEventHotQueryPlans(t *testing.T) {
 
 	now := time.Now().Add(-time.Minute)
 	assertEventPlanAvoidsTableScan(t, db, "domain_event_deliveries", claimQuery(db.GetDriverName()), "projection", now, now)
-	assertEventPlanAvoidsTableScan(t, db, "domain_event_deliveries", gateSQL, int64(0), now, now)
-	assertEventPlanAvoidsTableScan(t, db, "domain_events", gateSQL, int64(0), now, now)
+	assertEventPlanAvoidsTableScan(t, db, "domain_event_deliveries", gateSQL, int64(0), now)
+	assertEventPlanAvoidsTableScan(t, db, "domain_events", gateSQL, int64(0), now)
 }

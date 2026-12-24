@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { authenticateAdminRequest } from "../fixtures/api-helpers";
 import { expect, test } from "../fixtures/context-path";
 import { deleteCapabilityPlugins, installAssetPlugin } from "../fixtures/plugin-zip";
 
@@ -12,10 +11,10 @@ function html(testId: string, label: string): string {
 
 // A plugin asset's auth comes from its manifest policy, not from the route
 // table. The entry document and its subresources must share an auth bucket.
-test("plugin assets enforce their declared auth policy", async ({ page, request, browser }) => {
+test("plugin assets enforce their declared auth policy", async ({ page, browser }) => {
 	test.setTimeout(90_000);
 
-	await authenticateAdminRequest(request);
+	const request = page.request;
 
 	const suffix = `${Date.now()}${randomUUID().slice(0, 4)}`;
 	const pluginName = `${PLUGIN_PREFIX}-${suffix}`;

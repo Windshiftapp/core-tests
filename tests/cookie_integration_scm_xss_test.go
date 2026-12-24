@@ -85,7 +85,7 @@ func TestCookieAuth_SCMProviderXSS(t *testing.T) {
 }
 
 func TestCookieAuth_EmailProviderXSS(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, ts)
 
 	resp := MakeAuthRequest(t, ts, http.MethodPost, "/admin/email-providers",

@@ -10,7 +10,7 @@ import (
 // TestEmailTemplateTranslationCRUD covers the admin per-locale override
 // endpoints: upsert, list, validation, and delete.
 func TestEmailTemplateTranslationCRUD(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	type translationDoc struct {
@@ -106,7 +106,7 @@ func TestEmailTemplateTranslationCRUD(t *testing.T) {
 // TestEmailTemplatePreviewRendersLocale proves the preview honors the locale,
 // so an admin sees the override (or localized built-in default) they will ship.
 func TestEmailTemplatePreviewRendersLocale(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	type templateDoc struct {

@@ -7,9 +7,37 @@ import (
 	"testing"
 
 	"windshift/internal/models"
+	"windshift/internal/repository"
 	"windshift/internal/testutils"
 	"windshift/internal/validation"
 )
+
+func TestWorkspaceCountAfterServiceCreate(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	seed := tdb.SeedTestData(t)
+	db := testutils.CountQueries(tdb.GetDatabase())
+	t.Cleanup(func() { repository.InvalidateItemListCountCache(db, seed.WorkspaceID) })
+	repo := repository.NewItemRepository(db)
+	check := func(want int) {
+		t.Helper()
+		page, err := repo.FindAllWithDetailsPageContext(t.Context(), repository.ItemListParams{
+			WorkspaceIDs: []int{seed.WorkspaceID},
+			Filters:      repository.ItemFilters{WorkspaceID: &seed.WorkspaceID},
+		})
+		if err != nil || page.Total != want || len(page.Items) != want {
+			t.Fatalf("page total %d, items %d, error %v, want %d", page.Total, len(page.Items), err, want)
+		}
+	}
+	check(0)
+	if _, err := CreateItem(db, ItemCreationParams{WorkspaceID: seed.WorkspaceID, Title: "List after create", StatusID: &seed.StatusID}); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if n := db.CountQueriesContaining("SELECT COUNT(*) FROM items WHERE workspace_id"); n != 1 {
+		t.Fatalf("exact counts = %d, want only the initial load", n)
+	}
+}
 
 type recordingItemCreatedEmitter struct {
 	items         []*models.Item

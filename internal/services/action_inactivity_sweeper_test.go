@@ -225,3 +225,250 @@ func TestInactivitySweeperOnlyFiresItsOwnAction(t *testing.T) {
 		t.Fatalf("events not targeted per action: %v", f.emitter.emitted)
 	}
 }
+
+// A secondary item_inactive trigger (one that is not the action's primary
+// trigger) must still schedule its own threshold and identify itself in the
+// emitted event.
+func TestInactivitySweeperFiresSecondaryTrigger(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	config, err := json.Marshal(models.ActionTriggerConfig{InactiveHours: 24})
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	createdAt := now.Add(-time.Hour)
+	var actionID int
+	if err := f.db.QueryRowWrite(`INSERT INTO actions (workspace_id, name, is_enabled, trigger_type, trigger_config, created_at, updated_at) VALUES (?, 'secondary inactive', true, 'item_created', '{}', ?, ?) RETURNING id`,
+		f.workspaceID, createdAt, createdAt).Scan(&actionID); err != nil {
+		t.Fatalf("insert action: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config) VALUES (?, 1, 'item_inactive', ?)`,
+		actionID, string(config)); err != nil {
+		t.Fatalf("insert secondary trigger: %v", err)
+	}
+
+	item := f.insertItem(t, "stale secondary", f.openStatus, 0, now.Add(-48*time.Hour))
+	if emitted := f.sweeper.SweepOnce(now); emitted != 1 {
+		t.Fatalf("emitted = %d, want the stale item to fire the secondary trigger", emitted)
+	}
+	event := f.emitter.emitted[0]
+	if event.ItemID != item {
+		t.Fatalf("event item = %d, want %d", event.ItemID, item)
+	}
+	if event.NewValues["action_id"] != actionID {
+		t.Fatalf("event action = %v, want %d", event.NewValues["action_id"], actionID)
+	}
+	if event.NewValues["trigger_position"] != 1 {
+		t.Fatalf("event trigger_position = %v, want 1", event.NewValues["trigger_position"])
+	}
+}
+
+// Two item_inactive triggers on one action keep independent marks: the shorter
+// threshold firing must not suppress the longer one for the same idle period.
+func TestInactivitySweeperFiresEachThresholdIndependently(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	shortCfg, err := json.Marshal(models.ActionTriggerConfig{InactiveHours: 24})
+	if err != nil {
+		t.Fatalf("marshal short config: %v", err)
+	}
+	longCfg, err := json.Marshal(models.ActionTriggerConfig{InactiveHours: 48})
+	if err != nil {
+		t.Fatalf("marshal long config: %v", err)
+	}
+	createdAt := now.Add(-time.Hour)
+	var actionID int
+	if err := f.db.QueryRowWrite(`INSERT INTO actions (workspace_id, name, is_enabled, trigger_type, trigger_config, created_at, updated_at) VALUES (?, 'two thresholds', true, 'item_inactive', ?, ?, ?) RETURNING id`,
+		f.workspaceID, string(shortCfg), createdAt, createdAt).Scan(&actionID); err != nil {
+		t.Fatalf("insert action: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config) VALUES (?, 0, 'item_inactive', ?), (?, 1, 'item_inactive', ?)`,
+		actionID, string(shortCfg), actionID, string(longCfg)); err != nil {
+		t.Fatalf("insert triggers: %v", err)
+	}
+	item := f.insertItem(t, "stale for both", f.openStatus, 0, now.Add(-72*time.Hour))
+
+	// At 25 hours idle only the 24-hour trigger qualifies.
+	if emitted := f.sweeper.SweepOnce(now.Add(-47 * time.Hour)); emitted != 1 {
+		t.Fatalf("short-threshold sweep emitted %d, want 1", emitted)
+	}
+	if pos := f.emitter.emitted[0].NewValues["trigger_position"]; pos != 0 {
+		t.Fatalf("short-threshold position = %v, want 0", pos)
+	}
+	// At 49 hours the 48-hour trigger still fires despite the earlier mark.
+	if emitted := f.sweeper.SweepOnce(now.Add(-23 * time.Hour)); emitted != 1 {
+		t.Fatalf("long-threshold sweep emitted %d, want 1", emitted)
+	}
+	event := f.emitter.emitted[1]
+	if event.ItemID != item {
+		t.Fatalf("long-threshold item = %d, want %d", event.ItemID, item)
+	}
+	if pos := event.NewValues["trigger_position"]; pos != 1 {
+		t.Fatalf("long-threshold position = %v, want 1", pos)
+	}
+}
+
+// Removing an earlier trigger renumbers the remaining triggers. The firing
+// mark must follow the trigger identity, not its position, so the same idle
+// period does not fire again after the reorder.
+func TestInactivitySweeperMarkSurvivesTriggerRemoval(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	config, err := json.Marshal(models.ActionTriggerConfig{InactiveHours: 24})
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	createdAt := now.Add(-time.Hour)
+	var actionID int
+	if err := f.db.QueryRowWrite(`INSERT INTO actions (workspace_id, name, is_enabled, trigger_type, trigger_config, created_at, updated_at) VALUES (?, 'reorder', true, 'manual', '{}', ?, ?) RETURNING id`,
+		f.workspaceID, createdAt, createdAt).Scan(&actionID); err != nil {
+		t.Fatalf("insert action: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config) VALUES (?, 0, 'manual', '{}'), (?, 1, 'item_inactive', ?)`,
+		actionID, actionID, string(config)); err != nil {
+		t.Fatalf("insert triggers: %v", err)
+	}
+	item := f.insertItem(t, "stale", f.openStatus, 0, now.Add(-48*time.Hour))
+
+	if emitted := f.sweeper.SweepOnce(now); emitted != 1 {
+		t.Fatalf("first sweep emitted %d, want 1", emitted)
+	}
+	if pos := f.emitter.emitted[0].NewValues["trigger_position"]; pos != 1 {
+		t.Fatalf("first sweep position = %v, want 1", pos)
+	}
+
+	// Drop the manual trigger; the item_inactive trigger moves to position 0.
+	if _, err := f.db.ExecWrite(`DELETE FROM action_triggers WHERE action_id = ? AND trigger_type = 'manual'`, actionID); err != nil {
+		t.Fatalf("delete manual trigger: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`UPDATE action_triggers SET position = 0 WHERE action_id = ? AND trigger_type = 'item_inactive'`, actionID); err != nil {
+		t.Fatalf("renumber trigger: %v", err)
+	}
+
+	if emitted := f.sweeper.SweepOnce(now); emitted != 0 {
+		t.Fatalf("sweep after reorder emitted %d, want 0 for the same idle period", emitted)
+	}
+	_ = item
+}
+
+// A pre-upgrade mark is backfilled with the action's trigger_config by the
+// mark-key migration, so it must still suppress a re-fire for the same idle
+// period.
+func TestInactivitySweeperPreservesMigratedMark(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	action := f.insertInactiveAction(t, 24)
+	item := f.insertItem(t, "stale with migrated mark", f.openStatus, 0, now.Add(-48*time.Hour))
+	if _, err := f.db.ExecWrite(`INSERT INTO action_trigger_marks (action_id, item_id, trigger_key, last_activity_at, marked_at) VALUES (?, ?, ?, ?, ?)`,
+		action.ID, item, models.ActionTriggerKey(models.ActionTriggerItemInactive, action.TriggerConfig), now.Add(-48*time.Hour), now); err != nil {
+		t.Fatalf("insert migrated mark: %v", err)
+	}
+	if emitted := f.sweeper.SweepOnce(now); emitted != 0 {
+		t.Fatalf("emitted = %d, want 0: the migrated mark must suppress re-firing", emitted)
+	}
+}
+
+// A migrated 24-hour mark must not suppress a newly added 48-hour trigger on
+// the same action.
+func TestInactivitySweeperMigratedMarkDoesNotBlockNewThreshold(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	shortCfg, err := json.Marshal(models.ActionTriggerConfig{InactiveHours: 24})
+	if err != nil {
+		t.Fatalf("marshal short config: %v", err)
+	}
+	longCfg, err := json.Marshal(models.ActionTriggerConfig{InactiveHours: 48})
+	if err != nil {
+		t.Fatalf("marshal long config: %v", err)
+	}
+	createdAt := now.Add(-time.Hour)
+	var actionID int
+	if err := f.db.QueryRowWrite(`INSERT INTO actions (workspace_id, name, is_enabled, trigger_type, trigger_config, created_at, updated_at) VALUES (?, 'upgraded thresholds', true, 'item_inactive', ?, ?, ?) RETURNING id`,
+		f.workspaceID, string(shortCfg), createdAt, createdAt).Scan(&actionID); err != nil {
+		t.Fatalf("insert action: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config) VALUES (?, 0, 'item_inactive', ?), (?, 1, 'item_inactive', ?)`,
+		actionID, string(shortCfg), actionID, string(longCfg)); err != nil {
+		t.Fatalf("insert triggers: %v", err)
+	}
+	item := f.insertItem(t, "stale for both", f.openStatus, 0, now.Add(-72*time.Hour))
+	// The migrated mark carries the 24-hour trigger's config.
+	if _, err := f.db.ExecWrite(`INSERT INTO action_trigger_marks (action_id, item_id, trigger_key, last_activity_at, marked_at) VALUES (?, ?, ?, ?, ?)`,
+		actionID, item, models.ActionTriggerKey(models.ActionTriggerItemInactive, string(shortCfg)), now.Add(-72*time.Hour), now); err != nil {
+		t.Fatalf("insert migrated mark: %v", err)
+	}
+
+	if emitted := f.sweeper.SweepOnce(now); emitted != 1 {
+		t.Fatalf("emitted = %d, want the 48-hour trigger to fire", emitted)
+	}
+	if pos := f.emitter.emitted[0].NewValues["trigger_position"]; pos != 1 {
+		t.Fatalf("fired position = %v, want 1", pos)
+	}
+}
+
+// An empty-key mark is not a wildcard: it belongs to no trigger, so it must
+// not suppress a trigger whose key differs. (The migration backfills legacy
+// marks, so empty keys should not survive an upgrade.)
+func TestInactivitySweeperIgnoresEmptyKeyMark(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	action := f.insertInactiveAction(t, 24)
+	item := f.insertItem(t, "stale with empty-key mark", f.openStatus, 0, now.Add(-48*time.Hour))
+	if _, err := f.db.ExecWrite(`INSERT INTO action_trigger_marks (action_id, item_id, trigger_key, last_activity_at, marked_at) VALUES (?, ?, '', ?, ?)`,
+		action.ID, item, now.Add(-48*time.Hour), now); err != nil {
+		t.Fatalf("insert empty-key mark: %v", err)
+	}
+	if emitted := f.sweeper.SweepOnce(now); emitted != 1 {
+		t.Fatalf("emitted = %d, want 1: an empty-key mark is not the trigger's key", emitted)
+	}
+}
+
+// Saving an action re-serializes its trigger config (the editor parses and
+// re-encodes it). That write must not re-arm the inactivity mark; only a real
+// threshold change may fire again.
+func TestInactivitySweeperMarkSurvivesConfigReserialization(t *testing.T) {
+	f := newInactivityFixture(t)
+	now := time.Now().UTC()
+	spaced := `{"inactive_hours": 24}`
+	compact := `{"inactive_hours":24}`
+	createdAt := now.Add(-time.Hour)
+	var actionID int
+	if err := f.db.QueryRowWrite(`INSERT INTO actions (workspace_id, name, is_enabled, trigger_type, trigger_config, created_at, updated_at) VALUES (?, 'reserialized', true, 'item_inactive', ?, ?, ?) RETURNING id`,
+		f.workspaceID, spaced, createdAt, createdAt).Scan(&actionID); err != nil {
+		t.Fatalf("insert action: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config) VALUES (?, 0, 'item_inactive', ?)`,
+		actionID, spaced); err != nil {
+		t.Fatalf("insert trigger: %v", err)
+	}
+	item := f.insertItem(t, "stale", f.openStatus, 0, now.Add(-72*time.Hour))
+	if _, err := f.db.ExecWrite(`INSERT INTO action_trigger_marks (action_id, item_id, trigger_key, last_activity_at, marked_at) VALUES (?, ?, ?, ?, ?)`,
+		actionID, item, models.ActionTriggerKey(models.ActionTriggerItemInactive, spaced), now.Add(-72*time.Hour), now); err != nil {
+		t.Fatalf("insert mark: %v", err)
+	}
+	if emitted := f.sweeper.SweepOnce(now); emitted != 0 {
+		t.Fatalf("first sweep emitted %d, want 0", emitted)
+	}
+
+	// The editor's re-serialization must not change the trigger identity.
+	if _, err := f.db.ExecWrite(`UPDATE action_triggers SET trigger_config = ? WHERE action_id = ?`, compact, actionID); err != nil {
+		t.Fatalf("reserialize trigger: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`UPDATE actions SET trigger_config = ? WHERE id = ?`, compact, actionID); err != nil {
+		t.Fatalf("reserialize action: %v", err)
+	}
+	if emitted := f.sweeper.SweepOnce(now); emitted != 0 {
+		t.Fatalf("sweep after reserialization emitted %d, want 0", emitted)
+	}
+
+	// A genuine threshold change is a new trigger and may fire.
+	if _, err := f.db.ExecWrite(`UPDATE action_triggers SET trigger_config = ? WHERE action_id = ?`, `{"inactive_hours":48}`, actionID); err != nil {
+		t.Fatalf("change threshold: %v", err)
+	}
+	if _, err := f.db.ExecWrite(`UPDATE actions SET trigger_config = ? WHERE id = ?`, `{"inactive_hours":48}`, actionID); err != nil {
+		t.Fatalf("change action threshold: %v", err)
+	}
+	if emitted := f.sweeper.SweepOnce(now); emitted != 1 {
+		t.Fatalf("sweep after threshold change emitted %d, want 1", emitted)
+	}
+}

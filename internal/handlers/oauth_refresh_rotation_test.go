@@ -80,6 +80,7 @@ func newOAuthRefreshRotationTest(t *testing.T) (*OAuthHandler, *auth.TokenManage
 	}
 
 	tm := auth.NewTokenManager(tdb.Database, nil)
+	t.Cleanup(func() { _ = tm.Close() })
 	h := &OAuthHandler{db: tdb.Database, tokenManager: tm}
 	client, err := h.lookupEnabledClientByClientID(refreshTestClientID)
 	if err != nil {

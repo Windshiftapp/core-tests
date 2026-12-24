@@ -4,6 +4,7 @@ import BoardExample from "./pages/BoardExample.svelte";
 import FormExample from "./pages/FormExample.svelte";
 
 vi.mock("../../lib/stores/i18n.svelte.js", () => ({
+	i18n: { locale: "en", getLocale: () => "en" },
 	t: vi.fn((key) => key),
 }));
 
@@ -12,7 +13,18 @@ beforeEach(() => {
 });
 
 describe("design system composition examples", () => {
-	it("filters the board by search text and priority", async () => {
+	it("filters the board by search text and priority", async ({
+		onTestFinished,
+	}) => {
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		onTestFinished(() => vi.unstubAllGlobals());
 		render(BoardExample);
 
 		expect(

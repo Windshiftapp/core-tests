@@ -2,6 +2,14 @@ import { describe, expect, test } from 'vitest';
 import { QLBuilder, QLEvaluator } from './ql.js';
 
 describe('QLBuilder.tryParseToBuilder', () => {
+  test.each(['cfid_41 = reporter', 'cfid_41 IN (7, "8")'])(
+    'keeps a user predicate in raw mode when the builder would change its meaning: %s',
+    (query) => {
+      const customFields = [{ id: 'cfid_41', type: 'user', name: 'Reviewer' }];
+      expect(QLBuilder.tryParseToBuilder(query, { customFields })).toBeNull();
+    }
+  );
+
   test('returns null on empty input', () => {
     expect(QLBuilder.tryParseToBuilder('')).toBeNull();
     expect(QLBuilder.tryParseToBuilder('   ')).toBeNull();
@@ -184,6 +192,55 @@ describe('QLBuilder.tryParseToBuilder', () => {
     ]);
     expect(parsed?.dropped).toBe(false);
     expect(QLBuilder.buildQuery(parsed)).toBe(query);
+  });
+
+  test('serializes dynamic values with the catalog value type', () => {
+    const field = { id: 'projectId', type: 'enum', valueType: 'number' };
+
+    expect(QLBuilder.buildFieldCondition({ field, operator: '>', value: 7, values: [] })).toBe(
+      '`projectId` > 7'
+    );
+    expect(
+      QLBuilder.buildFieldCondition({ field, operator: 'IN', value: '', values: [7, 8] })
+    ).toBe('`projectId` IN (7, 8)');
+  });
+
+  test('keeps named user and group references quoted on numeric fields', () => {
+    const field = { id: 'assignee', type: 'user', valueType: 'number' };
+
+    expect(
+      QLBuilder.buildFieldCondition({ field, operator: 'IN', value: '', values: [7] })
+    ).toBe('`assignee` IN (7)');
+    expect(
+      QLBuilder.buildFieldCondition({
+        field,
+        operator: 'IN',
+        value: '',
+        values: ['Support Team', 'jdoe'],
+      })
+    ).toBe('`assignee` IN ("Support Team", "jdoe")');
+  });
+
+  test('serializes contains operands as text regardless of the field value type', () => {
+    const field = { id: 'assignee', type: 'user', valueType: 'number' };
+
+    expect(QLBuilder.buildFieldCondition({ field, operator: '~', value: 123, values: [] })).toBe(
+      '`assignee` ~ "123"'
+    );
+    expect(QLBuilder.buildFieldCondition({ field, operator: '~', value: '123', values: [] })).toBe(
+      '`assignee` ~ "123"'
+    );
+  });
+
+  test('keeps a false boolean operand in the built query', () => {
+    const query = QLBuilder.buildQuery({
+      dynamicFields: [
+        { field: { id: 'isTask', type: 'boolean', valueType: 'boolean' }, operator: '=', value: false, values: [] },
+        { field: { id: 'status', type: 'text', valueType: 'string' }, operator: '=', value: 'open', values: [] },
+      ],
+    });
+
+    expect(query).toBe('`isTask` = false AND `status` = "open"');
   });
 
   test('builds null checks without requiring a value', () => {

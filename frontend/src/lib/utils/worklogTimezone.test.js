@@ -9,7 +9,16 @@ vi.mock('../stores/i18n.svelte.js', () => ({
   t: (key) => key,
 }));
 
-import { addDaysToKey, dateKeyInZone, formatClockInZone, mondayKeyInZone, monthBoundsInZone, splitWorklogMinutesByDay } from './worklogTimezone.js';
+import {
+  addDaysToKey,
+  dateKeyInZone,
+  formatClockInZone,
+  instantForCivilClock,
+  minutesBetweenCivilClocks,
+  mondayKeyInZone,
+  monthBoundsInZone,
+  splitWorklogMinutesByDay,
+} from './worklogTimezone.js';
 
 // 2026-08-06T05:00:00Z = Aug 5, 23:00 Denver and Aug 6, 14:00 Tokyo.
 const OVERNIGHT_START = 1785992400;
@@ -102,5 +111,63 @@ describe('addDaysToKey', () => {
     expect(addDaysToKey('2026-08-31', 1)).toBe('2026-09-01');
     expect(addDaysToKey('2026-03-01', -1)).toBe('2026-02-28');
     expect(addDaysToKey('2026-12-31', 1)).toBe('2027-01-01');
+  });
+});
+
+describe('instantForCivilClock', () => {
+  test('resolves a civil clock on a date in the timezone', () => {
+    // 2026-11-16 12:00 in New York is 17:00 UTC (EST).
+    expect(instantForCivilClock('2026-11-16', '12:00', 'America/New_York')).toBe(
+      Date.UTC(2026, 10, 16, 17, 0) / 1000
+    );
+    expect(instantForCivilClock('2026-11-16', '12:00', 'UTC')).toBe(
+      Date.UTC(2026, 10, 16, 12, 0) / 1000
+    );
+  });
+
+  test('rejects a clock in the skipped spring-forward hour', () => {
+    // 02:30 does not exist on 2026-03-08 in New York; the server rejects it, so
+    // the helper must not pick an approximated instant.
+    expect(instantForCivilClock('2026-03-08', '02:30', 'America/New_York')).toBeNull();
+  });
+
+  test('rejects an ambiguous clock in the repeated fall-back hour', () => {
+    // 01:30 happens twice on 2026-11-01 in New York; the server rejects it.
+    expect(instantForCivilClock('2026-11-01', '01:30', 'America/New_York')).toBeNull();
+    // 00:30 and 03:30 are unambiguous on that date.
+    expect(instantForCivilClock('2026-11-01', '00:30', 'America/New_York')).toBe(
+      Date.UTC(2026, 10, 1, 4, 30) / 1000
+    );
+    expect(instantForCivilClock('2026-11-01', '03:30', 'America/New_York')).toBe(
+      Date.UTC(2026, 10, 1, 8, 30) / 1000
+    );
+  });
+
+  test('rejects malformed input', () => {
+    expect(instantForCivilClock('', '12:00', 'UTC')).toBeNull();
+    expect(instantForCivilClock('2026-11-16', '', 'UTC')).toBeNull();
+  });
+});
+
+describe('minutesBetweenCivilClocks', () => {
+  test('returns the elapsed minutes of a clock pair', () => {
+    expect(minutesBetweenCivilClocks('2026-11-16', '09:00', '10:00', 'UTC')).toBe(60);
+  });
+
+  test('resolves an end at or before the start on the following day', () => {
+    expect(minutesBetweenCivilClocks('2026-11-16', '23:00', '01:00', 'UTC')).toBe(120);
+  });
+
+  test('counts elapsed rather than wall-clock hours across a DST boundary', () => {
+    // Spring forward: 00:00-04:00 is three elapsed hours in New York.
+    expect(minutesBetweenCivilClocks('2026-03-08', '00:00', '04:00', 'America/New_York')).toBe(
+      180
+    );
+    expect(minutesBetweenCivilClocks('2026-03-08', '00:00', '04:00', 'UTC')).toBe(240);
+  });
+
+  test('returns zero when either clock cannot be resolved', () => {
+    expect(minutesBetweenCivilClocks('2026-03-08', '02:30', '04:00', 'America/New_York')).toBe(0);
+    expect(minutesBetweenCivilClocks('2026-11-01', '00:30', '01:30', 'America/New_York')).toBe(0);
   });
 });

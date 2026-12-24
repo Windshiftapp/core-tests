@@ -136,3 +136,119 @@ func TestAdminConfiguredHTTPClientAllowsLocalhostByDefault(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 }
+
+// A base URL that carries a version segment followed by more path (a gateway
+// such as https://host/v1/unified-model) must not receive a second /v1, while a
+// prefix-only base still gets the version appended.
+func TestJoinProviderPathDeduplicatesVersionSegmentAfterBasePath(t *testing.T) {
+	tests := []struct {
+		name string
+		base string
+		path string
+		want string
+	}{
+		{
+			name: "gateway version segment then resource path",
+			base: "https://gateway.example.com/v1/unified-model",
+			path: "/v1/models",
+			want: "https://gateway.example.com/v1/unified-model/models",
+		},
+		{
+			name: "gateway version segment then chat path",
+			base: "https://gateway.example.com/v1/unified-model",
+			path: "/v1/chat/completions",
+			want: "https://gateway.example.com/v1/unified-model/chat/completions",
+		},
+		{
+			name: "reverse-proxy prefix without a version keeps the version",
+			base: "https://gateway.example.com/openai",
+			path: "/v1/models",
+			want: "https://gateway.example.com/openai/v1/models",
+		},
+		{
+			name: "different version in base is not stripped",
+			base: "https://host/v2",
+			path: "/v1/models",
+			want: "https://host/v2/v1/models",
+		},
+		{
+			name: "version-like suffix in base is not stripped",
+			base: "https://host/v1beta",
+			path: "/v1/models",
+			want: "https://host/v1beta/v1/models",
+		},
+		{
+			name: "host that only looks like a version is not stripped",
+			base: "https://v1.example.com",
+			path: "/v1/models",
+			want: "https://v1.example.com/v1/models",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := joinProviderPath(tt.base, tt.path); got != tt.want {
+				t.Fatalf("joinProviderPath(%q, %q) = %q, want %q", tt.base, tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+// fantasyOpenAIBaseURL hands the SDK a base it appends /chat/completions to, so
+// the version must be dropped when the base already carries it.
+func TestFantasyOpenAIBaseURLDeduplicatesVersionSegment(t *testing.T) {
+	tests := []struct {
+		name     string
+		base     string
+		endpoint string
+		want     string
+	}{
+		{
+			name:     "gateway version segment is not doubled",
+			base:     "https://gateway.example.com/v1/unified-model",
+			endpoint: "/v1/chat/completions",
+			want:     "https://gateway.example.com/v1/unified-model",
+		},
+		{
+			name:     "root base gains the version",
+			base:     "https://api.deepseek.com",
+			endpoint: "/v1/chat/completions",
+			want:     "https://api.deepseek.com/v1",
+		},
+		{
+			name:     "versioned base keeps a single version",
+			base:     "https://api.deepseek.com/v1",
+			endpoint: "/v1/chat/completions",
+			want:     "https://api.deepseek.com/v1",
+		},
+		{
+			name:     "reverse-proxy prefix keeps the version",
+			base:     "https://gateway.example.com/openai",
+			endpoint: "/v1/chat/completions",
+			want:     "https://gateway.example.com/openai/v1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fantasyOpenAIBaseURL(tt.base, tt.endpoint); got != tt.want {
+				t.Fatalf("fantasyOpenAIBaseURL(%q, %q) = %q, want %q", tt.base, tt.endpoint, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsVersionPathSegment(t *testing.T) {
+	versions := []string{"v1", "v2", "v10", "v4", "v1beta", "v1alpha"}
+	for _, segment := range versions {
+		if !isVersionPathSegment(segment) {
+			t.Errorf("isVersionPathSegment(%q) = false, want true", segment)
+		}
+	}
+	notVersions := []string{"", "v", "V1", "version", "1v", "chat", "v1Beta", "models"}
+	for _, segment := range notVersions {
+		if isVersionPathSegment(segment) {
+			t.Errorf("isVersionPathSegment(%q) = true, want false", segment)
+		}
+	}
+}

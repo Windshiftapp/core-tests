@@ -1,10 +1,11 @@
-import { expect, test } from '../fixtures/context-path';
 import {
   createTemplateViaAPI,
   createWorkspaceViaAPI,
   listItemTypesViaAPI,
 } from '../fixtures/api-helpers';
+import { expect, test } from '../fixtures/context-path';
 import { generateWorkspace } from '../fixtures/test-data';
+import { selectCreateWorkspace } from '../helpers/mobile-workspace';
 import { ItemPage } from '../pages/item.page';
 
 /**
@@ -42,6 +43,69 @@ test.describe('Work item templates (WI-438)', () => {
     await expect(page.locator(descriptionEditor)).toContainText('SELECTABLE_BODY_MARKER');
   });
 
+  for (const surface of ['desktop', 'mobile']) {
+    test(`${surface} template picker keeps edited text unless replacement is confirmed`, async ({
+      page,
+      request,
+    }) => {
+      const ws = await createWorkspaceViaAPI(request, generateWorkspace());
+      const templates: { id: number; name: string }[] = [];
+      for (const name of ['A-steps', 'B-summary']) {
+        templates.push(
+          await createTemplateViaAPI(request, {
+            workspace_id: ws.id,
+            name,
+            description_body: `Body for ${name}`,
+          })
+        );
+      }
+      const mobile = surface === 'mobile';
+      if (mobile) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto('/m/new');
+        await selectCreateWorkspace(page, ws);
+      } else {
+        await new ItemPage(page).gotoWorkspaceBacklog(String(ws.id));
+        await page.locator('#global-create-button').click();
+      }
+      const picker = page.getByTestId('template-picker');
+      const editor = mobile
+        ? page.getByTestId('create-description')
+        : page.getByTestId('create-modal').getByTestId('milkdown-content');
+      const choose = async (index: number) => {
+        if (mobile) {
+          await picker.selectOption(String(templates[index].id));
+        } else {
+          await picker.click();
+          await page.getByTestId('template-picker-option').nth(index).click();
+        }
+      };
+      const expectDescription = (text: string) =>
+        mobile ? expect(editor).toHaveValue(text) : expect(editor).toHaveText(text);
+      const expectSelection = (index: number) =>
+        mobile
+          ? expect(picker).toHaveValue(String(templates[index].id))
+          : expect(picker).toHaveText(templates[index].name);
+
+      await choose(0);
+      await expectDescription('Body for A-steps');
+      await editor.fill('My unsaved description');
+      await choose(1);
+      await expect(page.getByTestId('dialog-modal')).toContainText('B-summary');
+      await page.getByTestId('dialog-cancel').click();
+      await expectSelection(0);
+      await expectDescription('My unsaved description');
+
+      await choose(1);
+      await page.getByTestId('dialog-confirm').click();
+      await expectSelection(1);
+      await expectDescription('Body for B-summary');
+      await choose(0);
+      await expectDescription('Body for A-steps');
+      await expect(page.getByTestId('dialog-modal')).toBeHidden();
+    });
+  }
+
   test('mandatory template auto-fills and disables the picker on type change', async ({
     page,
     request,
@@ -55,7 +119,7 @@ test.describe('Work item templates (WI-438)', () => {
 
     // The item-type picker (distinct from the modal's entity-type selector).
     const typeChip = page.getByTestId('create-item-type-chip');
-    const currentName = (await typeChip.innerText()).trim();
+    const currentName = (await typeChip.textContent())?.trim();
 
     // Open the dropdown (scoped to this chip via aria-controls) and pick a type
     // different from the current one — the template load fires on type change.
@@ -122,5 +186,4 @@ test.describe('Work item templates (WI-438)', () => {
     await expect(page.getByTestId('item-template-list')).toContainText('admin-editor-template');
     await expect(page.getByTestId('item-template-save')).toBeHidden();
   });
-
 });

@@ -78,7 +78,7 @@ func TestCFVIndexBuildScheduler(t *testing.T) {
 	if GetDBType() != "postgres" {
 		t.Skip("index_build job is Postgres-only; SQLite defers to startup materialization")
 	}
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 
 	t.Run("enable_index_defers_then_scheduler_builds_it_concurrently", func(t *testing.T) {

@@ -1,13 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { writable } from 'svelte/store';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { items } from '../../api/items.js';
 import { configurationSets, customFields, hierarchyLevels, itemTypes, linkTypes, links, priorities, screens } from '../../api/configuration.js';
 import { attachments, getDiagrams } from '../../api/misc.js';
 import { time } from '../../api/time.js';
 import { customerOrganisations } from '../../api/portal.js';
 import { workspaces } from '../../api/workspaces.js';
-import { iterations, milestones } from '../../api/milestones.js';
+import { iterations, milestones } from '../../api/planning.js';
 import { requestTypes } from '../../api/channels.js';
 import { actions } from '../../api/actions.js';
 
@@ -56,11 +56,13 @@ vi.mock('../../api/misc.js', () => ({
         getByItem: vi.fn().mockResolvedValue({ data: [], pagination: null }),
       },
   getDiagrams: vi.fn(),
+  // workspaceDataStore reads the label directory during initialize.
+  labels: { getAll: vi.fn().mockResolvedValue([]) },
 }))
 
 vi.mock('../../api/time.js', () => ({
   time: {
-        projects: { getByWorkspace: vi.fn() },
+        projects: { getByWorkspace: vi.fn(), getAll: vi.fn(async () => []) },
         worklogs: { getByItem: vi.fn() },
       },
 }))
@@ -79,7 +81,7 @@ vi.mock('../../api/workspaces.js', () => ({
       },
 }))
 
-vi.mock('../../api/milestones.js', () => ({
+vi.mock('../../api/planning.js', () => ({
   milestones: { getAll: vi.fn() },
   iterations: { getAll: vi.fn() },
   milestoneCategories: { getAll: vi.fn().mockResolvedValue([]) },
@@ -110,9 +112,9 @@ vi.mock('../../stores/workspacePermissions.svelte.js', async () => {
   return {
     workspacePermissions: {
           hasPermission: () => true,
-          canEdit: () => true,
-          canDelete: () => true,
-          canCreate: () => true,
+          canEdit: vi.fn(() => true),
+          canDelete: vi.fn(() => true),
+          canCreate: vi.fn(() => true),
         },
   };
 })
@@ -150,10 +152,11 @@ vi.mock('../../composables/useItemAttachments.svelte.js', () => ({
     load: vi.fn().mockResolvedValue(undefined),
   }),
 }));
-const itemEventStream = vi.hoisted(() => ({ onReconcile: null, onDeleted: null }));
+const itemEventStream = vi.hoisted(() => ({ onReconcile: null, onDeleted: null, getItemId: null }));
 
 vi.mock('../../composables/useItemEventStream.svelte.js', () => ({
-  useItemEventStream: (_getItemId, handlers = {}) => {
+  useItemEventStream: (getItemId, handlers = {}) => {
+    itemEventStream.getItemId = getItemId;
     itemEventStream.onReconcile = handlers.onReconcile ?? null;
     itemEventStream.onDeleted = handlers.onDeleted ?? null;
     return { connected: false };
@@ -162,7 +165,7 @@ vi.mock('../../composables/useItemEventStream.svelte.js', () => ({
 vi.mock('../../utils/contextCommands.js', () => ({
   registerContextCommands: vi.fn(),
   unregisterContextCommands: vi.fn(),
-  createContextCommand: vi.fn(),
+  createContextCommand: (command) => command,
   COMMAND_PRIORITIES: {},
 }));
 vi.mock('../../utils/clipboard.js', () => ({ copyToClipboard: vi.fn() }));
@@ -185,10 +188,10 @@ vi.mock('../../dialogs/DeleteItemDialog.svelte', async () => ({
 vi.mock('../../dialogs/LinkItemModal.svelte', async () => ({
   default: (await import('./ItemDetailChildStub.svelte')).default,
 }));
-vi.mock('../../dialogs/AIViewModal.svelte', async () => ({
+vi.mock('./itemdetailview/AIViewModal.svelte', async () => ({
   default: (await import('./ItemDetailChildStub.svelte')).default,
 }));
-vi.mock('../../dialogs/AIConfirmModal.svelte', async () => ({
+vi.mock('./itemdetailview/AIConfirmModal.svelte', async () => ({
   default: (await import('./ItemDetailChildStub.svelte')).default,
 }));
 vi.mock('../../dialogs/TimeLogModal.svelte', async () => ({
@@ -197,10 +200,10 @@ vi.mock('../../dialogs/TimeLogModal.svelte', async () => ({
 vi.mock('../../dialogs/TestCaseViewModal.svelte', async () => ({
   default: (await import('./ItemDetailChildStub.svelte')).default,
 }));
-vi.mock('./CatchMeUpBriefing.svelte', async () => ({
+vi.mock('./itemdetailview/CatchMeUpBriefing.svelte', async () => ({
   default: (await import('./ItemDetailChildStub.svelte')).default,
 }));
-vi.mock('./FindSimilarResults.svelte', async () => ({
+vi.mock('./itemdetailview/FindSimilarResults.svelte', async () => ({
   default: (await import('./ItemDetailChildStub.svelte')).default,
 }));
 vi.mock('./ItemMoveWorkspaceDialog.svelte', async () => ({
@@ -227,9 +230,13 @@ vi.mock('./ItemDetailContent.svelte', async () => ({
 
 
 const { itemDetailStore } = await import('../../stores/itemDetailStore.svelte.js');
+const { workspacePermissions } = await import('../../stores/workspacePermissions.svelte.js');
+const { registerContextCommands } = await import('../../utils/contextCommands.js');
 const { workspaceDataStore } = await import('../../stores/workspaceDataStore.svelte.js');
 const { navigate } = await import('../../router.js');
 const { default: ItemDetail } = await import('./ItemDetail.svelte');
+const { default: TimeLogHost } = await import('../time/TimeLogHost.svelte');
+const { timeLogStore } = await import('../../stores/timeLogStore.svelte.js');
 
 function mockSuccessfulRelatedLoads() {
   workspaces.get.mockResolvedValue({ id: 1, configuration_set_id: null });
@@ -371,6 +378,34 @@ describe('ItemDetail stale-load ownership', () => {
     expect(navigate.mock.calls.length).toBe(callsAfterInitial + 1);
   });
 
+  it('does not subscribe the live stream to a key-route item number', async () => {
+    // The global item id differs from the workspace item number so the two
+    // representations cannot be confused.
+    items.getDetailSummaryByKey.mockResolvedValue(detailSummary(summaryItem(9001)));
+
+    render(ItemDetail, {
+      props: {
+        workspaceKey: 'WI',
+        itemNumber: 101,
+        itemId: 101,
+        workspaceId: null,
+        canonicalizeKeyRoute: true,
+        tab: 'comments',
+      },
+    });
+
+    // Before the key route resolves, the workspace item number must not be used
+    // as a global item id.
+    expect(itemEventStream.getItemId()).toBeNull();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 9001')
+    );
+
+    // Once resolved, the stream follows the real global id.
+    expect(itemEventStream.getItemId()).toBe(9001);
+  });
+
   it('reloads when the workspace key changes but the item number is unchanged', async () => {
     // W1 item 5 resolves to global id 5; W2 item 5 resolves to a different item.
     items.getDetailSummaryByKey.mockImplementation(
@@ -430,6 +465,164 @@ describe('ItemDetail stale-load ownership', () => {
   });
 });
 
+describe('ItemDetail permission entry points', () => {
+  afterEach(() => {
+    workspacePermissions.canEdit.mockReset();
+    workspacePermissions.canDelete.mockReset();
+    workspacePermissions.canCreate.mockReset();
+  });
+
+  it.each([
+    [false, false, false],
+    [false, false, true],
+    [true, false, false],
+    [false, true, true],
+    [true, true, false],
+  ])(
+    'exposes only authorized actions with edit=%s create=%s delete=%s',
+    async (edit, create, remove) => {
+      itemDetailStore.reset();
+      workspaceDataStore.reset();
+      mockSuccessfulRelatedLoads();
+      workspacePermissions.canEdit.mockReturnValue(edit);
+      workspacePermissions.canCreate.mockReturnValue(create);
+      workspacePermissions.canDelete.mockReturnValue(remove);
+      items.getDetailSummary.mockResolvedValueOnce(detailSummary(summaryItem(101), {
+        available_sub_issue_types: [{ id: 2, name: 'Task' }],
+      }));
+      render(ItemDetail, { props: { itemId: 101, workspaceId: 1, tab: 'comments' } });
+      await waitFor(() => {
+        expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 101');
+        expect(itemDetailStore.availableSubIssueTypes).toHaveLength(1);
+        expect(itemDetailStore.loading).toBe(false);
+      });
+
+      const commands = registerContextCommands.mock.lastCall[1].map(command => command.id);
+      expect(commands.includes('create-child-item')).toBe(create);
+      expect(commands.includes('add-link-to-item')).toBe(edit);
+      expect(commands).toContain('copy-item-link');
+      const menu = itemDetailStore.dropdownItems.map(entry => entry.id);
+      expect(menu.includes('copy')).toBe(edit);
+      expect(menu.includes('delete')).toBe(remove);
+      expect(menu).toContain('watch');
+    }
+  );
+});
+
+describe('ItemDetail item switch identity', () => {
+  beforeEach(() => {
+    itemDetailStore.reset();
+    workspaceDataStore.reset();
+    navigate.mockClear();
+    mockSuccessfulRelatedLoads();
+  });
+
+  it('does not render the outgoing item while the next summary is pending', async () => {
+    items.getDetailSummary.mockResolvedValueOnce(detailSummary(summaryItem(101)));
+
+    const { rerender } = render(ItemDetail, {
+      props: { itemId: 101, workspaceId: 1, tab: 'comments' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 101')
+    );
+
+    let releaseNext;
+    items.getDetailSummary.mockImplementationOnce(
+      () => new Promise((resolve) => (releaseNext = resolve))
+    );
+
+    await rerender({ itemId: 102, workspaceId: 1, tab: 'comments' });
+
+    // The outgoing item is dropped when the navigation starts, so its
+    // title/links cannot paint and its panels cannot mount against 101.
+    await waitFor(() => expect(itemDetailStore.item).toBeNull());
+    expect(itemDetailStore.loading).toBe(true);
+    expect(screen.getByTestId('item-detail-ready')).not.toHaveTextContent('Item 101');
+
+    releaseNext(detailSummary(summaryItem(102)));
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 102')
+    );
+  });
+
+  it('does not render the outgoing item inside the modal while the next summary is pending', async () => {
+    items.getDetailSummary.mockResolvedValueOnce(detailSummary(summaryItem(101)));
+
+    const { rerender } = render(ItemDetail, {
+      props: { itemId: 101, workspaceId: 1, isModal: true, tab: 'comments' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 101')
+    );
+
+    let releaseNext;
+    items.getDetailSummary.mockImplementationOnce(
+      () => new Promise((resolve) => (releaseNext = resolve))
+    );
+
+    await rerender({ itemId: 102, workspaceId: 1, isModal: true, tab: 'comments' });
+    await waitFor(() => expect(itemDetailStore.item).toBeNull());
+    expect(screen.getByTestId('item-detail-ready')).not.toHaveTextContent('Item 101');
+
+    releaseNext(detailSummary(summaryItem(102)));
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 102')
+    );
+  });
+
+  it('never renders a snapshot left behind by the previous open', async () => {
+    // Leave item 101 installed in the shared store, as the closed detail does.
+    items.getDetailSummary.mockResolvedValueOnce(detailSummary(summaryItem(101)));
+    await itemDetailStore.loadItem(1, 101);
+    expect(itemDetailStore.item?.id).toBe(101);
+
+    let releaseNext;
+    items.getDetailSummary.mockImplementationOnce(
+      () => new Promise((resolve) => (releaseNext = resolve))
+    );
+
+    render(ItemDetail, { props: { itemId: 102, workspaceId: 1, tab: 'comments' } });
+
+    // The view claims its identity before the first render, so the previous
+    // snapshot is gone synchronously and no panel can mount against it.
+    expect(itemDetailStore.item).toBeNull();
+    expect(screen.getByTestId('item-detail-ready')).not.toHaveTextContent('Item 101');
+
+    releaseNext(detailSummary(summaryItem(102)));
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 102')
+    );
+  });
+
+  it('keeps the view mounted while the same item reloads', async () => {
+    items.getDetailSummary.mockResolvedValue(detailSummary(summaryItem(101)));
+
+    render(ItemDetail, { props: { itemId: 101, workspaceId: 1, tab: 'comments' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 101')
+    );
+    await waitFor(() => expect(itemDetailStore.loading).toBe(false));
+
+    let releaseReload;
+    items.getDetailSummary.mockImplementationOnce(
+      () => new Promise((resolve) => (releaseReload = resolve))
+    );
+    void itemDetailStore.loadItem(1, 101);
+    await waitFor(() => expect(items.getDetailSummary).toHaveBeenCalledTimes(2));
+
+    // A same-item refresh keeps the loaded sections on screen.
+    expect(itemDetailStore.item?.id).toBe(101);
+    expect(itemDetailStore.loading).toBe(false);
+    expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 101');
+
+    releaseReload(detailSummary({ ...summaryItem(101), title: 'Item 101 refreshed' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('item-detail-ready')).toHaveTextContent('Item 101 refreshed')
+    );
+  });
+});
+
 describe('ItemDetail time log modal rendering', () => {
   beforeEach(() => {
     itemDetailStore.reset();
@@ -437,11 +630,20 @@ describe('ItemDetail time log modal rendering', () => {
     navigate.mockClear();
     mockSuccessfulRelatedLoads();
     items.getDetailSummaryByKey.mockResolvedValue(detailSummary(summaryItem(1)));
+    timeLogStore.reset();
+    items.getAll.mockResolvedValue({ data: [] });
+    customerOrganisations.getAll.mockResolvedValue([]);
+    workspaces.getPage.mockResolvedValue({ data: [], pagination: { total_pages: 1 } });
+  });
+
+  afterEach(() => {
+    cleanup();
+    timeLogStore.reset();
   });
 
   it('mounts the time log modal from the item detail modal', async () => {
-    // Regression: TimeLogModal was rendered only in the full-page branch, so
-    // "Log time" did nothing while the item detail was shown as a modal.
+    // Both full-page and modal item details open the shell's shared host.
+    render(TimeLogHost);
     render(ItemDetail, {
       props: {
         workspaceKey: 'WI',
@@ -455,10 +657,13 @@ describe('ItemDetail time log modal rendering', () => {
 
     expect(screen.queryByTestId('time-log-modal-stub')).not.toBeInTheDocument();
 
-    itemDetailStore.showTimeLogModal = true;
+    await screen.findByTestId('item-detail-ready');
+    await fireEvent.click(screen.getByTestId('item-detail-log-time'));
     await waitFor(() =>
       expect(screen.getByTestId('time-log-modal-stub')).toBeInTheDocument()
     );
+    expect(screen.getByTestId('time-log-modal-stub')).toHaveTextContent('create');
+    expect(screen.getByTestId('time-log-modal-stub')).toHaveAttribute('data-item-id', '1');
   });
 });
 

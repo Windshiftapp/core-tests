@@ -40,7 +40,7 @@ func TestFracIndexAppendThroughputPostgres(t *testing.T) {
 		t.Skip("postgres-only: the append path serializes under SQLite's writer lock regardless")
 	}
 
-	server, _ := tests.StartTestServer(t, "postgres")
+	server, _ := tests.StartIsolatedTestServer(t, "postgres")
 	tests.CreateBearerToken(t, server)
 
 	// A real workspace gives us a valid FK for items.workspace_id.

@@ -2,6 +2,7 @@ import {
 	createItemViaAPI,
 	createWorkspaceViaAPI,
 } from "../fixtures/api-helpers";
+import { acquireGlobalLock } from "../fixtures/global-lock";
 import {
 	type APIRequestContext,
 	type BrowserContext,
@@ -92,6 +93,10 @@ test.describe("Permission revocation while session is live", () => {
 		const ws = await createWorkspaceViaAPI(request, generateWorkspace(suffix));
 		const createdUserIds: number[] = [];
 		let memberCtx: BrowserContext | undefined;
+		// The instance-wide auth policy is a global singleton: passkey-rollout
+		// temporarily requires passkeys for every account. Hold the same lock so
+		// this member session is not redirected into passkey enrollment mid-test.
+		const release = await acquireGlobalLock("auth-policy");
 		try {
 			const itemData = generateItem(ws.id, suffix);
 			const item = await createItemViaAPI(request, ws.id, {
@@ -372,6 +377,7 @@ test.describe("Permission revocation while session is live", () => {
 				});
 				expect(deleted.ok(), await deleted.text()).toBeTruthy();
 			}
+			await release();
 		}
 	});
 });

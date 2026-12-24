@@ -1,3 +1,4 @@
+import { createWorkspaceViaAPI } from '../fixtures/api-helpers';
 import { expect, test } from '../fixtures/context-path';
 import { generateWorkspace } from '../fixtures/test-data';
 import { ItemPage } from '../pages/item.page';
@@ -14,40 +15,35 @@ import { WorkspacePage } from '../pages/workspace.page';
  */
 test('switching the create-modal workspace stays stable and creates in the chosen workspace', async ({
   page,
+  request,
 }) => {
   const workspacePage = new WorkspacePage(page);
   const itemPage = new ItemPage(page);
 
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => {
-    const text = String(error);
-    // Milkdown's async plugin runners can fire just after the description
-    // editor is torn down (switching the workspace re-mounts it). The error is
-    // internal to Milkdown and the editor recovers, so it is not the effect
-    // loop this spec guards against.
-    if (text.includes('MilkdownError') && text.includes('"editorView" not found')) return;
-    pageErrors.push(text);
+    // Switching the workspace re-mounts the description editor. The teardown
+    // must not let Milkdown's debounced serializer run against a removed
+    // editorView context, so any page error is a regression here.
+    pageErrors.push(String(error));
   });
 
   const workspaceA = generateWorkspace();
   await workspacePage.createWorkspace(workspaceA);
   const idA = await workspacePage.getWorkspaceId(workspaceA.name);
 
-  const workspaceB = generateWorkspace();
-  await workspacePage.createWorkspace(workspaceB);
-  const idB = await workspacePage.getWorkspaceId(workspaceB.name);
-
   await itemPage.gotoWorkspaceBacklog(idA);
   await page.click('#global-create-button');
   const title = page.locator('#work-item-title');
   await expect(title).toBeVisible({ timeout: 5000 });
 
+  const workspaceB = await createWorkspaceViaAPI(request, generateWorkspace());
   await page.getByTestId('create-workspace-chip').click();
-  await page
-    .getByTestId('create-workspace-chip-listbox')
-    .getByTestId('create-workspace-chip-option')
-    .filter({ hasText: workspaceB.key })
-    .click();
+  await page.getByTestId('create-workspace-chip-search').fill(workspaceB.key);
+  const option = page.getByTestId('create-workspace-chip-option');
+  await expect(option).toHaveCount(1);
+  await expect(option).toContainText(workspaceB.name);
+  await option.click();
 
   // The selection applies and the modal keeps working.
   await expect(page.getByTestId('create-workspace-chip')).toContainText(workspaceB.key);
@@ -63,7 +59,7 @@ test('switching the create-modal workspace stays stable and creates in the chose
 
   // The item was created in the workspace chosen inside the modal, not the
   // one the modal was opened from.
-  await itemPage.gotoWorkspaceBacklog(idB);
+  await itemPage.gotoWorkspaceBacklog(String(workspaceB.id));
   await itemPage.verifyItemExists(itemTitle);
 
   expect(pageErrors, `page errors: ${pageErrors.join('\n')}`).toEqual([]);

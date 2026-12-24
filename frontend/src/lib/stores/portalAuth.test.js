@@ -44,4 +44,29 @@ describe('portal auth cold bootstrap', () => {
     expect(portalAuthStore.isAuthenticated).toBe(true);
     expect(portalAuthStore.isInternal).toBe(true);
   });
+
+  it('does not restore the prior identity after reset or a newer portal check', async () => {
+    let finish;
+    mocks.getUserBootstrap.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const old = portalAuthStore.checkAuth('old-portal');
+    portalAuthStore.reset();
+    mocks.getUserBootstrap.mockResolvedValueOnce({
+      authenticated: true,
+      is_internal: false,
+      customer: { id: 12, name: 'Current viewer' },
+    });
+    await portalAuthStore.checkAuth('new-portal');
+    finish({
+      authenticated: true,
+      is_internal: false,
+      customer: { id: 4, name: 'Previous viewer' },
+    });
+    await old;
+    expect(portalAuthStore.customer.id).toBe(12);
+    expect(portalAuthStore.isAuthenticated).toBe(true);
+  });
 });

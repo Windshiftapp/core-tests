@@ -9,8 +9,6 @@ import (
 	"windshift/internal/models"
 )
 
-// StandardQueueState is the targeted worker-exit recheck: it must answer for
-// the exact queue key and distinguish queued work from a running owner.
 func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 	ctx := context.Background()
 	db := openAgentRunTestDB(t)
@@ -49,7 +47,7 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 		bindingID   int
 		itemID      int
 		insertKey   func(t *testing.T)
-		wantExists  bool
+		wantQueued  bool
 		wantRunning bool
 	}{
 		{
@@ -57,7 +55,7 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 			bindingID:  11,
 			itemID:     101,
 			insertKey:  func(t *testing.T) { insert(t, 11, 101, models.JobKindStandardAgent, models.AgentRunStatusQueued) },
-			wantExists: true,
+			wantQueued: true,
 		},
 		{
 			name:      "only a running run for the key",
@@ -66,7 +64,6 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 			insertKey: func(t *testing.T) {
 				insert(t, 12, 101, models.JobKindStandardAgent, models.AgentRunStatusRunning)
 			},
-			wantExists:  false,
 			wantRunning: true,
 		},
 		{
@@ -76,7 +73,6 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 			insertKey: func(t *testing.T) {
 				insert(t, 13, 102, models.JobKindStandardAgent, models.AgentRunStatusQueued)
 			},
-			wantExists: false,
 		},
 		{
 			name:      "queued run for another binding",
@@ -85,7 +81,6 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 			insertKey: func(t *testing.T) {
 				insert(t, 15, 101, models.JobKindStandardAgent, models.AgentRunStatusQueued)
 			},
-			wantExists: false,
 		},
 		{
 			name:      "queued run of another job kind",
@@ -94,7 +89,6 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 			insertKey: func(t *testing.T) {
 				insert(t, 16, 101, models.JobKindCodingAgent, models.AgentRunStatusQueued)
 			},
-			wantExists: false,
 		},
 	}
 
@@ -105,8 +99,8 @@ func TestStandardQueueStateMatchesKeyAndStatus(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StandardQueueState: %v", err)
 			}
-			if queued != tc.wantExists || running != tc.wantRunning {
-				t.Fatalf("StandardQueueState(%d, %d) = (%v, %v), want (%v, %v)", tc.bindingID, tc.itemID, queued, running, tc.wantExists, tc.wantRunning)
+			if queued != tc.wantQueued || running != tc.wantRunning {
+				t.Fatalf("StandardQueueState(%d, %d) = (%v, %v), want (%v, %v)", tc.bindingID, tc.itemID, queued, running, tc.wantQueued, tc.wantRunning)
 			}
 		})
 	}

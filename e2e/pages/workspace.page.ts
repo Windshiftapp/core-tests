@@ -22,20 +22,20 @@ export class WorkspacePage {
   readonly errorToast = '.error, .error-message, [role="alert"]';
 
   /**
-   * Wait for the paginated workspace-list fetch chain to finish: an OK
-   * response whose page is at least the total page count seen in the chain.
+   * Wait for the cached workspace-directory page the admin table renders.
+   * The directory is a single bounded read (`page_size` of 50 for the table and
+   * 200 for the shared cache), so it never walks a multi-page chain — waiting
+   * for a "last page" response only matched while the tenant had fewer
+   * workspaces than one page.
    */
-  private listChainSettled() {
+  private directorySettled() {
     return this.page.waitForResponse(async (response) => {
       if (response.request().method() !== 'GET' || !response.url().includes('/api/v2/workspaces?')) {
         return false;
       }
       if (!response.ok()) return false;
-      const url = new URL(response.url());
-      const page = Number(url.searchParams.get('page') ?? '1');
       const body = await response.json().catch(() => null);
-      const totalPages = body?.pagination?.total_pages;
-      return typeof totalPages === 'number' && totalPages >= 1 && page >= totalPages;
+      return Array.isArray(body?.data) && body?.pagination != null;
     });
   }
 
@@ -43,18 +43,16 @@ export class WorkspacePage {
    * Navigate to workspaces page
    */
   async goto() {
-    // The list streams in across paginated API responses, so wait for the
-    // final page request before returning — under full-suite load the
-    // multi-page fetch completes after 'load', and callers assert on rows
-    // right after.
-    let listSettled = this.listChainSettled();
+    // The directory read resolves after 'load' under full-suite load, and
+    // callers assert on rows right after, so wait for that response.
+    let settled = this.directorySettled();
     await this.page.goto('/workspaces');
-    if (!(await listSettled.then(() => true).catch(() => false))) {
-      // A failed page request leaves the app's workspace store permanently
-      // empty for the session; reload once for a clean second pass.
-      listSettled = this.listChainSettled();
+    if (!(await settled.then(() => true).catch(() => false))) {
+      // A failed directory request leaves the shared cache retryable but empty
+      // for the session; reload once for a clean second pass.
+      settled = this.directorySettled();
       await this.page.reload();
-      await listSettled;
+      await settled;
     }
   }
 
@@ -71,42 +69,25 @@ export class WorkspacePage {
    */
   async clickCreate() {
     await this.page.click(this.createButton);
-    // Wait for the workspace name input in the modal (uses placeholder-based locator
-    // because the create modal form inputs may not have id attributes in DOM)
-    await this.page.getByPlaceholder('Workspace name').waitFor({ state: 'visible', timeout: 10000 });
+    await expect(this.page.locator(this.nameInput)).toBeVisible();
   }
 
   /**
-   * Fill workspace form in the create modal.
-   * Uses pressSequentially() instead of fill() to trigger Svelte 5 $state reactivity
-   * via real input events per keystroke.
-   * The name field auto-generates the key via onNameInput(), so key is only filled
-   * if explicitly provided and different from what would be auto-generated.
-   * Description uses MilkdownEditor (rich text editor) — insertText() avoids global hotkeys.
+   * Fill the quick-create form. Descriptions are edited in workspace settings.
    */
   async fillForm(data: { name: string; key?: string; description?: string }) {
     // Name field — clear and type char-by-char to trigger Svelte reactivity
-    const nameField = this.page.getByPlaceholder('Workspace name');
+    const nameField = this.page.locator(this.nameInput);
     await nameField.click();
     await nameField.fill(''); // clear any existing value
     await nameField.pressSequentially(data.name, { delay: 30 });
 
     // Key field — only fill if explicitly provided (name auto-generates key)
     if (data.key) {
-      const keyField = this.page.getByPlaceholder('Workspace key');
+      const keyField = this.page.locator(this.keyInput);
       await keyField.click();
       await keyField.fill(''); // clear auto-generated value
       await keyField.pressSequentially(data.key, { delay: 30 });
-    }
-
-    // Description is a MilkdownEditor (ProseMirror). Use insertText to avoid
-    // character-by-character typing which can lose focus to global hotkeys.
-    if (data.description) {
-      const dialog = this.page.locator(this.workspaceModal);
-      const editor = dialog.locator('.ProseMirror');
-      await editor.waitFor({ state: 'attached', timeout: 5000 });
-      await editor.click();
-      await this.page.keyboard.insertText(data.description);
     }
   }
 
@@ -141,36 +122,51 @@ export class WorkspacePage {
     // Wait for modal to disappear (detached or hidden) — works reliably for SPA navigation.
     await this.page.locator(this.workspaceModal).waitFor({ state: 'detached', timeout: 15000 });
 
-    // Navigate to list and verify workspace exists
+    if (data.description) {
+      await this.page.goto(`/workspaces/${created.id}/settings/general`);
+      await expect(this.page.locator(this.nameInput)).toHaveValue(data.name);
+      await this.page.locator('#workspace-description').fill(data.description);
+      const saved = this.page.waitForResponse((response) =>
+        response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname.endsWith(`/api/v2/workspaces/${created.id}`)
+      );
+      await this.page.getByTestId('workspace-settings-save').click();
+      expect((await saved).ok()).toBeTruthy();
+      await this.page.reload();
+      await expect(this.page.locator('#workspace-description')).toHaveValue(data.description);
+    }
+
+    // The directory pages at 50 rows, so locate the new workspace through the
+    // server-side search instead of assuming it lands on page one.
     await this.goto();
-    await this.sortByNewestFirst();
+    await this.searchDirectory(data.name);
     await expect(this.page.getByTestId(`workspace-row-${created.id}`)).toBeVisible();
     return created;
   }
 
   /**
-   * Sort the directory by created date, newest first. The table pages at 50
-   * rows, so a freshly created workspace is only reachable on page 1 when the
-   * newest entries sort first.
+   * The admin directory is one server page, so column sorting only reorders the
+   * rows already fetched. Resolve a workspace through the server-side search,
+   * which keeps it reachable no matter how large the directory grows.
    */
-  async sortByNewestFirst() {
-    const createdHeader = this.page.getByTestId('table-column-created_at');
-    const direction = await createdHeader.getAttribute('aria-sort');
-    if (direction === 'descending') return;
-    await createdHeader.click();
-    if (direction !== 'ascending') {
-      // Unsorted sorts ascending on the first click, descending on the second.
-      await createdHeader.click();
-    }
-    await expect(createdHeader).toHaveAttribute('aria-sort', 'descending');
+  private async searchDirectory(name: string) {
+    const search = this.page
+      .getByTestId('main-content-scroll')
+      .getByTestId('workspaces-search');
+    const filtered = this.page.waitForResponse((response) => {
+      if (response.request().method() !== 'GET') return false;
+      const url = new URL(response.url());
+      return url.pathname.endsWith('/api/v2/workspaces') && url.searchParams.get('search') === name;
+    });
+    await search.fill(name);
+    await filtered;
   }
 
   /**
    * Find workspace by name
    */
   async findWorkspaceByName(name: string) {
-    // Find table row containing the workspace name
-    await this.sortByNewestFirst();
+    await this.searchDirectory(name);
     return this.page.locator(`${this.workspaceRow}:has-text("${name}")`).first();
   }
 
@@ -352,8 +348,10 @@ export class WorkspacePage {
    * Get workspace count
    */
   async getWorkspaceCount(): Promise<number> {
-    const workspaces = await this.page.locator(this.workspaceRow).count();
-    return workspaces;
+    // A previous lookup leaves the server-side search applied; count the first
+    // page of the unfiltered directory instead.
+    await this.goto();
+    return this.page.locator(this.workspaceRow).count();
   }
 
   /**

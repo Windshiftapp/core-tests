@@ -1,7 +1,6 @@
 <script>
-  // Distinct stand-in for TimeLogModal so ItemDetail tests can assert whether
-  // the dialog is mounted without pulling in the real form.
-  let { editingWorklog = null } = $props();
+  // Expose the shared host's mode and item context without the full form.
+  let { editingWorklog = null, defaultItemId = null } = $props();
 </script>
 
-<div data-testid="time-log-modal-stub">{editingWorklog ? 'edit' : 'create'}</div>
+<div data-testid="time-log-modal-stub" data-item-id={defaultItemId}>{editingWorklog ? 'edit' : 'create'}</div>

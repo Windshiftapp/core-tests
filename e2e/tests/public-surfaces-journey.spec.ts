@@ -324,16 +324,9 @@ test("authentication-required hosted forms sign in and return to the same form",
 		new RegExp(`/login\\?return_to=${encodeURIComponent(externalFormPath)}$`),
 	);
 	await expect(publicPage.getByTestId("login-dialog")).toBeVisible();
-	const fidoProbe = publicPage.waitForResponse(
-		(response) =>
-			response.request().method() === "POST" &&
-			response.url().endsWith("/api/auth/webauthn/login/start"),
-	);
 	const usernameInput = publicPage.locator("#emailOrUsername");
 	const passwordInput = publicPage.locator("#password");
 	await usernameInput.fill("admin");
-	await passwordInput.focus();
-	await fidoProbe;
 	await passwordInput.fill("TestPass123!");
 	await expect(usernameInput).toHaveValue("admin");
 	await expect(passwordInput).toHaveValue("TestPass123!");

@@ -64,11 +64,137 @@ async function renderHarness(props = {}) {
 afterEach(() => {
   cleanup();
   hierarchyStore.items = [];
+  hierarchyStore.effectiveSubFilterQL = '';
+  hierarchyStore.dataGeneration = 0;
   getHierarchy.mockReset();
   preferencesState.viewState = {};
 });
 
 describe('useCollectionHierarchy', () => {
+  it('refreshes a partial ancestor before deciding whether an expanded child still belongs', async () => {
+    hierarchyStore.items = [item(1, null, { has_children: true })];
+    getHierarchy
+      .mockResolvedValueOnce([
+        group(1, [item(2, 1, { has_children: true })], { hasMore: true, total: 20 }),
+      ])
+      .mockResolvedValueOnce([group(2, [item(3, 2)])]);
+    const hierarchy = await renderHarness({ workspaceId: 1, view: 'tree' });
+    await waitFor(() => expect(hierarchy.hasMore(1)).toBe(true));
+    hierarchy.expand(2);
+    await waitFor(() => expect(hierarchy.getChildren(2)).toHaveLength(1));
+    getHierarchy.mockClear();
+    getHierarchy.mockResolvedValueOnce([group(1, [])]);
+    hierarchyStore.dataGeneration += 1;
+    hierarchyStore.items = [...hierarchyStore.items];
+    await waitFor(() => expect(hierarchy.allItems.map((row) => row.id)).toEqual([1]));
+    expect(getHierarchy).toHaveBeenCalledTimes(1);
+    expect(getHierarchy.mock.lastCall[0].rootIds).toEqual([1]);
+  });
+
+  it('cancels a same-base filter read and ignores its late rows', async () => {
+    let finish;
+    hierarchyStore.items = [item(1, null, { has_children: true })];
+    getHierarchy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    let hierarchy;
+    const { rerender } = render(CollectionHierarchyHarness, {
+      onready: (value) => {
+        hierarchy = value;
+      },
+    });
+    await waitFor(() => expect(getHierarchy).toHaveBeenCalledTimes(1));
+    const signal = getHierarchy.mock.lastCall[1].signal;
+    getHierarchy.mockResolvedValueOnce([group(1, [item(9, 1)])]);
+    await rerender({ subFilterQL: 'title ~ "New"' });
+    await waitFor(() => expect(hierarchy.getChildren(1).map((row) => row.id)).toEqual([9]));
+    expect(signal.aborted).toBe(true);
+    finish([group(1, [item(2, 1)])]);
+    await Promise.resolve();
+    expect(hierarchy.allItems.map((row) => row.id)).toEqual([1, 9]);
+    expect(getHierarchy.mock.lastCall[0].subQl).toBe('title ~ "New"');
+  });
+  it('resumes a skipped expanded child when its loaded ancestor is reopened', async () => {
+    preferencesState.viewState = { 'workspace-1': { tree: { expanded_ids: [1] } } };
+    hierarchyStore.items = [
+      item(1, null, { has_children: true }),
+      item(4, null, { has_children: true }),
+    ];
+    let release;
+    getHierarchy
+      .mockResolvedValueOnce([group(1, [item(2, 1, { has_children: true })])])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          })
+      )
+      .mockResolvedValueOnce([group(2, [item(3, 2)])]);
+    const hierarchy = await renderHarness({ workspaceId: 1, view: 'tree', maxDepth: 1 });
+    await waitFor(() => expect(hierarchy.isLoaded(1)).toBe(true));
+    hierarchy.expand(4);
+    await waitFor(() => expect(getHierarchy).toHaveBeenCalledTimes(2));
+    hierarchy.expand(2);
+    hierarchy.collapse(1);
+    release([group(4, [])]);
+    await waitFor(() => expect(hierarchy.isLoading(2)).toBe(false));
+    expect(getHierarchy).toHaveBeenCalledTimes(2);
+    hierarchy.expand(1);
+    await waitFor(() => expect(hierarchy.getChildren(2).map((row) => row.id)).toEqual([3]));
+    expect(getHierarchy.mock.lastCall[0].rootIds).toEqual([2]);
+  });
+  it('does not refresh an expanded descendant hidden by a collapsed ancestor', async () => {
+    getHierarchy.mockResolvedValue([group(1, [item(2, 1, { has_children: true }), item(3, 2)])]);
+    hierarchyStore.items = [item(1, null, { has_children: true })];
+    const hierarchy = await renderHarness({ workspaceId: 1, view: 'tree' });
+    await waitFor(() => expect(hierarchy.isLoaded(2)).toBe(true));
+    hierarchy.expand(2);
+    hierarchy.collapse(1);
+    getHierarchy.mockClear();
+    hierarchyStore.dataGeneration += 1;
+    hierarchyStore.items = [...hierarchyStore.items];
+    await waitFor(() => expect(hierarchy.isLoaded(1)).toBe(false));
+    expect(getHierarchy).not.toHaveBeenCalled();
+    hierarchy.expand(1);
+    await waitFor(() => expect(hierarchy.getChildren(1).map((row) => row.id)).toEqual([2]));
+  });
+  it('refreshes a complete ancestor only, not every known descendant', async () => {
+    getHierarchy.mockResolvedValue([group(1, [item(2, 1, { has_children: true }), item(3, 2)])]);
+    hierarchyStore.items = [item(1, null, { has_children: true })];
+    const hierarchy = await renderHarness();
+    await waitFor(() => expect(hierarchy.isLoaded(2)).toBe(true));
+    hierarchy.expand(2);
+    getHierarchy.mockClear();
+    hierarchyStore.dataGeneration += 1;
+    hierarchyStore.items = [...hierarchyStore.items];
+    await waitFor(() => expect(getHierarchy).toHaveBeenCalledTimes(1));
+    expect(getHierarchy.mock.calls[0][0].rootIds).toEqual([1]);
+  });
+
+  it('bounds a batch to 400 descendant records and releases queued work on teardown', async () => {
+    let finish;
+    getHierarchy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    hierarchyStore.items = Array.from({ length: 250 }, (_, index) =>
+      item(index + 1, null, { has_children: true })
+    );
+    await renderHarness();
+    await waitFor(() => expect(getHierarchy).toHaveBeenCalledTimes(1));
+    const [query, options] = getHierarchy.mock.calls[0];
+    expect(query.rootIds.length * query.perRootLimit).toBeLessThanOrEqual(400);
+    cleanup();
+    expect(options.signal.aborted).toBe(true);
+    finish([]);
+    await Promise.resolve();
+    expect(getHierarchy).toHaveBeenCalledTimes(1);
+  });
   it('eager-loads base subtrees and nests descendants by parent', async () => {
     getHierarchy.mockResolvedValue([
       group(1, [
@@ -95,9 +221,7 @@ describe('useCollectionHierarchy', () => {
   });
 
   it('flattens a matching descendant whose intermediate parent is filtered out', async () => {
-    getHierarchy.mockResolvedValue([
-      group(1, [item(9, 8, { depth: 2 })]),
-    ]);
+    getHierarchy.mockResolvedValue([group(1, [item(9, 8, { depth: 2 })])]);
     hierarchyStore.items = [item(1, null, { has_children: true })];
 
     const hierarchy = await renderHarness();
@@ -132,7 +256,8 @@ describe('useCollectionHierarchy', () => {
     await waitFor(() => expect(hierarchy.getChildren(1)).toHaveLength(4));
     expect(hierarchy.hasMore(1)).toBe(false);
     expect(getHierarchy).toHaveBeenLastCalledWith(
-      expect.objectContaining({ perRootOffset: 2 })
+      expect.objectContaining({ perRootOffset: 2 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
   });
 
@@ -202,10 +327,11 @@ describe('useCollectionHierarchy', () => {
     hierarchyStore.items = [item(1, null, { has_children: true })];
 
     const hierarchy = await renderHarness({ view: 'tree', workspaceId: 1 });
-    await waitFor(() => expect(hierarchy.isLoaded(1)).toBe(true));
-
     expect(hierarchy.isExpanded(1)).toBe(false);
-    expect(hierarchy.getChildren(1)).toHaveLength(1);
+    expect(hierarchy.getChildren(1)).toHaveLength(0);
+    expect(getHierarchy).not.toHaveBeenCalled();
+    hierarchy.expand(1);
+    await waitFor(() => expect(hierarchy.getChildren(1)).toHaveLength(1));
   });
 
   it('does not persist expansion when the view has no persistence key', async () => {
@@ -247,9 +373,10 @@ describe('useCollectionHierarchy', () => {
   it('drops a subtree response for a base that was replaced', async () => {
     let resolveFirstFetch;
     getHierarchy.mockImplementationOnce(
-      () => new Promise((resolve) => {
-        resolveFirstFetch = resolve;
-      })
+      () =>
+        new Promise((resolve) => {
+          resolveFirstFetch = resolve;
+        })
     );
     hierarchyStore.items = [item(1, null, { has_children: true })];
 

@@ -3,6 +3,7 @@ package tests
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestHierarchyReadsHideInaccessibleWorkspaceItems(t *testing.T) {
 	CreateBearerToken(t, server)
 
 	alphaID, _ := CreateTestWorkspace(t, server, "Hierarchy Alpha", shortKey("HALPHA"))
-	betaID, _ := CreateTestWorkspace(t, server, "Hierarchy Beta", shortKey("HBETA"))
+	betaID, betaKey := CreateTestWorkspace(t, server, "Hierarchy Beta", shortKey("HBETA"))
 
 	configSetID := GetDefaultConfigurationSet(t, server)
 	itemTypes := GetItemTypes(t, server, configSetID)
@@ -48,6 +49,43 @@ func TestHierarchyReadsHideInaccessibleWorkspaceItems(t *testing.T) {
 	if !hierarchyHasItemID(adminDescendants, betaChild) {
 		t.Fatalf("admin descendants of alpha root = %v, want to contain %d", adminDescendants, betaChild)
 	}
+
+	t.Run("parent key and suggestions", func(t *testing.T) {
+		resp := MakeAuthRequest(t, server, http.MethodGet, fmt.Sprintf("/v2/items/%d", betaParent), nil)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, http.StatusOK)
+		var parent struct {
+			Number int `json:"workspace_item_number"`
+		}
+		DecodeJSON(t, resp, &parent)
+		key := fmt.Sprintf("%s-%d", betaKey, parent.Number)
+		for _, tc := range []struct {
+			path, field string
+			want        any
+		}{
+			{"/items/search?ql=" + url.QueryEscape(`parent = "`+key+`"`), "id", float64(alphaChild)},
+			{fmt.Sprintf("/items/search?workspace_id=%d&ql=", alphaID) + url.QueryEscape(`parent IN (0, "`+key+`")`), "id", float64(alphaChild)},
+			{"/items/search?ql=" + url.QueryEscape(fmt.Sprintf("parent_id = %d", betaParent)), "id", float64(alphaChild)},
+			{"/query-language/values?source=parents&value_field=key&q=" + key, "value", key},
+			{"/query-language/values?source=parents&value_field=key&q=secret+parent", "value", key},
+		} {
+			t.Run(tc.path, func(t *testing.T) {
+				resp := MakeAuthRequest(t, server, http.MethodGet, "/v2"+tc.path, nil)
+				defer resp.Body.Close()
+				AssertStatusCode(t, resp, http.StatusOK)
+				rows := decodeV2ItemList(t, resp)
+				if len(rows) != 1 || rows[0][tc.field] != tc.want {
+					t.Fatalf("admin rows = %v, want %v", rows, tc.want)
+				}
+				resp = MakeBearerRequestWithToken(t, server, bobToken, http.MethodGet, "/rest/api/v2"+tc.path, nil)
+				defer resp.Body.Close()
+				AssertStatusCode(t, resp, http.StatusOK)
+				if rows := decodeV2ItemList(t, resp); len(rows) != 0 {
+					t.Fatalf("inaccessible parent matched: %v", rows)
+				}
+			})
+		}
+	})
 
 	t.Run("ancestors", func(t *testing.T) {
 		ancestors := fetchAncestors(t, server, bobToken, alphaChild)

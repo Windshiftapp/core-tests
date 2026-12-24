@@ -37,7 +37,7 @@ func qlUserValueIDSet(values []qlUserValue) map[int]bool {
 // from the query-language value help, and the roster must be exactly the
 // assignable-users roster the item assignee picker uses.
 func TestQueryLanguageUsersValueHelpMatchesAssignableUsersForNonAdmin(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	CreateBearerToken(t, server)
 

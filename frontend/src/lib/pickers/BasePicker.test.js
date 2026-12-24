@@ -111,6 +111,21 @@ describe('BasePicker — Enter selects the highlighted option vs create (WI-343)
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  test('multiple: callers receive every toggle without closing or losing keyboard selection', async () => {
+    const onChange = vi.fn();
+    const onClose = vi.fn();
+    render(BasePicker, { props: { items, multiple: true, value: [], onChange, onClose } });
+    const input = await openAndType('Ap');
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenNthCalledWith(1, [1]);
+    await fireEvent.click(document.querySelector('[data-option-value="2"]'));
+    expect(onChange).toHaveBeenNthCalledWith(2, [1, 2]);
+    await fireEvent.click(document.querySelector('[data-option-value="1"]'));
+    expect(onChange).toHaveBeenNthCalledWith(3, [2]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+  });
+
   test('multiple: Enter on a partial query toggles the highlighted match, not create', async () => {
     const onChange = vi.fn();
     const onCreate = vi.fn();

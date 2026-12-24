@@ -6,6 +6,9 @@ import {
 } from '../fixtures/api-helpers';
 import { expect, test, type Page } from '../fixtures/context-path';
 import { generateTimeProject, generateWorklog } from '../fixtures/test-data';
+import { chooseCalendarDate } from '../helpers/calendar';
+import { assignWorkspaceRole, createWorkspaceUser, openSession, type SessionUser } from '../fixtures/role-sessions';
+import type { APIRequestContext, Browser } from '@playwright/test';
 import { BoardPage } from '../pages/board.page';
 import { TimeTrackingPage } from '../pages/time-tracking.page';
 
@@ -177,7 +180,8 @@ test.describe('Time Tracking', () => {
 
       const dialog = page.getByTestId('time-log-modal');
       await expect(dialog).toBeVisible();
-      await dialog.locator('#time-log-date').fill(editedDate);
+      await dialog.locator('#time-log-date').click();
+      await chooseCalendarDate(page, 'time-log-date', editedDate);
       await dialog.locator('#time-log-start-time').fill('11:00');
       await dialog.locator('#time-log-end-time').fill('12:30');
       await dialog.getByTestId('dialog-confirm').click();
@@ -228,30 +232,38 @@ test.describe('Time Tracking', () => {
   });
 
   test.describe('Timer', () => {
-    test.describe.configure({ mode: 'serial' });
-
     // Timer lives in the work-item detail modal (Start) and the global
     // FloatingTimer widget (Stop). Both require the workspace to advertise a
     // default time project so `getDefaultProjectForTimeLogging()` resolves —
     // otherwise the Start Timer button is conditionally hidden.
 
-    test.afterEach(async ({ request }) => {
-      // Tests share a single admin session, so a running timer from one case
-      // would block the next. Best-effort stop via API.
-      const resp = await request.get('/api/v2/time/timers/active', {
-        headers: SEC_FETCH,
+    const timerResources = new Map<string, { userId: number; workspaceId: number; session?: SessionUser }>();
+
+    async function createTimerSession(request: APIRequestContext, browser: Browser, workspaceId: number) {
+      const user = await createWorkspaceUser(request, `timer-${workspaceId}`);
+      const resource: { userId: number; workspaceId: number; session?: SessionUser } = { userId: user.id, workspaceId };
+      timerResources.set(test.info().testId, resource);
+      await assignWorkspaceRole(request, user.id, workspaceId, 'Editor');
+      const membership = await request.post(`/api/v2/time/projects/${setupProjectId}/members`, {
+        headers: SEC_FETCH, data: { principal_type: 'user', principal_id: user.id },
       });
-      if (resp.ok()) {
-        const body = await resp.json().catch(() => null);
-        if (body?.data) {
-          await request.post('/api/v2/time/timers/active/stop', {
-            headers: SEC_FETCH,
-          });
-        }
+      expect(membership.status(), await membership.text()).toBe(201);
+      resource.session = await openSession(browser, user);
+      return resource.session;
+    }
+
+    test.afterEach(async ({ request }, testInfo) => {
+      const resource = timerResources.get(testInfo.testId);
+      timerResources.delete(testInfo.testId);
+      if (!resource) return;
+      await resource.session?.context.close();
+      for (const path of [`/api/v2/workspaces/${resource.workspaceId}`, `/api/users/${resource.userId}`]) {
+        const deleted = await request.delete(path, { headers: SEC_FETCH });
+        expect(deleted.ok(), `cleanup ${path}: ${deleted.status()} ${await deleted.text()}`).toBeTruthy();
       }
     });
 
-    test('should start timer from the item detail modal', async ({ page, request }) => {
+    test('should start timer from the item detail modal', async ({ browser, request }) => {
       const stamp = Date.now();
       const ws = await createWorkspaceViaAPI(request, {
         name: `E2E Timer Start ${stamp}`,
@@ -265,6 +277,7 @@ test.describe('Time Tracking', () => {
         description: 'item used by the start-timer e2e',
       });
       const itemId = item.id ?? item.data?.id;
+      const { page } = await createTimerSession(request, browser, workspaceId);
 
       await page.goto(`/workspaces/${workspaceId}/items/${itemId}`);
       // Deep-link route renders ItemDetail inline (isModal=false), not in a
@@ -286,7 +299,7 @@ test.describe('Time Tracking', () => {
       });
     });
 
-    test('should stop a running timer from the floating widget', async ({ page, request }) => {
+    test('should stop a running timer from the floating widget', async ({ browser, request }) => {
       const stamp = Date.now();
       const ws = await createWorkspaceViaAPI(request, {
         name: `E2E Timer Stop ${stamp}`,
@@ -300,9 +313,11 @@ test.describe('Time Tracking', () => {
         description: 'item used by the stop-timer e2e',
       });
       const itemId = item.id ?? item.data?.id;
+      const session = await createTimerSession(request, browser, workspaceId);
+      const { page } = session;
 
       // Seed the running timer via API so the test focuses on the Stop flow.
-      const startResp = await request.post('/api/v2/time/timers', {
+      const startResp = await session.request.post('/api/v2/time/timers', {
         headers: SEC_FETCH,
         data: {
           workspace_id: workspaceId,

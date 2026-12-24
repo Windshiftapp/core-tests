@@ -11,7 +11,7 @@ import (
 
 func TestMetricsEndpointIsPublicAndUsesRoutePatterns(t *testing.T) {
 	dbType := GetDBType()
-	server, _ := StartTestServer(t, dbType)
+	server, _ := StartIsolatedTestServer(t, dbType)
 
 	healthResponse := makeAnonymousRequest(t, server, http.MethodGet, "/healthz")
 	_, _ = io.Copy(io.Discard, healthResponse.Body)

@@ -5,20 +5,20 @@ const permissionState = vi.hoisted(() => ({ admin: false }));
 
 vi.mock('../../api/agentBindings.js', () => ({
   agentBindings: {
-      listCatalog: vi.fn(),
-    },
-}))
+    listCatalog: vi.fn(),
+  },
+}));
 
 vi.mock('../../api/agentRuns.js', () => ({
   agentRuns: {
-      listForWorkspace: vi.fn(),
-    },
+    listForWorkspace: vi.fn(),
+  },
 }));
 
 vi.mock('../../stores/workspacePermissions.svelte.js', () => ({
   workspacePermissions: {
-      canAdminWorkspace: vi.fn(() => permissionState.admin),
-    },
+    canAdminWorkspace: vi.fn(() => permissionState.admin),
+  },
 }));
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
@@ -38,10 +38,9 @@ vi.mock('../../stores/i18n.svelte.js', () => ({
   },
 }));
 
-
-import AgentCatalog from './AgentCatalog.svelte';
 import { agentBindings } from '../../api/agentBindings.js';
 import { agentRuns } from '../../api/agentRuns.js';
+import AgentCatalog from './AgentCatalog.svelte';
 
 const readyAgent = {
   id: 42,
@@ -82,7 +81,7 @@ describe('AgentCatalog', () => {
     render(AgentCatalog, { props: { workspaceId: 7 } });
 
     const card = await screen.findByTestId('agent-catalog-card');
-    expect(agentBindings.listCatalog).toHaveBeenCalledWith(7);
+    expect(agentBindings.listCatalog).toHaveBeenCalledWith(7, { signal: expect.any(AbortSignal) });
     expect(card).toHaveAttribute('href', '/workspaces/7/agents/42');
     expect(screen.getByText('Workspace Guide')).toBeInTheDocument();
     expect(screen.getByText('gpt-example')).toBeInTheDocument();

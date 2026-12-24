@@ -38,9 +38,8 @@ test.describe('Knowledge Pages — drilldown sidebar', () => {
   test('entering /pages swaps the workspace sidebar for a pages drilldown', async ({ page }) => {
     await knowledge.gotoIndex(workspaceId);
 
-    // The pages sidebar identifies itself and exposes the workspace-level
-    // `+` action. The old back-arrow control was removed from the product.
-    await expect(page.locator('[data-testid="pages-nav-sidebar"]')).toBeVisible();
+    await expect(page.getByTestId('pages-nav-sidebar')).toBeVisible();
+    await expect(page.getByTestId('workspace-back-link')).toBeVisible();
     await expect(knowledge.addButton).toBeVisible();
   });
 
@@ -52,7 +51,9 @@ test.describe('Knowledge Pages — drilldown sidebar', () => {
     const initialBox = await sidebar.boundingBox();
     if (!initialBox) throw new Error('Pages navigation sidebar has no layout box');
 
-    await handle.hover();
+    // The workspace nav's hover-revealed collapse button sits on the handle's
+    // midpoint, so grab the handle below it.
+    await handle.hover({ position: { x: 4, y: 80 } });
     await page.mouse.down();
     await page.mouse.move(initialBox.x + initialBox.width + 80, initialBox.y + 40);
     await page.mouse.up();
@@ -61,10 +62,18 @@ test.describe('Knowledge Pages — drilldown sidebar', () => {
     expect(resizedBox?.width).toBeGreaterThan(initialBox.width + 70);
     expect(resizedBox?.width).toBeLessThan(initialBox.width + 90);
 
-    await handle.press('Home');
+    // Drag well below the collapse threshold to fold the sidebar into its rail.
+    await handle.hover({ position: { x: 4, y: 80 } });
+    await page.mouse.down();
+    await page.mouse.move(initialBox.x + 20, initialBox.y + 40);
+    await page.mouse.up();
     await expect(page.getByTestId('workspace-pages-sidebar')).toHaveCount(0);
 
-    await page.getByTestId('workspace-sidebar-resize').press('ArrowRight');
+    // Drag the rail's handle back out to restore the minimum width.
+    await handle.hover({ position: { x: 4, y: 80 } });
+    await page.mouse.down();
+    await page.mouse.move(initialBox.x + 140, initialBox.y + 40);
+    await page.mouse.up();
     await expect(page.getByTestId('workspace-pages-sidebar')).toHaveCSS('width', '180px');
   });
 
@@ -100,6 +109,12 @@ test.describe('Knowledge Pages — drilldown sidebar', () => {
     await expect(knowledge.treeItem(created.id)).toContainText('Welcome', {
       timeout: 5000,
     });
+    const back = page.getByTestId('workspace-back-link');
+    const root = knowledge.treeItem(created.id).getByTestId('page-tree-page');
+    const [backStart, rootStart] = await Promise.all(
+      [back, root].map(link => link.evaluate(element => element.querySelector('span')!.getBoundingClientRect().left))
+    );
+    expect(Math.abs(backStart - rootStart)).toBeLessThan(1);
   });
 
   test('+ with a page selected still creates a root page', async ({ page }) => {

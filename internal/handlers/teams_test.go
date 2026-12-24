@@ -626,4 +626,37 @@ func TestTeamHandler_GetTeamsForUser_Self(t *testing.T) {
 	if teams[0].Name != "User Teams Test" {
 		t.Errorf("Expected team name 'User Teams Test', got %s", teams[0].Name)
 	}
+	if teams[0].Role != "member" {
+		t.Errorf("Expected role 'member', got %q", teams[0].Role)
+	}
+}
+
+// TestTeamHandler_GetTeamsForUser_IncludesAdminRole asserts the joined role
+// reflects a direct admin membership so permission-aware UIs can gate on it.
+func TestTeamHandler_GetTeamsForUser_IncludesAdminRole(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	tdb.SeedTestData(t)
+	handler := createTeamHandler(t, tdb)
+
+	teamID := createTestTeam(t, handler, "Admin Role Team")
+
+	addBody := models.TeamMemberRequest{UserIDs: []int{1}, Role: "admin"}
+	addReq := testutils.CreateJSONRequest(t, "POST", "/api/teams/"+testutils.IntToString(teamID)+"/members", addBody)
+	addReq.SetPathValue("id", testutils.IntToString(teamID))
+	testutils.ExecuteAuthenticatedRequest(t, handler.AddMembers, addReq, nil).AssertStatusCode(http.StatusOK)
+
+	req := testutils.CreateJSONRequest(t, "GET", "/api/users/1/teams", nil)
+	req.SetPathValue("userId", "1")
+	rr := testutils.ExecuteAuthenticatedRequest(t, handler.GetTeamsForUser, req, nil)
+	rr.AssertStatusCode(http.StatusOK)
+
+	var teams []models.Team
+	rr.AssertJSONResponse(&teams)
+	if len(teams) != 1 {
+		t.Fatalf("Expected 1 team, got %d", len(teams))
+	}
+	if teams[0].Role != "admin" {
+		t.Errorf("Expected role 'admin', got %q", teams[0].Role)
+	}
 }

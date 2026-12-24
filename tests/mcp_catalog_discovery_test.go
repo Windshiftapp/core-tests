@@ -10,7 +10,7 @@ import (
 )
 
 func TestMCP_ListItemTypes(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)
@@ -38,7 +38,7 @@ func TestMCP_ListItemTypes(t *testing.T) {
 }
 
 func TestMCP_ListStatuses(t *testing.T) {
-	ts, _ := StartTestServer(t, GetDBType())
+	ts, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, ts)
 	w := SeedWorld(t, ts)
 	session := dialMCP(t, ts)

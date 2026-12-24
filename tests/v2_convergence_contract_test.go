@@ -326,7 +326,7 @@ func TestV2TaskCheckboxUsesTransitionNotStatusPatch(t *testing.T) {
 }
 
 func TestV2WorklogListTeamScopeCustomerFilterAndOrdering(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	projectID := createTimeProjectFixture(t, server, "Team worklogs")
 	workspaceID, _ := CreateTestWorkspace(t, server, "Team worklogs ws", shortKey("TWW"))
@@ -392,6 +392,57 @@ func TestV2WorklogListTeamScopeCustomerFilterAndOrdering(t *testing.T) {
 	// Same date: newest start time first, then higher id (created later).
 	if len(page.Data) >= 3 && (page.Data[0].ID != thirdID || page.Data[1].ID != secondID || page.Data[2].ID != firstID) {
 		t.Fatalf("worklog ordering = %+v, want date DESC, start_time DESC, id DESC", page.Data)
+	}
+
+	mine := MakeBearerRequest(t, server, http.MethodGet,
+		"/rest/api/v2/time/worklogs?mine=true&from=2026-09-01&to=2026-09-30&page_size=1&page=2", nil)
+	defer mine.Body.Close()
+	AssertStatusCode(t, mine, http.StatusOK)
+	var ownPage struct {
+		Data []struct {
+			ID int `json:"id"`
+		} `json:"data"`
+		Pagination struct {
+			Total      int `json:"total_items"`
+			TotalPages int `json:"total_pages"`
+		} `json:"pagination"`
+	}
+	DecodeJSON(t, mine, &ownPage)
+	if len(ownPage.Data) != 1 || ownPage.Data[0].ID != secondID ||
+		ownPage.Pagination.Total != 2 || ownPage.Pagination.TotalPages != 2 {
+		t.Fatalf("mine=true page 2 = %+v, want entry %d and two owned entries total", ownPage, secondID)
+	}
+
+	for _, tc := range []struct {
+		query   string
+		entries int
+		minutes int
+	}{{"", 3, 90}, {"&mine=true", 2, 60}} {
+		resp := MakeBearerRequest(t, server, http.MethodGet,
+			"/rest/api/v2/time/worklogs/aggregate?from=2026-09-01&to=2026-09-30"+tc.query, nil)
+		AssertStatusCode(t, resp, http.StatusOK)
+		var report struct {
+			Totals []struct {
+				Entries int `json:"entries"`
+				Minutes int `json:"duration_minutes"`
+			} `json:"totals"`
+			Daily []struct {
+				Minutes int `json:"minutes"`
+			} `json:"daily"`
+		}
+		DecodeJSON(t, resp, &report)
+		resp.Body.Close()
+		var entries, minutes, daily int
+		for _, row := range report.Totals {
+			entries += row.Entries
+			minutes += row.Minutes
+		}
+		for _, row := range report.Daily {
+			daily += row.Minutes
+		}
+		if entries != tc.entries || minutes != tc.minutes || daily != tc.minutes {
+			t.Fatalf("aggregate %q: entries=%d, minutes=%d, daily=%d; want %d entries and %d minutes", tc.query, entries, minutes, daily, tc.entries, tc.minutes)
+		}
 	}
 
 	// Page-walk stability: page_size=1 yields each row exactly once.

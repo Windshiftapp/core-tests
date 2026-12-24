@@ -265,7 +265,7 @@ describe('homepage dashboard background', () => {
 
     expect(homepageStore.backgroundImageUrl).toBeNull();
     expect(homepageStore.hasCustomBackground).toBe(false);
-    expect(homepageStore.backgroundStyle).toBe('background-color: var(--ds-surface);');
+    expect(homepageStore.stationaryBackgroundStyle).toBe('background-color: var(--ds-surface);');
   });
 
   it('exposes a gradient background style once a gradient is selected', () => {
@@ -278,7 +278,10 @@ describe('homepage dashboard background', () => {
     homepageStore.selectGradient(1);
 
     expect(homepageStore.hasCustomBackground).toBe(true);
-    expect(homepageStore.backgroundStyle).toMatch(/^background: linear-gradient/);
+    expect(homepageStore.stationaryBackgroundStyle).toMatch(/^background: linear-gradient/);
+    // The paint belongs on the shell's stationary pane: a viewport-fixed
+    // background would repaint on every scroll frame (WI-2515, WI-2580).
+    expect(homepageStore.stationaryBackgroundStyle).not.toContain('fixed');
     expect(homepageStore.backgroundTextStyle).toBe('color: white;');
   });
 });

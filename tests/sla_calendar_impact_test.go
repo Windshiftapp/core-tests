@@ -14,7 +14,7 @@ import (
 // bound workspaces, referencing goal targets, ongoing cycle counts, workspace
 // scoping, and the not-accessible case.
 func TestSLACalendarImpactPreview(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	_ = CreateBearerToken(t, server)
 
 	alphaID, _ := CreateTestWorkspace(t, server, "Impact Alpha", shortKey("IMA"))

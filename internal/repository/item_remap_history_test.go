@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"windshift/internal/models"
 	"windshift/internal/repository"
 	"windshift/internal/testutils"
 	"windshift/internal/testutils/factory"
@@ -153,5 +154,121 @@ func TestRemapFieldForWorkspacesTx_RecordsSystemAttributedHistory(t *testing.T) 
 	}
 	if actorKind != "system" {
 		t.Fatalf("actor_kind = %q, want system", actorKind)
+	}
+}
+
+func TestStatusRemapPlanPreservesStatusSourcesAndNullTypeMembership(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	data := tdb.SeedTestData(t)
+	first, second := seedRemapItems(t, tdb, data.StatusID)
+	var itemType, middle, final int
+	if err := tdb.QueryRow(`SELECT id FROM item_types ORDER BY id LIMIT 1`).Scan(&itemType); err != nil {
+		t.Fatal(err)
+	}
+	if err := tdb.QueryRowWrite(`INSERT INTO statuses (name, category_id) VALUES ('Middle', ?) RETURNING id`, data.StatusCategoryID).Scan(&middle); err != nil {
+		t.Fatal(err)
+	}
+	if err := tdb.QueryRowWrite(`INSERT INTO statuses (name, category_id) VALUES ('Final', ?) RETURNING id`, data.StatusCategoryID).Scan(&final); err != nil {
+		t.Fatal(err)
+	}
+	f := factory.NewTestFactory(tdb.GetDatabase())
+	untyped, err := f.CreateItem(factory.CreateItemOpts{WorkspaceID: data.WorkspaceID, Title: "Untyped", StatusID: &data.StatusID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := f.CreateItem(factory.CreateItemOpts{WorkspaceID: data.WorkspaceID, Title: "Unchanged", StatusID: &final})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdb.Exec(`UPDATE items SET item_type_id = ? WHERE id IN (?, ?, ?)`, itemType, first, second, unchanged); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdb.Exec(`UPDATE items SET item_type_id = NULL WHERE id = ?`, untyped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdb.Exec(`UPDATE items SET status_id = ? WHERE id = ?`, middle, second); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := tdb.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	repo := repository.NewItemRepository(tdb.GetDatabase())
+	plan, err := repo.SnapshotStatusRemapsForWorkspacesTx(tx, []models.StatusMigrationMapping{
+		{FromStatusID: &data.StatusID, ToStatusID: middle, ItemTypeID: &itemType},
+		{FromStatusID: &middle, ToStatusID: final, ItemTypeID: &itemType},
+		{FromStatusID: &data.StatusID, ToStatusID: final},
+		{FromStatusID: &final, ToStatusID: final, ItemTypeID: &itemType},
+	}, []int{data.WorkspaceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := repo.ApplyStatusRemapsTxAsUser(tx, plan, time.Unix(1_800_000_000, 0), data.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("changed count = %d, want 3 (no no-op writes)", count)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ id, from, to, history int }{
+		{first, data.StatusID, middle, 1}, {second, middle, final, 1},
+		{untyped, data.StatusID, final, 1}, {unchanged, final, final, 0},
+	} {
+		var status int
+		if err := tdb.QueryRow(`SELECT status_id FROM items WHERE id = ?`, want.id).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if status != want.to {
+			t.Fatalf("item %d status = %d, want %d", want.id, status, want.to)
+		}
+		if got := countRemapHistoryRows(t, tdb, want.id, "status_id", want.from, want.to); got != want.history {
+			t.Fatalf("item %d history rows = %d, want %d", want.id, got, want.history)
+		}
+	}
+}
+
+func TestRemapFieldForWorkspacesBatchesCapturedItems(t *testing.T) {
+	tdb := testutils.CreateTestDB(t, true)
+	t.Cleanup(func() { _ = tdb.Close() })
+	data := tdb.SeedTestData(t)
+	f := factory.NewTestFactory(tdb.GetDatabase())
+	for range 501 {
+		if _, err := f.CreateItem(factory.CreateItemOpts{WorkspaceID: data.WorkspaceID, Title: "Batch remap", StatusID: &data.StatusID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var target int
+	if err := tdb.QueryRowWrite(`INSERT INTO statuses (name, category_id) VALUES ('Batch target', ?) RETURNING id`, data.StatusCategoryID).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := tdb.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	count, err := repository.NewItemRepository(tdb.GetDatabase()).RemapFieldForWorkspacesTxAsUser(tx, "status_id", &data.StatusID, target, nil, []int{data.WorkspaceID}, time.Unix(1_800_000_000, 0), data.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 501 {
+		t.Fatalf("remapped %d, want 501", count)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var items, history int
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM items WHERE workspace_id = ? AND status_id = ?`, data.WorkspaceID, target).Scan(&items); err != nil {
+		t.Fatal(err)
+	}
+	if err := tdb.QueryRow(`SELECT COUNT(*) FROM item_history WHERE field_name = 'status_id' AND old_value = ? AND new_value = ? AND user_id = ?`, data.StatusID, target, data.UserID).Scan(&history); err != nil {
+		t.Fatal(err)
+	}
+	if items != 501 || history != 501 {
+		t.Fatalf("items/history = %d/%d, want 501/501", items, history)
 	}
 }

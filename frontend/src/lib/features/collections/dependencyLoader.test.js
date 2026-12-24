@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync } from 'svelte';
+import { toStore } from 'svelte/store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDependencyLoader } from './dependencyLoader.svelte.js';
 
 function deferred() {
@@ -26,6 +28,66 @@ describe('createDependencyLoader', () => {
       now: () => now,
       fetchGroups,
     });
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it('only updates subscribers for the cards whose dependencies change', async () => {
+    fetchGroups.mockImplementation(async ([id]) => ({
+      [id]: { outgoing: [{ id: id + 10 }], incoming: [] },
+    }));
+    const update = vi.fn();
+    const unsubscribe = toStore(() => loader.merged(1)).subscribe(update);
+    try {
+      expect(update).toHaveBeenLastCalledWith([]);
+      update.mockClear();
+      await loader.ensure([2]);
+      flushSync();
+      expect(update).not.toHaveBeenCalled();
+      await loader.ensure([1]);
+      flushSync();
+      expect(update).toHaveBeenLastCalledWith([{ id: 11 }]);
+      update.mockClear();
+      loader.invalidate([2]);
+      await loader.ensure([2]);
+      flushSync();
+      expect(update).not.toHaveBeenCalled();
+      loader.reset();
+      flushSync();
+      expect(update).toHaveBeenLastCalledWith([]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('batches separate viewport updates without extending the first request deadline', async () => {
+    vi.useFakeTimers();
+    loader = createDependencyLoader({ batchWindowMs: 32, chunkSize: 2, fetchGroups });
+    fetchGroups.mockImplementation(async (ids) =>
+      Object.fromEntries(ids.map((id) => [id, { outgoing: [], incoming: [] }]))
+    );
+
+    const first = loader.ensure([1]);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(fetchGroups).not.toHaveBeenCalled();
+    const second = loader.ensure([1, 2, 3]);
+    await vi.advanceTimersByTimeAsync(16);
+    await Promise.all([first, second]);
+
+    expect(fetchGroups.mock.calls).toEqual([[[1, 2]], [[3]]]);
+    expect(loader.get(2)).toMatchObject({ status: 'ready' });
+  });
+
+  it('does not dispatch a staged viewport batch after reset', async () => {
+    vi.useFakeTimers();
+    loader = createDependencyLoader({ batchWindowMs: 32, fetchGroups });
+    const request = loader.ensure([1]);
+    loader.reset();
+    await request;
+    await vi.advanceTimersByTimeAsync(32);
+
+    expect(fetchGroups).not.toHaveBeenCalled();
+    expect(loader.get(1)).toBeNull();
   });
 
   it('joins overlapping waves so a pending id is fetched once', async () => {

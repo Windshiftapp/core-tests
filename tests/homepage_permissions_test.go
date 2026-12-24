@@ -52,7 +52,7 @@ type homepageMilestone struct {
 
 func TestHomepageUpcomingMilestonesByDateWithoutActivity(t *testing.T) {
 	t.Parallel()
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 	server.BearerToken = CreateBearerToken(t, server)
 	workspaceID, _ := CreateTestWorkspace(t, server, "Upcoming milestones", shortKey("UPM"))
@@ -87,7 +87,7 @@ func TestHomepageUpcomingMilestonesByDateWithoutActivity(t *testing.T) {
 }
 
 func TestHomepageFiltersActivityAfterWorkspaceAccessRevocation(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 
 	adminToken := CreateBearerToken(t, server)
@@ -264,7 +264,7 @@ func TestWorkspaceVisibilityLifecycleMatrix(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			server, cleanup := StartTestServer(t, GetDBType())
+			server, cleanup := StartIsolatedTestServer(t, GetDBType())
 			defer cleanup()
 
 			CreateBearerToken(t, server)
@@ -428,7 +428,7 @@ func TestWorkspaceVisibilityLifecycleMatrix(t *testing.T) {
 }
 
 func TestWorkspaceVisibilityPersonalOwnerControl(t *testing.T) {
-	server, cleanup := StartTestServer(t, GetDBType())
+	server, cleanup := StartIsolatedTestServer(t, GetDBType())
 	defer cleanup()
 
 	adminToken := CreateBearerToken(t, server)

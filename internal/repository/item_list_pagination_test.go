@@ -14,7 +14,9 @@ import (
 )
 
 func TestFindAllWithDetailsPageContextCursorPaginatesDefaultWorkspaceOrder(t *testing.T) {
-	db := newItemListTestDB(t, "item-list-cursor")
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	db := tdb.GetDatabase()
 	workspaceID64 := testutils.InsertID(t, db, `INSERT INTO workspaces (name, key, description, active) VALUES (?, ?, '', true)`, "Cursor", "CURSOR")
 	workspaceID := int(workspaceID64)
 	for number, rank := range []string{"0|a1", "0|a2", "0|a3"} {
@@ -290,7 +292,9 @@ func TestFindAllWithDetailsPageContextIgnoresCursorForCollectionPlan(t *testing.
 }
 
 func TestFindAllWithDetailsOrdersCanonicalRanksAcrossPages(t *testing.T) {
-	db := newItemListTestDB(t, "item-list-null-rank-order")
+	tdb := testutils.CreateTestDB(t, true)
+	defer tdb.Close()
+	db := tdb.GetDatabase()
 	// Repository-layer setup is intentionally direct here: the API always
 	// generates a canonical non-null rank, and the repository preserves that
 	// bytewise order across offset pages.
@@ -301,7 +305,7 @@ func TestFindAllWithDetailsOrdersCanonicalRanksAcrossPages(t *testing.T) {
 		t.Helper()
 		if _, err := db.ExecWrite(`
 			INSERT INTO items (workspace_id, workspace_item_number, title, description, frac_index, created_at, updated_at)
-			VALUES (?, ?, ?, '', ?, ?, ?)
+			VALUES (?, ?, ?, 'full description', ?, ?, ?)
 		`, workspaceID, number, title, rank, time.Now().UTC(), time.Now().UTC()); err != nil {
 			t.Fatalf("insert %s: %v", title, err)
 		}
@@ -311,16 +315,23 @@ func TestFindAllWithDetailsOrdersCanonicalRanksAcrossPages(t *testing.T) {
 	insert(3, "last", "0|c")
 
 	workspaceFilter := &workspaceID
-	items, total, err := NewItemRepository(db).FindAllWithDetailsContext(context.Background(), ItemListParams{
+	params := ItemListParams{
 		WorkspaceIDs: []int{workspaceID},
 		Filters:      ItemFilters{WorkspaceID: workspaceFilter},
 		Pagination:   PaginationParams{Limit: 1, Offset: 2},
-	})
-	if err != nil {
-		t.Fatalf("list deep page: %v", err)
 	}
-	if total != 3 || len(items) != 1 || items[0].Title != "last" {
-		t.Fatalf("deep page = total %d items %#v, want total 3 and last", total, items)
+	for _, tc := range []struct {
+		omit bool
+		want string
+	}{{false, "full description"}, {true, ""}} {
+		params.OmitDescriptions = tc.omit
+		items, total, err := NewItemRepository(db).FindAllWithDetailsContext(context.Background(), params)
+		if err != nil {
+			t.Fatalf("list deep page: %v", err)
+		}
+		if total != 3 || len(items) != 1 || items[0].Title != "last" || items[0].Description != tc.want {
+			t.Fatalf("omit=%t: total %d items %#v, want last with description %q", tc.omit, total, items, tc.want)
+		}
 	}
 }
 

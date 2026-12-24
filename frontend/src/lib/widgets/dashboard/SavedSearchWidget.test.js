@@ -24,6 +24,7 @@ vi.mock('../../api/items.js', () => ({
 vi.mock('../../router.js', () => ({ navigate: mocks.navigate }));
 
 vi.mock('../../stores/i18n.svelte.js', () => ({
+  i18n: { locale: 'en', getLocale: () => 'en' },
   t: (key, params = {}) =>
     ({
       'common.retry': 'Retry',

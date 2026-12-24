@@ -75,6 +75,23 @@ func CreateTestDB(t *testing.T, inMemory bool) *TestDB {
 	return createSQLiteTestDB(t, inMemory, true)
 }
 
+// CreateSQLiteTestDB creates a SQLite test database with the production schema
+// even when TEST_DB_TYPE selects Postgres. Use it for tests that target the
+// SQLite dialect explicitly and cannot run against Postgres.
+func CreateSQLiteTestDB(t *testing.T, inMemory bool) *TestDB {
+	return createSQLiteTestDB(t, inMemory, true)
+}
+
+// CreateTestDBWithReadConns creates a test database with a specific read-pool
+// size. Pass 1 to exercise single-connection behavior and prove a read path
+// does not hold one connection while acquiring another.
+func CreateTestDBWithReadConns(t *testing.T, inMemory bool, readConns int) *TestDB {
+	if engineName() == "postgres" {
+		return createPostgresTestDBWithConns(t, true, readConns)
+	}
+	return createSQLiteTestDBWithConns(t, inMemory, true, readConns)
+}
+
 // CreateFreshDB creates a database without running schema initialization
 // (used when the test itself exercises the initialization code).
 func CreateFreshDB(t *testing.T, inMemory bool) *TestDB {
@@ -89,16 +106,17 @@ func CreateFreshDB(t *testing.T, inMemory bool) *TestDB {
 func InsertID(t testing.TB, db database.Database, query string, args ...any) int {
 	t.Helper()
 	var id int
-	err := database.WithTx(db, func(tx database.Tx) error {
-		return tx.QueryRow(strings.TrimSpace(query)+" RETURNING id", args...).Scan(&id)
-	})
-	if err != nil {
+	if err := db.QueryRowWrite(strings.TrimSpace(query)+" RETURNING id", args...).Scan(&id); err != nil {
 		t.Fatalf("insert fixture: %v\nquery: %s", err, query)
 	}
 	return id
 }
 
 func createSQLiteTestDB(t *testing.T, inMemory bool, init bool) *TestDB {
+	return createSQLiteTestDBWithConns(t, inMemory, init, 120)
+}
+
+func createSQLiteTestDBWithConns(t *testing.T, inMemory bool, init bool, readConns int) *TestDB {
 	var dsn, tempFile string
 	if inMemory {
 		dsn = uniqueMemoryDSN()
@@ -108,7 +126,7 @@ func createSQLiteTestDB(t *testing.T, inMemory bool, init bool) *TestDB {
 		dsn = tempFile
 	}
 
-	db, err := database.NewDB(dsn, 120, 1)
+	db, err := database.NewDB(dsn, readConns, 1)
 	if err != nil {
 		t.Fatalf("Failed to create test database: %v", err)
 	}
@@ -131,6 +149,10 @@ func createSQLiteTestDB(t *testing.T, inMemory bool, init bool) *TestDB {
 }
 
 func createPostgresTestDB(t *testing.T, init bool) *TestDB {
+	return createPostgresTestDBWithConns(t, init, 50)
+}
+
+func createPostgresTestDBWithConns(t *testing.T, init bool, maxConns int) *TestDB {
 	ctrlDSN := os.Getenv("TEST_POSTGRES_DSN")
 	if ctrlDSN == "" {
 		t.Fatal("TEST_DB_TYPE=postgres but TEST_POSTGRES_DSN is empty")
@@ -151,7 +173,7 @@ func createPostgresTestDB(t *testing.T, init bool) *TestDB {
 	_ = ctrl.Close()
 
 	testDSN := replaceDBName(ctrlDSN, name)
-	pdb, err := database.NewPostgresDB(testDSN, 50)
+	pdb, err := database.NewPostgresDB(testDSN, maxConns)
 	if err != nil {
 		dropPostgresDB(ctrlDSN, name)
 		t.Fatalf("open test database %s: %v", name, err)

@@ -1,18 +1,55 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const permissionState = vi.hoisted(() => ({ admin: false, permissions: {} }));
+
+vi.mock('../../stores/i18n.svelte.js', () => ({ t: (key) => key }));
 
 vi.mock('../../stores/workspacePermissions.svelte.js', () => ({
   workspacePermissions: {
       canAdminWorkspace: vi.fn(() => permissionState.admin),
-      canViewTests: vi.fn(() => false),
+      canViewTests: vi.fn(() => true),
+      canManageTests: vi.fn(() => true),
+      canExecuteTests: vi.fn(() => true),
       hasPermission: vi.fn((_workspaceId, permission) => {
         return permissionState.permissions[permission] === true;
       }),
     },
 }));
 
+import { viewSettingsStore } from '../../stores/viewSettings.svelte.js';
+import { workspaceActionsProvider } from './workspaceActionsProvider.js';
 import { workspaceNavigationProvider } from './workspaceNavigationProvider.js';
+
+describe('Tests in the command palette', () => {
+  afterEach(() => viewSettingsStore.reset());
+
+  function testCommands(workspaceId, collectionId = null, enabled = true) {
+    const ctx = {
+      t: (key) => key,
+      workspaceId,
+      collectionId,
+      modules: { test_management_enabled: enabled },
+    };
+    return [...workspaceNavigationProvider(ctx), ...workspaceActionsProvider(ctx)]
+      .map((command) => command.id)
+      .filter((id) => id.includes('-test-'));
+  }
+
+  test('hides navigation and creation commands only in the configured workspace', () => {
+    const visible = [
+      'workspace-test-cases', 'workspace-test-sets', 'workspace-test-templates',
+      'workspace-test-runs', 'workspace-test-reports',
+      'create-test-case', 'create-test-plan', 'create-test-run',
+    ];
+    viewSettingsStore.applyEnabledViews(7, null, ['board']);
+    expect(testCommands(7)).toEqual([]);
+    expect(testCommands(8)).toEqual(visible);
+    viewSettingsStore.applyEnabledViews(7, null, ['board', 'tests']);
+    expect(testCommands(7)).toEqual(visible);
+    expect(testCommands(7, 3)).toEqual([]);
+    expect(testCommands(7, null, false)).toEqual([]);
+  });
+});
 
 function commands() {
   return workspaceNavigationProvider({

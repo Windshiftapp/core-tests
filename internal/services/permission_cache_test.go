@@ -295,58 +295,6 @@ func TestPermissionServiceBasicOperations(t *testing.T) {
 	})
 }
 
-// Integration test with middleware
-func TestPermissionServiceWithMiddleware(t *testing.T) {
-	// Create test database
-	tdb := testutils.CreateTestDB(t, true) // Use in-memory database
-	defer tdb.Close()
-
-	// Use the database interface from the test database
-	db := tdb.GetDatabase()
-
-	// Create permission service
-	config := DefaultPermissionCacheConfig()
-	config.WarmupOnStartup = false
-
-	permService, err := NewPermissionService(db, config)
-	if err != nil {
-		t.Fatalf("Failed to create permission service: %v", err)
-	}
-	defer permService.Close()
-
-	// Test performance: measure time for multiple permission checks
-	userID := 1 // Assume user exists from previous setup
-	workspaceID := 1
-
-	// First call (cache miss)
-	start := time.Now()
-	_, err = permService.HasWorkspacePermission(userID, workspaceID, models.PermissionItemCreate)
-	if err != nil {
-		// Expected to fail since we don't have proper test data, but timing still valid
-	}
-	firstCallTime := time.Since(start)
-
-	// Second call (cache hit)
-	start = time.Now()
-	_, err = permService.HasWorkspacePermission(userID, workspaceID, models.PermissionItemCreate)
-	if err != nil {
-		// Expected to fail since we don't have proper test data, but timing still valid
-	}
-	secondCallTime := time.Since(start)
-
-	t.Logf("First call time: %v, Second call time: %v", firstCallTime, secondCallTime)
-
-	// Cache hit should be significantly faster than cache miss
-	if secondCallTime > firstCallTime {
-		t.Log("Warning: Cache hit took longer than cache miss - this may indicate caching is not working optimally")
-	}
-
-	// Both calls should be reasonably fast (under 10ms for cached operations)
-	if secondCallTime > 10*time.Millisecond {
-		t.Logf("Warning: Cached permission check took %v, which seems slow", secondCallTime)
-	}
-}
-
 // TestDerivedEveryonePermissions tests the derived "everyone" access model.
 // Roles without explicit assignments grant permissions to all authenticated users.
 // Hierarchy: Viewer → Editor → Tester. Admin is always explicit.

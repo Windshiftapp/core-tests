@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"windshift/internal/models"
 )
 
 // TestItemIncidentPagesResponder proves the escalation step actually delivers a
@@ -12,6 +15,12 @@ import (
 // on-call responder produces a visible notification for them, even though the
 // responder has no workspace role on the item's workspace.
 func TestItemIncidentPagesResponder(t *testing.T) {
+	t.Run("direct user", func(t *testing.T) { testIncidentPage(t, "user") })
+	t.Run("schedule with leave", func(t *testing.T) { testIncidentPage(t, "on_call_schedule") })
+}
+
+func testIncidentPage(t *testing.T, targetType string) {
+	t.Helper()
 	dbType := GetDBType()
 	server, cleanup := StartTestServer(t, dbType)
 	defer cleanup()
@@ -21,7 +30,7 @@ func TestItemIncidentPagesResponder(t *testing.T) {
 	itemTypes := GetItemTypes(t, server, GetDefaultConfigurationSet(t, server))
 	itemTypeID := RequireItemTypeID(t, itemTypes, "Task")
 
-	teamResp := MakeAuthRequest(t, server, http.MethodPost, "/teams", map[string]interface{}{"name": "Paging Team"})
+	teamResp := MakeAuthRequest(t, server, http.MethodPost, "/teams", map[string]interface{}{"name": fmt.Sprintf("Paging Team %d", workspaceID)})
 	AssertStatusCode(t, teamResp, http.StatusCreated)
 	var team map[string]interface{}
 	DecodeJSON(t, teamResp, &team)
@@ -37,7 +46,8 @@ func TestItemIncidentPagesResponder(t *testing.T) {
 	policyResp.Body.Close()
 	policyID := int(policy["id"].(float64))
 
-	responderID, responderUser, responderPass := CreateTestUserWithCredentials(t, server, "incident-paged", "incident-paged@example.com")
+	responder := fmt.Sprintf("incident-paged-%d", teamID)
+	responderID, responderUser, responderPass := CreateTestUserWithCredentials(t, server, responder, responder+"@example.com")
 	addResp := MakeAuthRequest(t, server, http.MethodPost, fmt.Sprintf("/teams/%d/members", teamID), map[string]interface{}{
 		"user_ids": []int{responderID}, "role": "member",
 	})
@@ -45,13 +55,19 @@ func TestItemIncidentPagesResponder(t *testing.T) {
 	addResp.Body.Close()
 	responderToken := CreateBearerTokenForUser(t, server, responderUser, responderPass)
 
+	targetID := responderID
+	var absentToken string
+	if targetType == "on_call_schedule" {
+		targetID, absentToken = createScheduleWithLeave(t, server, teamID, responderID)
+	}
+
 	rulesResp := MakeAuthRequest(t, server, http.MethodPut, fmt.Sprintf("/on-call/escalation-policies/%d/rules", policyID), map[string]interface{}{
 		"rules": []map[string]interface{}{
 			{
 				"step_order":               0,
 				"escalation_delay_minutes": 30,
-				"target_type":              "user",
-				"target_id":                responderID,
+				"target_type":              targetType,
+				"target_id":                targetID,
 				"notification_rules": []map[string]interface{}{
 					{"notification_type": "in_app", "delay_minutes": 0, "repeat_count": 1},
 				},
@@ -74,13 +90,22 @@ func TestItemIncidentPagesResponder(t *testing.T) {
 	AssertStatusCode(t, triggerResp, http.StatusCreated)
 	triggerResp.Body.Close()
 
-	notifResp := MakeAuthRequestWithToken(t, server, responderToken, http.MethodGet, "/notifications", nil)
+	if absentToken != "" && hasIncidentPage(t, server, absentToken, itemID) {
+		t.Error("incident page was delivered to the user on leave")
+	}
+	if !hasIncidentPage(t, server, responderToken, itemID) {
+		t.Errorf("responder did not receive an incident page for item %d", itemID)
+	}
+}
+
+func hasIncidentPage(t *testing.T, server *TestServer, token string, itemID int) bool {
+	t.Helper()
+	notifResp := MakeAuthRequestWithToken(t, server, token, http.MethodGet, "/notifications", nil)
 	AssertStatusCode(t, notifResp, http.StatusOK)
 	var notifications []map[string]interface{}
 	DecodeJSON(t, notifResp, &notifications)
 	notifResp.Body.Close()
 
-	found := false
 	for _, notification := range notifications {
 		if notification["type"] != "incident" {
 			continue
@@ -89,10 +114,56 @@ func TestItemIncidentPagesResponder(t *testing.T) {
 		if !strings.Contains(actionURL, fmt.Sprintf("/items/%d", itemID)) {
 			continue
 		}
-		found = true
-		break
+		return true
 	}
-	if !found {
-		t.Fatalf("responder notifications = %#v, want an incident page for item %d", notifications, itemID)
+	return false
+}
+
+func createScheduleWithLeave(t *testing.T, server *TestServer, teamID, substituteID int) (int, string) {
+	t.Helper()
+	request := func(method, path string, body any, status int, result any) {
+		t.Helper()
+		resp := MakeAuthRequest(t, server, method, path, body)
+		defer resp.Body.Close()
+		AssertStatusCode(t, resp, status)
+		if result != nil {
+			DecodeJSON(t, resp, result)
+		}
 	}
+	absent := fmt.Sprintf("absent-responder-%d", teamID)
+	absentID, username, password := CreateTestUserWithCredentials(t, server, absent, absent+"@example.com")
+	request(http.MethodPost, fmt.Sprintf("/teams/%d/members", teamID), map[string]any{
+		"user_ids": []int{absentID}, "role": "member",
+	}, http.StatusOK, nil)
+	today := time.Now().UTC()
+	start := today.AddDate(0, 0, -1).Format(time.DateOnly)
+	request(http.MethodPost, fmt.Sprintf("/users/%d/leave", absentID), map[string]any{
+		"start_date": start, "end_date": today.AddDate(0, 0, 1).Format(time.DateOnly), "substitute_user_id": substituteID,
+	}, http.StatusCreated, nil)
+	list := fmt.Sprintf("/teams/%d/on-call/schedules", teamID)
+	var schedule models.OnCallSchedule
+	request(http.MethodPost, list, map[string]any{"name": "Pager", "timezone": "UTC"}, http.StatusCreated, &schedule)
+	base := fmt.Sprintf("/on-call/schedules/%d", schedule.ID)
+	var layer models.OnCallScheduleLayer
+	request(http.MethodPost, base+"/layers", map[string]any{
+		"name": "Primary", "priority": 1, "rotation_type": "daily", "rotation_interval_days": 1,
+		"handoff_time": "00:00", "start_date": start,
+	}, http.StatusCreated, &layer)
+	request(http.MethodPut, fmt.Sprintf("%s/layers/%d/members", base, layer.ID), map[string]any{
+		"user_ids": []int{absentID},
+	}, http.StatusOK, nil)
+
+	var overview []models.OnCallSchedule
+	request(http.MethodGet, list, nil, http.StatusOK, &overview)
+	if len(overview) != 1 || overview[0].CurrentOnCall == nil {
+		t.Fatalf("missing current roster in overview: %+v", overview)
+	}
+	var current models.CurrentOnCallResponse
+	request(http.MethodGet, base+"/current", nil, http.StatusOK, &current)
+	for _, roster := range []*models.CurrentOnCallResponse{overview[0].CurrentOnCall, &current} {
+		if roster.ScheduleID != schedule.ID || len(roster.OnCall) != 1 || roster.OnCall[0].UserID != substituteID {
+			t.Errorf("current roster = %+v, want only substitute %d", roster, substituteID)
+		}
+	}
+	return schedule.ID, CreateBearerTokenForUser(t, server, username, password)
 }

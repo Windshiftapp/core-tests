@@ -1,23 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configurationSets, itemTemplates, screens } from '../api/configuration.js';
+import { customFields, screens } from '../api/configuration.js';
 import { workspaces } from '../api/workspaces.js';
-
-
 
 vi.mock('../api/configuration.js', () => ({
   screens: { getFields: vi.fn() },
+  customFields: { getAll: vi.fn() },
   itemTemplates: { getAll: vi.fn() },
-  configurationSets: { getAll: vi.fn(), get: vi.fn() },
-}))
+}));
 
 vi.mock('../api/workspaces.js', () => ({
   workspaces: {
-        getTemplates: vi.fn(),
-        getEffectiveConfig: vi.fn().mockResolvedValue({ screens: { create: 1 } }),
-      },
+    getTemplates: vi.fn(),
+    getEffectiveConfig: vi.fn().mockResolvedValue({ screens: { create: 1 } }),
+  },
 }));
-
-
 
 const { workItemFormStore } = await import('./workItemFormStore.svelte.js');
 const { workspaceDataStore } = await import('./workspaceDataStore.svelte.js');
@@ -42,8 +38,14 @@ describe('workItemFormStore custom field values across screen loads', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     workItemFormStore.reset();
-    workItemFormStore.allCustomFields = [ASSET_FIELD, TEXT_FIELD, LINKING_FIELD];
-    workItemFormStore.customFieldsLoaded = true;
+    // Definitions load with the screen; the store keeps only the ones the
+    // screen references.
+    customFields.getAll.mockResolvedValue([
+      ASSET_FIELD,
+      TEXT_FIELD,
+      MULTISELECT_FIELD,
+      LINKING_FIELD,
+    ]);
     workItemFormStore.currentConfigSet = {
       create_screen_id: 5,
       edit_screen_id: 5,
@@ -66,6 +68,21 @@ describe('workItemFormStore custom field values across screen loads', () => {
     expect(workItemFormStore.customFieldValues[3]).toEqual(picked);
   });
 
+  it('keeps the latest type’s fields when a previous screen finishes loading late', async () => {
+    const pending = Promise.withResolvers();
+    workspaces.getEffectiveConfig
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ screens: { create: 2 } });
+    screens.getFields.mockImplementation(async (id) => screenFieldsFor(id === 2 ? [9] : [3]));
+    const stale = workItemFormStore.loadScreenFieldsForItemType(6, 1);
+    await workItemFormStore.loadScreenFieldsForItemType(6, 2);
+    pending.resolve({ screens: { create: 1 } });
+    await stale;
+
+    expect(workItemFormStore.customFields.map((field) => field.id)).toEqual([9]);
+    expect(workItemFormStore.getFormData().custom_field_values).toEqual({ 9: '' });
+  });
+
   it('initializes only fields that are new to the screen', async () => {
     screens.getFields
       .mockResolvedValueOnce(screenFieldsFor([3]))
@@ -81,7 +98,7 @@ describe('workItemFormStore custom field values across screen loads', () => {
   });
 
   it('initializes an untouched multiselect as an array, not a string', async () => {
-    workItemFormStore.allCustomFields = [MULTISELECT_FIELD];
+    customFields.getAll.mockResolvedValue([MULTISELECT_FIELD]);
     screens.getFields.mockResolvedValue(screenFieldsFor([12]));
 
     await workItemFormStore.loadScreenFieldsForItemType(6, 1);
@@ -124,6 +141,22 @@ describe('workItemFormStore custom field values across screen loads', () => {
     expect(workItemFormStore.customFieldValues[3]).toBeUndefined();
     expect(workItemFormStore.customFieldValues[9]).toBe('');
   });
+
+  it('reloads definitions with the screen so a field added mid-session renders', async () => {
+    screens.getFields.mockResolvedValue(screenFieldsFor([3]));
+    await workItemFormStore.loadScreenFieldsForItemType(6, 1);
+    expect(workItemFormStore.customFields.map((field) => field.id)).toEqual([3]);
+
+    // The admin adds a field and puts it on the same screen; reopening the
+    // modal clears the key and must refetch definitions, not reuse a cache.
+    screens.getFields.mockResolvedValue(screenFieldsFor([3, 9]));
+    customFields.getAll.mockResolvedValue([ASSET_FIELD, TEXT_FIELD]);
+    workItemFormStore.resetForm();
+    await workItemFormStore.loadScreenFieldsForItemType(6, 1);
+
+    expect(workItemFormStore.customFields.map((field) => field.id)).toEqual([3, 9]);
+    expect(workItemFormStore.customFieldValues[9]).toBe('');
+  });
 });
 
 describe('workItemFormStore workspace scope', () => {
@@ -131,6 +164,24 @@ describe('workItemFormStore workspace scope', () => {
     vi.clearAllMocks();
     workItemFormStore.reset();
     workspaceDataStore.reset();
+  });
+
+  it('ignores a late config response after switching back to a loaded workspace', async () => {
+    const pending = Promise.withResolvers();
+    workspaces.getEffectiveConfig
+      .mockResolvedValueOnce({ item_type_ids: [2] })
+      .mockReturnValueOnce(pending.promise);
+    workItemFormStore.itemTypes = [
+      { id: 2, name: 'Task' },
+      { id: 3, name: 'Bug' },
+    ];
+    await workItemFormStore.loadConfigSetForWorkspace(6);
+    const stale = workItemFormStore.loadConfigSetForWorkspace(7);
+    await workItemFormStore.loadConfigSetForWorkspace(6);
+    pending.resolve({ item_type_ids: [3] });
+    await stale;
+    expect(workItemFormStore.configSetLoadedForWorkspace).toBe(6);
+    expect(workItemFormStore.selectedItemType.name).toBe('Task');
   });
 
   it('resolves a non-active workspace config without activating the shared scope', async () => {

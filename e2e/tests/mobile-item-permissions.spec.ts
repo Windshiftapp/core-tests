@@ -6,6 +6,7 @@ import {
 	type GatedWorkspace,
 } from '../fixtures/role-sessions';
 import { generateItem } from '../fixtures/test-data';
+import { searchCreateWorkspace } from '../helpers/mobile-workspace';
 
 /**
  * Mobile item surface vs item.edit / item.create.
@@ -43,21 +44,12 @@ async function getWorkspace(
 	return { key: data.key as string, name: data.name as string };
 }
 
-/**
- * Option labels of the create page's workspace select, read from the
- * testid-rooted element: the picker's observable content, without locating
- * individual option elements.
- */
-async function workspaceOptionLabels(page: import('@playwright/test').Page): Promise<string[]> {
-	const select = page.getByTestId('create-workspace');
-	await expect(select).toBeVisible({ timeout: 15_000 });
-	return select.evaluate((el) =>
-		Array.from((el as HTMLSelectElement).options).map((o) => o.textContent ?? ''),
-	);
-}
-
 /** Open the mobile item detail and wait for the item data to render. */
-async function openMobileItem(page: import('@playwright/test').Page, itemId: number, title: string) {
+async function openMobileItem(
+	page: import('@playwright/test').Page,
+	itemId: number,
+	title: string,
+) {
 	await page.setViewportSize(MOBILE_VIEWPORT);
 	await page.goto(`/m/items/${itemId}`);
 	await expect(page.getByTestId('detail-title')).toHaveText(title, {
@@ -74,11 +66,7 @@ async function openMobileItem(page: import('@playwright/test').Page, itemId: num
  */
 async function waitForCreatePickerData(page: import('@playwright/test').Page) {
 	const directoryPage = page.waitForResponse(async (r) => {
-		if (
-			r.request().method() !== 'GET' ||
-			!/\/api\/v2\/workspaces(\?|$)/.test(r.url()) ||
-			!r.ok()
-		) {
+		if (r.request().method() !== 'GET' || !/\/api\/v2\/workspaces(\?|$)/.test(r.url()) || !r.ok()) {
 			return false;
 		}
 		const body = (await r.json()) as {
@@ -100,7 +88,6 @@ test.describe('mobile item surface vs item.edit / item.create', () => {
 		request,
 		browser,
 	}) => {
-		test.fail(true, 'MobileItemDetail renders the edit button without item.edit (WI-1439)');
 		test.setTimeout(90_000);
 		const suffix = `mipv${Date.now()}`;
 		let fixture: GatedWorkspace | undefined;
@@ -144,7 +131,6 @@ test.describe('mobile item surface vs item.edit / item.create', () => {
 		request,
 		browser,
 	}) => {
-		test.fail(true, 'MobileItemDetail renders the status picker without item.edit (WI-1439)');
 		test.setTimeout(90_000);
 		const suffix = `mips${Date.now()}`;
 		let fixture: GatedWorkspace | undefined;
@@ -165,7 +151,9 @@ test.describe('mobile item surface vs item.edit / item.create', () => {
 			// The status trigger opens the status-change sheet and POSTs a
 			// transition (item.edit; the 404 denial is pinned in
 			// board-viewer-permissions.spec.ts). A Viewer must not be offered it.
+			await expect(viewer.page.getByTestId('detail-status')).toBeVisible();
 			await expect(viewer.page.getByTestId('status-picker-trigger')).toHaveCount(0);
+			await expect(viewer.page.getByTestId('assignee-picker-trigger')).toHaveCount(0);
 		} finally {
 			if (fixture) await disposeGatedWorkspace(request, fixture);
 		}
@@ -235,9 +223,10 @@ test.describe('mobile item surface vs item.edit / item.create', () => {
 			await viewer.page.goto('/m/new');
 			await pickerData;
 
-			// The gated workspace must not be offered as a creation target.
-			const optionLabels = await workspaceOptionLabels(viewer.page);
-			expect(optionLabels).not.toContain(workspace.name);
+			await searchCreateWorkspace(viewer.page, workspace.key);
+			await expect(viewer.page.getByTestId(`create-workspace-option-${workspaceId}`)).toHaveCount(
+				0,
+			);
 		} finally {
 			if (fixture) await disposeGatedWorkspace(request, fixture);
 		}
@@ -264,11 +253,10 @@ test.describe('mobile item surface vs item.edit / item.create', () => {
 			const pickerData = waitForCreatePickerData(editor.page);
 			await editor.page.goto('/m/new');
 			await pickerData;
-			const optionLabels = await workspaceOptionLabels(editor.page);
-
-			// The Editor holds item.create: the gated workspace is offered
-			// exactly once in the picker.
-			expect(optionLabels.filter((label) => label === workspace.name)).toHaveLength(1);
+			await searchCreateWorkspace(editor.page, workspace.key);
+			await expect(editor.page.getByTestId(`create-workspace-option-${workspaceId}`)).toContainText(
+				workspace.name,
+			);
 		} finally {
 			if (fixture) await disposeGatedWorkspace(request, fixture);
 		}

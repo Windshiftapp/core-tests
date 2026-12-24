@@ -253,6 +253,40 @@ test.describe('Workspace Management', () => {
       expect(count).toBeGreaterThanOrEqual(3);
     });
 
+    test('should order the directory on the server', async ({ page }) => {
+      // The table shows one page of 50, so a column sort only works when the
+      // API order (not the fetched page) decides which rows land on page one.
+      const created = await workspacePage.createWorkspace(testWorkspace);
+
+      const directory = page.getByTestId('main-content-scroll');
+      const cleared = page.waitForResponse((response) => {
+        if (response.request().method() !== 'GET') return false;
+        const url = new URL(response.url());
+        return (
+          url.pathname.endsWith('/api/v2/workspaces') && !url.searchParams.get('search')
+        );
+      });
+      await directory.getByTestId('workspaces-search').fill('');
+      await cleared;
+
+      const sorted = page.waitForResponse((response) => {
+        if (response.request().method() !== 'GET') return false;
+        const url = new URL(response.url());
+        return (
+          url.pathname.endsWith('/api/v2/workspaces') &&
+          url.searchParams.get('sort') === '-created_at'
+        );
+      });
+      const header = page.getByTestId('table-column-created_at');
+      await header.click();
+      await header.click();
+      await sorted;
+
+      await expect(header).toHaveAttribute('aria-sort', 'descending');
+      // A freshly created workspace is the newest row, so it is on page one.
+      await expect(page.getByTestId(`workspace-row-${created.id}`)).toBeVisible();
+    });
+
     test('should search workspaces', async ({ page }) => {
       // Search lives in the sidebar Workspaces dropdown (not the list page).
       // Seed two workspaces with distinct, unique prefixes so the filter has
@@ -265,7 +299,9 @@ test.describe('Workspace Management', () => {
 
       await workspacePage.goto();
       await page.locator('[data-testid="workspaces-dropdown-trigger"]').click();
-      const searchInput = page.locator('[data-testid="workspaces-search"]');
+      const searchInput = page
+        .locator('[data-testid="workspaces-dropdown-trigger-menu"]')
+        .locator('[data-testid="workspaces-search"]');
       await expect(searchInput).toBeVisible({ timeout: 5000 });
 
       await searchInput.fill(alpha.name);
@@ -286,7 +322,9 @@ test.describe('Workspace Management', () => {
       // Click the sidebar Workspaces dropdown, then click the workspace row
       // — the dropdown is the canonical menu-driven nav (sidebar is icon-only).
       await page.locator('[data-testid="workspaces-dropdown-trigger"]').click();
-      const searchInput = page.locator('[data-testid="workspaces-search"]');
+      const searchInput = page
+        .locator('[data-testid="workspaces-dropdown-trigger-menu"]')
+        .locator('[data-testid="workspaces-search"]');
       await expect(searchInput).toBeVisible({ timeout: 5000 });
       await searchInput.fill(testWorkspace.name);
 

@@ -46,15 +46,17 @@ func (f *fakeJiraIssueSubresourceClient) ListServiceDeskRequestComments(
 }
 
 func TestJiraIssueSubresourcesCompletePaginationVisibilityAndWatchers(t *testing.T) {
+	t.Parallel()
+
 	handler := &JiraImportHandler{}
 	public := true
 	client := &fakeJiraIssueSubresourceClient{
 		commentPage: &jira.JiraCommentContainer{
-			Comments: []jira.JiraComment{{ID: "comment-2"}},
+			Comments: []jira.JiraComment{{ID: "comment-1"}, {ID: "comment-2"}},
 			Total:    2,
 		},
 		worklogPage: &jira.JiraWorklogContainer{
-			Worklogs: []jira.JiraWorklog{{ID: "worklog-2"}},
+			Worklogs: []jira.JiraWorklog{{ID: "worklog-1"}, {ID: "worklog-2"}},
 			Total:    2,
 		},
 		watchers: &jira.JiraIssueWatchers{
@@ -67,11 +69,11 @@ func TestJiraIssueSubresourcesCompletePaginationVisibilityAndWatchers(t *testing
 		Key: "HELP-1",
 		Fields: jira.JiraIssueFields{
 			Comment: &jira.JiraCommentContainer{
-				Comments: []jira.JiraComment{{ID: "comment-1"}},
+				Comments: []jira.JiraComment{{ID: "comment-2"}},
 				Total:    2,
 			},
 			Worklog: &jira.JiraWorklogContainer{
-				Worklogs: []jira.JiraWorklog{{ID: "worklog-1"}},
+				Worklogs: []jira.JiraWorklog{{ID: "worklog-2"}},
 				Total:    2,
 			},
 		},
@@ -91,6 +93,7 @@ func TestJiraIssueSubresourcesCompletePaginationVisibilityAndWatchers(t *testing
 		t.Fatalf("completed comments = %#v", issue.Fields.Comment.Comments)
 	}
 	if len(issue.Fields.Worklog.Worklogs) != 2 ||
+		issue.Fields.Worklog.Worklogs[0].ID != "worklog-1" ||
 		issue.Fields.Worklog.Worklogs[1].ID != "worklog-2" {
 		t.Fatalf("completed worklogs = %#v", issue.Fields.Worklog.Worklogs)
 	}

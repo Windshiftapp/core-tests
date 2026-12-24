@@ -166,6 +166,34 @@ func TestPrepareEnable_PortalSlugConflictIsConflict(t *testing.T) {
 	}
 }
 
+func TestWebhookRejectsRemovedScope(t *testing.T) {
+	t.Parallel()
+	h := newChannelPrepareHarness(t, true)
+	defer h.tdb.Close()
+	h.service.SetURLValidator(func(string) error { return nil })
+	channel := h.createChannel(t, "webhook", "outbound")
+	const original = `{"webhook_url":"https://example.org/events","webhook_scope_type":"workspaces","webhook_workspace_ids":[7]}`
+	h.setConfig(t, channel.ID, original)
+	for _, change := range []map[string]any{
+		{"webhook_scope_type": "collections"},
+		{"webhook_collection_ids": []int{1}},
+	} {
+		updated, err := h.service.Update(h.ctx, h.data.UserID, channel.ID, change)
+		if updated || h.configError(t, err).Kind != ChannelConfigInvalid {
+			t.Fatalf("update %v = %v, %v; want validation error", change, updated, err)
+		}
+		got, err := h.channels.GetConfig(h.ctx, channel.ID)
+		if err != nil || got != original {
+			t.Fatalf("config after rejected change = %q, %v", got, err)
+		}
+	}
+	h.setConfig(t, channel.ID, `{"webhook_url":"https://example.org/events","webhook_scope_type":"collections"}`)
+	_, err := h.service.PrepareEnable(h.ctx, h.data.UserID, channel.ID)
+	if h.configError(t, err).Kind != ChannelConfigInvalid {
+		t.Fatalf("enable = %v, want validation error", err)
+	}
+}
+
 func TestPrepareEnable_WebhookAutoTriggerRequiresAdmin(t *testing.T) {
 	h := newChannelPrepareHarness(t, false)
 	channel := h.createChannel(t, "webhook", "outbound")
@@ -427,5 +455,24 @@ func TestUpdate_SecretFieldBlankKeepsRotatesAndClears(t *testing.T) {
 				t.Fatalf("smtp_password = %#v, want %#v", got, tt.wantValue)
 			}
 		})
+	}
+}
+
+// Every portal serves request forms, so an enabled portal still needs a target
+// workspace on edit, even if a legacy row was enabled without one.
+func TestUpdate_EnabledPortalWithoutWorkspaceIsRejected(t *testing.T) {
+	h := newChannelPrepareHarness(t, true)
+	channel := h.createChannel(t, "portal", "inbound")
+	// Seed the enabled state directly: an enabled portal without a workspace
+	// cannot be produced through PrepareEnable.
+	if _, err := h.tdb.Exec("UPDATE channels SET config = ?, status = 'enabled' WHERE id = ?",
+		`{"portal_slug":"forms-portal"}`, channel.ID); err != nil {
+		t.Fatalf("seed enabled portal: %v", err)
+	}
+
+	_, err := h.service.Update(h.ctx, h.data.UserID, channel.ID, map[string]interface{}{"portal_title": "Support"})
+	configErr := h.configError(t, err)
+	if configErr.Kind != ChannelConfigInvalid {
+		t.Fatalf("error kind = %v, want ChannelConfigInvalid", configErr.Kind)
 	}
 }

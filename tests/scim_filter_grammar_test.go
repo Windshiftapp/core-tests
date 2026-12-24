@@ -37,7 +37,7 @@ func TestSCIM_ListUsersFilterOr(t *testing.T) {
 
 // TestSCIM_ListUsersFilterNot exercises "not" with grouping end-to-end.
 func TestSCIM_ListUsersFilterNot(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	scimToken := CreateSCIMToken(t, server, "Filter Not Token")
 
@@ -53,7 +53,7 @@ func TestSCIM_ListUsersFilterNot(t *testing.T) {
 
 // TestSCIM_ListUsersFilterPresent exercises the "pr" operator end-to-end.
 func TestSCIM_ListUsersFilterPresent(t *testing.T) {
-	server, _ := StartTestServer(t, GetDBType())
+	server, _ := StartIsolatedTestServer(t, GetDBType())
 	CreateBearerToken(t, server)
 	scimToken := CreateSCIMToken(t, server, "Filter Pr Token")
 

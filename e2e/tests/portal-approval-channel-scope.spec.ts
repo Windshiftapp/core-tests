@@ -2,6 +2,7 @@ import { createWorkspaceViaAPI } from "../fixtures/api-helpers";
 import type { APIRequestContext } from "../fixtures/context-path";
 import { expect, test } from "../fixtures/mail";
 import { generateWorkspace } from "../fixtures/test-data";
+import { signInViaMagicLink } from "../helpers/portal-setup";
 
 const SEC_FETCH = { "Sec-Fetch-Site": "same-origin" };
 const BASE_URL = process.env.BASE_URL || "http://localhost:8080";
@@ -156,7 +157,7 @@ async function createPortal(
 	request: APIRequestContext,
 	slug: string,
 	workspaceID: number,
-): Promise<void> {
+): Promise<number> {
 	const createResponse = await request.post("/api/channels", {
 		headers: SEC_FETCH,
 		data: {
@@ -202,6 +203,7 @@ async function createPortal(
 		toggleResponse.ok(),
 		`enable portal ${slug}: ${await toggleResponse.text()}`,
 	).toBeTruthy();
+	return channelID;
 }
 
 async function submitAndOpenApproval(
@@ -454,4 +456,35 @@ test("portal approval UI is isolated by channel for shared customers and interna
 	await browser.close();
 	await customerA.dispose();
 	await customerB.dispose();
+});
+
+test("Compact approvals retain request context and decisions", async ({ request, page, mail }) => {
+	mail.skipIfMissing();
+	const prefix = `compact-approval-${Date.now()}`;
+	const workspace = await createWorkspaceViaAPI(request, generateWorkspace(prefix));
+	const fixture = await buildApprovalFixture(request, prefix, workspace.id);
+	const channelID = await createPortal(request, prefix, workspace.id);
+	await page.context().clearCookies();
+	await page.goto(`/portal/${prefix}`);
+	await page.locator("#portal-sign-in").click();
+	await signInViaMagicLink(page, { slug: prefix, email: `${prefix}@windshift.test`, mail });
+	const approval = await submitAndOpenApproval(page.request, request, prefix, "Compact approval context", fixture.reviewStatusID);
+	const current = await request.get(`/api/v2/channels/${channelID}/experience`);
+	expect(current.ok()).toBeTruthy();
+	const configured = await request.put(`/api/v2/channels/${channelID}/experience`, {
+		headers: SEC_FETCH,
+		data: { ...(await current.json()).data, presentation: "compact", default_module: "approvals" },
+	});
+	expect(configured.ok(), await configured.text()).toBeTruthy();
+	await page.goto(`/portal/${prefix}`);
+	await expect(page.getByTestId("compact-module-approvals")).toBeVisible();
+	await page.locator(`#portal-approval-row-${approval.approvalID}`).click();
+	await expect(page.getByTestId("portal-approval-item-context")).toContainText("Compact approval context description");
+	await page.reload();
+	await expect(page.getByTestId("portal-approval-item-context")).toContainText("Compact approval context description");
+	await page.getByTestId("portal-approval-approve").click();
+	await page.getByTestId("dialog-confirm").click();
+	await expect(page.getByTestId("portal-approval-decide")).toHaveCount(0);
+	await page.locator("#portal-approval-close").click();
+	await expect(page.locator(`#portal-approval-row-${approval.approvalID}`)).toHaveCount(0);
 });

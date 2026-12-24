@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import Clock from '@lucide/svelte/icons/clock';
+import { describe, expect, it, vi } from 'vitest';
 import DropdownMenu from './DropdownMenu.svelte';
 
 describe('DropdownMenu trigger open state', () => {
@@ -37,6 +38,40 @@ describe('DropdownMenu trigger open state', () => {
   });
 });
 
+describe('DropdownMenu trigger click propagation', () => {
+  it('bubbles the trigger click so document-level outside-click handling can run', async () => {
+    const documentClick = vi.fn();
+    document.addEventListener('click', documentClick);
+    try {
+      render(DropdownMenu, {
+        props: {
+          triggerText: 'Menu',
+          triggerTestid: 'menu-trigger',
+          items: [{ id: 'one', title: 'One', onClick: () => {} }],
+        },
+      });
+
+      await fireEvent.click(screen.getByTestId('menu-trigger'));
+
+      expect(documentClick).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('click', documentClick);
+    }
+  });
+
+  it('marks the trigger so clickable containers can ignore menu clicks', () => {
+    render(DropdownMenu, {
+      props: {
+        triggerText: 'Menu',
+        triggerTestid: 'menu-trigger',
+        items: [{ id: 'one', title: 'One', onClick: () => {} }],
+      },
+    });
+
+    expect(screen.getByTestId('menu-trigger')).toHaveAttribute('data-menu-trigger');
+  });
+});
+
 describe('DropdownMenu selected items', () => {
   it('keeps labels aligned and places the selected checkmark after the label', () => {
     render(DropdownMenu, {
@@ -63,5 +98,26 @@ describe('DropdownMenu selected items', () => {
     expect(items[1].lastElementChild.tagName).toBe('svg');
     expect(items[0].lastElementChild.tagName).toBe('DIV');
     expect(items[2].lastElementChild.tagName).toBe('DIV');
+  });
+});
+
+describe('DropdownMenu group item icons', () => {
+  it('inherits the row color instead of forcing the subtle icon color', () => {
+    render(DropdownMenu, {
+      props: {
+        isOpen: true,
+        triggerText: 'Menu',
+        items: [
+          {
+            type: 'group',
+            items: [{ id: 'time', title: 'Time & Projects', icon: Clock, onClick: () => {} }],
+          },
+        ],
+      },
+    });
+
+    const row = screen.getByText('Time & Projects').closest('[data-menu-item]');
+    const icon = row.querySelector('svg');
+    expect(icon.getAttribute('style') || '').not.toContain('--ds-icon-subtle');
   });
 });

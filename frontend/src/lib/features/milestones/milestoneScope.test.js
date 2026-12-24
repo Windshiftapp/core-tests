@@ -59,7 +59,7 @@ describe('canManageMilestone', () => {
     ).toBe(true);
     expect(
       canManageMilestone(workspaceMilestone, access({ workspace: { 7: ['workspace.admin'] } }))
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('denies users without edit rights in the milestone workspace', () => {

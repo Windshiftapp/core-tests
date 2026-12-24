@@ -416,7 +416,7 @@ func TestOnCallScheduleOperations(t *testing.T) {
 // TestTeamPermissions tests permission enforcement on team endpoints
 func TestTeamPermissions(t *testing.T) {
 	dbType := GetDBType()
-	testServer, cleanup := StartTestServer(t, dbType)
+	testServer, cleanup := StartIsolatedTestServer(t, dbType)
 	defer cleanup()
 
 	CreateBearerToken(t, testServer)

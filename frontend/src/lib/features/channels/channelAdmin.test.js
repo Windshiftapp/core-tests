@@ -11,7 +11,7 @@ vi.mock('../../api/channels.js', () => ({
 
 import { channels } from '../../api/channels.js';
 import { BACKGROUND_READ } from '../../api/readScheduler.js';
-import { loadPortalConnectedMailboxes, parseChannelConfig, prepareFormChannelForWorkspace, saveChannelSettings } from "./channelAdmin.js";
+import { loadPortalConnectedMailboxes, parseChannelConfig, portalChannelFormData, prepareFormChannelForWorkspace, saveChannelSettings, tryParseChannelConfig } from "./channelAdmin.js";
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -42,6 +42,66 @@ describe("parseChannelConfig", () => {
 		expect(() => parseChannelConfig("{")).toThrow(
 			"Channel configuration is invalid JSON",
 		);
+	});
+});
+
+describe("tryParseChannelConfig", () => {
+	test("returns the parsed object or null instead of throwing", () => {
+		expect(tryParseChannelConfig('{"portal_slug":"support"}')).toEqual({ portal_slug: "support" });
+		expect(tryParseChannelConfig(null)).toEqual({});
+		expect(tryParseChannelConfig("{")).toBeNull();
+		expect(tryParseChannelConfig("[1]")).toBeNull();
+	});
+});
+
+describe("portalChannelFormData", () => {
+	test("maps stored portal config to editable fields", () => {
+		const form = portalChannelFormData(
+			{
+				portal_slug: "support",
+				portal_workspace_ids: [3],
+				portal_title: "Support",
+				portal_registration_mode: "manual",
+				portal_presentation: "compact",
+				portal_status_display: "category",
+				portal_modules: null,
+				portal_navigation: ["requests"],
+				portal_default_module: "requests",
+				portal_allowed_domains: ["a.example.com", "b.example.com"],
+			},
+			{ status: "enabled" },
+		);
+
+		expect(form).toEqual({
+			slug: "support",
+			workspace_ids: [3],
+			enabled: true,
+			title: "Support",
+			description: "",
+			registration_mode: "manual",
+			presentation: "compact",
+			status_display: "category",
+			navigation: ["requests"],
+			default_module: "requests",
+			allowed_domains: "a.example.com, b.example.com",
+		});
+	});
+
+	test("defaults missing fields and treats a non-enabled channel as disabled", () => {
+		const form = portalChannelFormData({}, { status: "disabled" });
+		expect(form).toEqual({
+			slug: "",
+			workspace_ids: [],
+			enabled: false,
+			title: "",
+			description: "",
+			registration_mode: "open",
+			presentation: "classic",
+			status_display: "status",
+			navigation: [],
+			default_module: "",
+			allowed_domains: "",
+		});
 	});
 });
 

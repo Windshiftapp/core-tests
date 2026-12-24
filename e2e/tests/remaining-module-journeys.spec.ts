@@ -193,6 +193,10 @@ test.describe('Remaining 0.8.5 module journeys (WI-706)', () => {
         await json(route, issueConfig);
         return;
       }
+      if (apiPath === `${base}/issue-sync/preflight` && method === 'POST') {
+        await json(route, { issue_read: true, issue_write: 'unknown', webhook: 'denied' });
+        return;
+      }
       if (apiPath === `${base}/issue-sync` && method === 'POST') {
         issueSaveAttempts += 1;
         if (issueSaveAttempts === 1) {
@@ -210,13 +214,35 @@ test.describe('Remaining 0.8.5 module journeys (WI-706)', () => {
       if (apiPath === `${base}/issue-sync/status` && method === 'GET') {
         await json(route, {
           last_sync_at: null,
-          last_sync_error: null,
-          synced_item_count: 0,
+          last_sync_error: 'comments page 3: rate limited',
+          progress: {
+            phase: 'comments',
+            pages_completed: 12,
+            remaining_pages: 7,
+            failures: 1,
+            retry_at: '2026-12-19T08:00:00Z',
+          },
+          synced_item_count: 26,
         });
         return;
       }
       if (apiPath === `${base}/issue-sync/items` && method === 'GET') {
-        await json(route, []);
+        const current = Number(url.searchParams.get('page'));
+        const size = Number(url.searchParams.get('page_size'));
+        const start = (current - 1) * size;
+        await json(
+          route,
+          Array.from({ length: Math.min(size, 26 - start) }, (_, index) => {
+            const number = start + index + 1;
+            return {
+              workspace_key: workspace.key,
+              workspace_item_number: number,
+              github_issue_number: number,
+              github_issue_url: `https://example.org/org/repo/issues/${number}`,
+              item_title: `Imported issue ${number}`,
+            };
+          })
+        );
         return;
       }
 
@@ -250,6 +276,13 @@ test.describe('Remaining 0.8.5 module journeys (WI-706)', () => {
     await expect(page.getByTestId('issue-sync-settings')).toBeVisible();
     await page.getByTestId('issue-sync-repository').selectOption(String(repository.id));
     await page.getByTestId('issue-sync-enabled').click();
+    await expect(page.getByTestId('issue-sync-access')).toContainText('Polling only');
+    expect(issueSaveAttempts).toBe(0);
+    await expect(page.getByTestId('issue-sync-save')).toBeDisabled();
+    await page.getByTestId('issue-sync-type').click();
+    await page.getByTestId('issue-sync-type-option').first().click();
+    await page.getByTestId('issue-sync-open').selectOption({ index: 1 });
+    await page.getByTestId('issue-sync-closed').selectOption({ index: 2 });
     await page.getByTestId('issue-sync-save').click();
     await expect(page.getByTestId('toast').first()).toHaveAttribute('data-toast-variant', 'error');
     await expect(page.getByTestId('issue-sync-repository')).toHaveValue(String(repository.id));
@@ -264,6 +297,22 @@ test.describe('Remaining 0.8.5 module journeys (WI-706)', () => {
     expect((await issueSaved).ok()).toBeTruthy();
     await page.reload();
     await expect(page.getByTestId('issue-sync-repository')).toHaveValue(String(repository.id));
+    await expect(page.getByTestId('issue-sync-repository')).toBeDisabled();
     await expect(page.getByTestId('issue-sync-enabled')).toHaveAttribute('aria-checked', 'true');
+    const rows = page.getByTestId('issue-sync-item');
+    const progress = page.getByTestId('issue-sync-progress');
+    await expect(progress).toContainText(/Pages completed this run\s*12/);
+    await expect(progress).toContainText(/Estimated pages left in this stage\s*7/);
+    await expect(progress).toContainText(/Failed attempts this run\s*1/);
+    await expect(page.getByTestId('issue-sync-item-count')).toHaveText('26');
+    await expect(rows).toHaveCount(25);
+    await expect(rows.first()).toContainText('Imported issue 1');
+    await page.getByTestId('pagination-next').click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Imported issue 26');
+    await expect(page.getByTestId('pagination-next')).toBeDisabled();
+    await page.getByTestId('pagination-previous').click();
+    await expect(rows).toHaveCount(25);
+    await expect(page.getByTestId('issue-sync-item-count')).toHaveText('26');
   });
 });

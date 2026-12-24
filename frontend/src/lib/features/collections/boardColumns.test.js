@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { boardStatusIdForItem, buildDisplayColumns, PERSONAL_TASK_DONE_STATUS_ID, PERSONAL_TASK_OPEN_STATUS_ID, sortStatusesForBoard, statusIdForBoardColumnMove } from './boardColumns.js';
+import {
+  boardStatusIdForItem,
+  buildDisplayColumns,
+  PERSONAL_TASK_DONE_STATUS_ID,
+  PERSONAL_TASK_OPEN_STATUS_ID,
+  sortStatusesForBoard,
+  statusIdForBoardColumnMove,
+} from './boardColumns.js';
 
 const columns = [
   { id: 10, name: 'Ready', status_ids: [101] },
@@ -8,6 +15,34 @@ const columns = [
   { id: 30, name: 'Shipped', status_ids: [303] },
 ];
 const personalWorkspaceIds = new Set([9]);
+
+describe('translated board columns', () => {
+  const statuses = [{ id: 8, name: 'Review', display_name: 'Prüfung' }];
+
+  it('preserves custom status overrides on default columns', () => {
+    expect(buildDisplayColumns(null, statuses)[0]).toMatchObject({
+      name: 'Review',
+      display_name: 'Prüfung',
+      status_ids: [8],
+    });
+  });
+
+  it('localizes matching configured columns without renaming custom groups', () => {
+    const result = buildDisplayColumns(
+      {
+        columns: [
+          { id: 1, name: 'Review', status_ids: [8], display_order: 0 },
+          { id: 2, name: 'Quality gate', status_ids: [8], display_order: 1 },
+        ],
+      },
+      statuses
+    );
+
+    expect(result[0].display_name).toBe('Prüfung');
+    expect(result[1].name).toBe('Quality gate');
+    expect(result[1].display_name).toBeUndefined();
+  });
+});
 
 describe('default board column ordering', () => {
   const status = (id, name, builtinKey, isCompleted) => ({
@@ -36,12 +71,7 @@ describe('default board column ordering', () => {
       status(1, 'Open', 'to_do', false),
     ]);
 
-    expect(ordered.map((s) => s.name)).toEqual([
-      'Open',
-      'In Progress',
-      'UA Testing',
-      'UT Testing',
-    ]);
+    expect(ordered.map((s) => s.name)).toEqual(['Open', 'In Progress', 'UA Testing', 'UT Testing']);
   });
 
   it('reads category metadata from the nested category shape', () => {

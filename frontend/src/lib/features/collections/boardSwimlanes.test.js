@@ -130,6 +130,31 @@ describe('board swimlanes — milestone mode', () => {
 		expect(lanes.at(-1).items.map((entry) => entry.id)).toEqual([3]);
 	});
 
+	it('orders lanes by the manual milestone position from administration', () => {
+		const positionedGa = { ...ga, position: 1000 };
+		const positionedBeta = { ...beta, position: 2000 };
+		const positionedUndated = { ...undatedActive, position: 3000 };
+		const items = [
+			item({ id: 1, milestones: [positionedGa] }),
+			item({ id: 2, milestones: [positionedBeta] }),
+			item({ id: 3, milestones: [positionedUndated] }),
+		];
+		const lanes = buildBoardSwimlanes({
+			groupBy: { dimension: BOARD_GROUP_BY_MILESTONE },
+			items,
+			filteredItems: items,
+			milestones: [positionedGa, positionedBeta, positionedUndated],
+			unassignedTitle: 'Unassigned',
+		});
+		// Manual order wins over target date, so the undated lane is not last.
+		expect(lanes.map((lane) => lane.key)).toEqual([
+			'milestone-50',
+			'milestone-51',
+			'milestone-52',
+			SWIMLANE_NONE_KEY,
+		]);
+	});
+
 	it('shows empty active milestones but hides empty completed ones', () => {
 		const items = [item({ id: 1, milestones: [ga] })];
 		const lanes = buildBoardSwimlanes({

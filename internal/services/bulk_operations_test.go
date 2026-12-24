@@ -44,8 +44,11 @@ func bulkInsertID(t *testing.T, db database.Database, query string, args ...any)
 }
 
 func seedBulkFixture(t *testing.T, incompleteCount int) bulkFixture {
+	return seedBulkFixtureInDB(t, newBulkTestDB(t), incompleteCount)
+}
+
+func seedBulkFixtureInDB(t *testing.T, db database.Database, incompleteCount int) bulkFixture {
 	t.Helper()
-	db := newBulkTestDB(t)
 	userID := bulkInsertID(t, db, `
 		INSERT INTO users (email, username, first_name, last_name)
 		VALUES ('bulk@example.test', 'bulk-user', 'Bulk', 'User')
@@ -142,6 +145,9 @@ func TestBulkUpdateItemsAtomicFlexiblePatchAndIdempotentRetry(t *testing.T) {
 	}
 	if permissionCalls.Load() != 1 {
 		t.Fatalf("workspace permission calls = %d, want 1", permissionCalls.Load())
+	}
+	if result.SQLStatements != 10 {
+		t.Fatalf("bulk SQL statements = %d, want 10 (2 base + 2 per item + 2 detail loads)", result.SQLStatements)
 	}
 	var changedItems, historyRows int
 	if err := fixture.db.QueryRow(`SELECT COUNT(*) FROM items WHERE title = 'Bulk edited' AND story_points = 8 AND estimate_minutes = 90`).Scan(&changedItems); err != nil {
@@ -293,6 +299,68 @@ func TestBulkPatchItemsPermissionFailureRollsBackEveryPatch(t *testing.T) {
 	}
 	if dated != 0 {
 		t.Fatalf("dated items after permission denial = %d, want 0", dated)
+	}
+}
+
+func TestBulkPatchItemsReplacesMilestonesAndRecordsHistory(t *testing.T) {
+	fixture := seedBulkFixture(t, 2)
+	release := bulkInsertID(t, fixture.db, `
+		INSERT INTO milestones (name, description, status, is_global, workspace_id)
+		VALUES ('Release 1.0', '', 'planning', false, ?)
+	`, fixture.workspaceID)
+	service := NewItemUpdateService(fixture.db)
+	authorize := func(workspaceID int) (bool, error) { return workspaceID == fixture.workspaceID, nil }
+
+	result, err := service.BulkPatchItems(context.Background(), BulkPatchItemsRequest{
+		Patches: []BulkItemPatch{
+			{ItemID: fixture.incompleteIDs[0], Fields: map[string]any{"milestone_ids": []int{release}}},
+			{ItemID: fixture.incompleteIDs[1], Fields: map[string]any{"milestone_ids": []int{}}},
+		},
+		UserID:             fixture.userID,
+		AuthorizeWorkspace: authorize,
+	})
+	if err != nil {
+		t.Fatalf("BulkPatchItems: %v", err)
+	}
+	if result.UpdatedCount != 1 || result.UnchangedCount != 1 {
+		t.Fatalf("result = updated:%d unchanged:%d, want 1/1", result.UpdatedCount, result.UnchangedCount)
+	}
+
+	var attached int
+	if err := fixture.db.QueryRow(`SELECT COUNT(*) FROM item_milestones WHERE item_id = ? AND milestone_id = ?`, fixture.incompleteIDs[0], release).Scan(&attached); err != nil {
+		t.Fatalf("count attachment: %v", err)
+	}
+	if attached != 1 {
+		t.Fatalf("attached rows = %d, want 1", attached)
+	}
+
+	var historyRows int
+	if err := fixture.db.QueryRow(`SELECT COUNT(*) FROM item_history WHERE item_id = ? AND field_name = 'milestones'`, fixture.incompleteIDs[0]).Scan(&historyRows); err != nil {
+		t.Fatalf("count milestone history: %v", err)
+	}
+	if historyRows != 1 {
+		t.Fatalf("milestone history rows = %d, want 1", historyRows)
+	}
+
+	// Re-applying the same set is a no-op: no new history, no duplicate join rows.
+	retry, err := service.BulkPatchItems(context.Background(), BulkPatchItemsRequest{
+		Patches: []BulkItemPatch{
+			{ItemID: fixture.incompleteIDs[0], Fields: map[string]any{"milestone_ids": []int{release}}},
+		},
+		UserID:             fixture.userID,
+		AuthorizeWorkspace: authorize,
+	})
+	if err != nil {
+		t.Fatalf("idempotent retry: %v", err)
+	}
+	if retry.UpdatedCount != 0 || retry.UnchangedCount != 1 {
+		t.Fatalf("retry = updated:%d unchanged:%d, want 0/1", retry.UpdatedCount, retry.UnchangedCount)
+	}
+	if err := fixture.db.QueryRow(`SELECT COUNT(*) FROM item_history WHERE item_id = ? AND field_name = 'milestones'`, fixture.incompleteIDs[0]).Scan(&historyRows); err != nil {
+		t.Fatalf("count milestone history after retry: %v", err)
+	}
+	if historyRows != 1 {
+		t.Fatalf("milestone history rows after retry = %d, want 1", historyRows)
 	}
 }
 

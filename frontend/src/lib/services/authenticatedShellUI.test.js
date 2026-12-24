@@ -14,6 +14,12 @@ vi.mock('../stores/aiStore.svelte.js', () => ({
 vi.mock('../stores/capabilities.svelte.js', () => ({
   capabilitiesStore: { hydrate: vi.fn(), failHydration: vi.fn() },
 }));
+vi.mock('../stores/collectionPreferences.svelte.js', () => ({
+  collectionPreferences: { ensureLoaded: vi.fn(async () => {}), reset: vi.fn() },
+}));
+vi.mock('../stores/brand.svelte.js', () => ({
+  brandStore: { reload: vi.fn(async () => {}) },
+}));
 vi.mock('../stores/workItemStalenessSettings.svelte.js', () => ({
   workItemStalenessSettings: { hydrate: vi.fn() },
 }));
@@ -26,6 +32,7 @@ vi.mock('../stores/permissions.svelte.js', () => ({
     setHasActivePortals: vi.fn(),
     setHasPortals: vi.fn(),
     setManagesChannels: vi.fn(),
+    setOwnsBoards: vi.fn(),
     setManagesAssetSets: vi.fn(),
   },
 }));
@@ -65,6 +72,7 @@ const snapshot = {
   has_portals: true,
   has_active_portals: false,
   manages_channels: true,
+  owns_boards: true,
   work_item_staleness: { stale_after_days: 30 },
 };
 
@@ -89,7 +97,13 @@ describe('authenticated shell UI refresh', () => {
     expect(permissionStore.setHasPortals).toHaveBeenCalledWith(true);
     expect(permissionStore.setHasActivePortals).toHaveBeenCalledWith(false);
     expect(permissionStore.setManagesChannels).toHaveBeenCalledWith(true);
+    expect(permissionStore.setOwnsBoards).toHaveBeenCalledWith(true);
     expect(permissionStore.setManagesAssetSets).toHaveBeenCalledWith(true);
+  });
+
+  test.each([false, undefined])('does not grant board ownership for %s', (ownsBoards) => {
+    expect(hydrateAuthenticatedShellUI({ ...snapshot, owns_boards: ownsBoards })).toBe(true);
+    expect(permissionStore.setOwnsBoards).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   test('refreshes the shell, theme, workspace catalog, and active workspace data together', async () => {

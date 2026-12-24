@@ -15,12 +15,27 @@ function dispatch(iframe, message, { origin = window.location.origin, source } =
 	);
 }
 
-describe('createPluginBridge editor protocol', () => {
+describe('createPluginBridge', () => {
 	let bridge = null;
 
 	afterEach(() => {
 		bridge?.destroy();
 		bridge = null;
+	});
+
+	it('accepts only its own sandboxed portal frame and denies the staff user picker', () => {
+		const iframe = makeIframe();
+		const onReady = vi.fn();
+		const onShowUserPicker = vi.fn();
+		bridge = createPluginBridge(iframe, { portal: true, onReady, onShowUserPicker });
+		const ready = { type: MESSAGE_TYPES.READY };
+		dispatch(iframe, ready);
+		dispatch(makeIframe(), ready, { origin: 'null' });
+		expect(onReady).not.toHaveBeenCalled();
+		dispatch(iframe, ready, { origin: 'null' });
+		expect(onReady).toHaveBeenCalledTimes(1);
+		dispatch(iframe, { type: MESSAGE_TYPES.SHOW_USER_PICKER }, { origin: 'null' });
+		expect(onShowUserPicker).not.toHaveBeenCalled();
 	});
 
 	it('routes an editor message that echoes the session id', () => {

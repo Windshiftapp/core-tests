@@ -110,6 +110,61 @@ describe('TransitionScreenModal', () => {
     );
   });
 
+  it('submits prefilled calendar dates without reselecting them or shifting days', async () => {
+    getFields.mockResolvedValue([
+      { field_type: 'default', field_identifier: 'due_date', is_required: true },
+      { field_type: 'default', field_identifier: 'start_date', is_required: false },
+      { field_type: 'default', field_identifier: 'end_date', is_required: false },
+    ]);
+    getAllCustomFields.mockResolvedValue([]);
+
+    const onconfirm = vi.fn();
+    render(TransitionScreenModal, {
+      props: {
+        show: true,
+        screen: screenSummary,
+        item: {
+          due_date: '2026-04-15T00:00:00Z',
+          start_date: '2026-04-01T00:00:00+11:00',
+          end_date: '2026-04-14',
+        },
+        onconfirm,
+      },
+    });
+
+    await screen.findByTestId('screen-fields-form');
+    await fireEvent.click(screen.getByTestId('dialog-confirm'));
+
+    expect(onconfirm).toHaveBeenCalledExactlyOnceWith({
+      due_date: '2026-04-15',
+      start_date: '2026-04-01',
+      end_date: '2026-04-14',
+    });
+  });
+
+  it('clears an optional date with null and omits untouched empty dates', async () => {
+    getFields.mockResolvedValue([
+      { field_type: 'default', field_identifier: 'due_date', is_required: false },
+      { field_type: 'default', field_identifier: 'start_date', is_required: false },
+    ]);
+    getAllCustomFields.mockResolvedValue([]);
+
+    const onconfirm = vi.fn();
+    render(TransitionScreenModal, {
+      props: {
+        show: true,
+        screen: screenSummary,
+        item: { due_date: '2026-04-15T00:00:00Z', end_date: '2026-04-16' },
+        onconfirm,
+      },
+    });
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'common.clear' }));
+    await fireEvent.click(screen.getByTestId('dialog-confirm'));
+
+    expect(onconfirm).toHaveBeenCalledExactlyOnceWith({ due_date: null });
+  });
+
   it('submits with the modal submit shortcut', async () => {
     getFields.mockResolvedValue([
       { field_type: 'default', field_identifier: 'title', is_required: true },
@@ -129,9 +184,7 @@ describe('TransitionScreenModal', () => {
     const titleInput = await screen.findByTestId('transition-field-title');
     await fireEvent.keyDown(titleInput, { key: 'Enter', ctrlKey: true });
 
-    await waitFor(() =>
-      expect(onconfirm).toHaveBeenCalledWith({ title: 'Existing title' })
-    );
+    await waitFor(() => expect(onconfirm).toHaveBeenCalledWith({ title: 'Existing title' }));
   });
 
   it('submits with Enter from a single-line field', async () => {
@@ -153,9 +206,7 @@ describe('TransitionScreenModal', () => {
     const titleInput = await screen.findByTestId('transition-field-title');
     await fireEvent.keyDown(titleInput, { key: 'Enter' });
 
-    await waitFor(() =>
-      expect(onconfirm).toHaveBeenCalledWith({ title: 'Existing title' })
-    );
+    await waitFor(() => expect(onconfirm).toHaveBeenCalledWith({ title: 'Existing title' }));
   });
 
   it('cancels with Escape', async () => {
